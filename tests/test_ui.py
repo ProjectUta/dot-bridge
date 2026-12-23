@@ -2517,7 +2517,7 @@ require("./drawer.js");
                 self.assertEqual(seen(), (True, False, "Normal"))        # back where it was
                 self.assertTrue(self.api.client_chat_minimize()["minimizing"])
                 drain()
-                self.assertTrue(self.api.open_device_chat(peer)["ok"])   # or a device in My Devices
+                self.assertTrue(self.api.open_device_chat(peer)["ok"])   # or a device in Remote Sessions
                 drain()
                 self.assertEqual(seen(), (True, False, "Normal"))
                 self.assertTrue(self.api.client_chat_minimize()["minimizing"])

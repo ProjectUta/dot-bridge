@@ -754,7 +754,7 @@ class CatalogTests(unittest.TestCase):
             "a key with no Japanese text": (
                 ("i18n/common.js", close, ""), "common.ja: missing ['close'] surplus []"),
             "a key with no English text in a named table": (
-                ("devices.js", '      section_title: "My Devices",\n', ""),
+                ("devices.js", '      section_title: "Remote Sessions",\n', ""),
                 "devices.js STRINGS.en: missing ['section_title'] surplus []"),
             "HTML text other than the catalog's": (
                 ("drawer.html", title, title + "旧"), "differs from shell.groups_title zh"),

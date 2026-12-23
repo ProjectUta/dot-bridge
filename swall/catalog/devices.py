@@ -1,4 +1,4 @@
-"""My Devices texts: pairing, the device list and device messages. Pure data."""
+"""Remote Sessions texts: pairing, the device list and device messages. Pure data."""
 
 MESSAGES = {
     "archive_send": ('发送交接卡片', 'Send handoff card', '引き継ぎカードを送信'),

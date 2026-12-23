@@ -82,7 +82,7 @@
 
 ### `setup_later()`
 
-仅安装引导窗口可用，不接收参数。“稍后再说”和窗口右上角的关闭键调用它关闭引导窗口，不写 `data/setup.json`，下次从入口打开时仍进入引导。后端不保存任何选择：第 1 步未保存的转交和工作文件夹由页面在调用前先保存，其他各步的选择在操作时已经保存。GitHub 登录进行中时停掉 gh、取消登录，不再查一次登录状态。不占用写锁，总是返回成功：下载安装、“我的设备”连接此电脑等操作进行中时，窗口同样马上消失，做完后引导进程才结束，见[关闭窗口](#关闭窗口)。窗口可能在此之前又被打开，页面不要停在“正在离开”的状态。
+仅安装引导窗口可用，不接收参数。“稍后再说”和窗口右上角的关闭键调用它关闭引导窗口，不写 `data/setup.json`，下次从入口打开时仍进入引导。后端不保存任何选择：第 1 步未保存的转交和工作文件夹由页面在调用前先保存，其他各步的选择在操作时已经保存。GitHub 登录进行中时停掉 gh、取消登录，不再查一次登录状态。不占用写锁，总是返回成功：下载安装、“远程会话”连接此电脑等操作进行中时，窗口同样马上消失，做完后引导进程才结束，见[关闭窗口](#关闭窗口)。窗口可能在此之前又被打开，页面不要停在“正在离开”的状态。
 
 ```json
 {"args": [], "result": {"ok": true, "project_folders": []}}
@@ -991,7 +991,7 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 ### `client_chat_minimize()`
 
-不占用 UI 写锁。群聊卡片头部的最小化键（在关闭键左边，样式同侧边栏顶栏的这两个键）：只把群聊卡片窗口最小化，侧边栏不动，卡片仍算开着（`chat_open` 不变）。Windows 在窗口线程把 WindowState 设为最小化，任务栏按钮保留；macOS 在主线程把窗口收进程序坞。请求排进卡片的动效队列，在已排的显示或收起之后执行。卡片不可见、正在开合时不做事，返回 `minimizing: false`；排队期间开始开合的同样不做事。其他平台返回 `minimizing: false`。最小化的卡片从任务栏或程序坞点回来；在侧边栏点群组、待审项或「我的设备」里的设备、扫描定位新信这些打开卡片的操作也会把它还原到原处并显示。托盘左键或全局快捷键收起侧边栏时，最小化的卡片同样收回；托盘再打开时卡片照常显示在原处，全局快捷键只打开侧边栏。最小化期间不记录卡片的位置。
+不占用 UI 写锁。群聊卡片头部的最小化键（在关闭键左边，样式同侧边栏顶栏的这两个键）：只把群聊卡片窗口最小化，侧边栏不动，卡片仍算开着（`chat_open` 不变）。Windows 在窗口线程把 WindowState 设为最小化，任务栏按钮保留；macOS 在主线程把窗口收进程序坞。请求排进卡片的动效队列，在已排的显示或收起之后执行。卡片不可见、正在开合时不做事，返回 `minimizing: false`；排队期间开始开合的同样不做事。其他平台返回 `minimizing: false`。最小化的卡片从任务栏或程序坞点回来；在侧边栏点群组、待审项或「远程会话」里的设备、扫描定位新信这些打开卡片的操作也会把它还原到原处并显示。托盘左键或全局快捷键收起侧边栏时，最小化的卡片同样收回；托盘再打开时卡片照常显示在原处，全局快捷键只打开侧边栏。最小化期间不记录卡片的位置。
 
 ```json
 {
@@ -2127,7 +2127,7 @@ main.py send-status ID [--json]
 
 `announce_send` 部分失败时，`code` 在 `results` 的对应项里。写锁被占用时返回的“正在处理上一个操作”没有 `code`。
 
-成功的结果不用 `code`，需要区分的状态用各自的字段：`client_upgrade_bridge_status` 的 `reason_code`，`client_update_status` 的 `error_code`，`client_update_preview` 的 `analysis_code`。我的设备和 GitHub 登录结果里的 `code` 是配对码和一次性验证码，与失败无关。
+成功的结果不用 `code`，需要区分的状态用各自的字段：`client_upgrade_bridge_status` 的 `reason_code`，`client_update_status` 的 `error_code`，`client_update_preview` 的 `analysis_code`。远程会话和 GitHub 登录结果里的 `code` 是配对码和一次性验证码，与失败无关。
 
 ### 恢复输入
 
@@ -2203,7 +2203,7 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 
 本地浏览器预览（`?preview=1`）可追加 `&update=available`、`&update=error`、`&update=none`。默认无更新。转交可追加 `&handoff=ask`（每次询问）、`cli`（默认去处是 CLI）、`gone`（默认去处本机已没有）、`none`（本机没有 AI）、`unlinked`（没关联工作目录）、`fail`（打开失败）。
 
-## 我的设备
+## 远程会话
 
 设备操作不接受群键作为收发地址。设备名、卡片字段、模型意见和正文都按不可信纯文本显示。调用失败返回 `{ok:false,error}`。时间用 UTC，哈希用小写十六进制。安装引导和完整客户端都可以调用前四个方法。
 
@@ -2244,13 +2244,13 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 #### `client_devices_discover()`
 
 ```json
-{"args":[],"result":{"ok":true,"account":"Fern","repositories":[{"key":"Fern/dot-bridge-devices","tail":"<尾哈希>","devices":[{"id":"<设备 ID>","name":"Desk","system":"Windows","public":"<公钥>"}]}]}}
+{"args":[],"result":{"ok":true,"account":"Fern","repositories":[{"key":"Fern/dot-bridge-remote-control","tail":"<尾哈希>","devices":[{"id":"<设备 ID>","name":"Desk","system":"Windows","public":"<公钥>"}]}]}}
 ```
 
 #### `client_devices_status()`
 
 ```json
-{"args":[],"result":{"ok":true,"status":"active","key":"Fern/dot-bridge-devices","me":"<本机 ID>","default_name":"Desk","default_repository":"dot-bridge-devices","tail":"<尾哈希>","synced_at":"2026-01-02T12:00:00Z","code":null,"warning":"","notices":[],"notice_ids":[],"devices":[{"id":"<本机 ID>","name":"Desk","system":"Windows","public":"<公钥>","local":true,"unread":0,"last_activity":"2026-01-02T12:00:00Z"}],"requests":[{"id":"<新机 ID>","name":"Notebook","system":"Darwin","public":"<公钥>","nonce":"<随机数>","at":"2026-01-02T11:59:00Z","sig":"<签名>","code":"482 913","request_hash":"<申请哈希>"}]}}
+{"args":[],"result":{"ok":true,"status":"active","key":"Fern/dot-bridge-remote-control","me":"<本机 ID>","default_name":"Desk","default_repository":"dot-bridge-remote-control","tail":"<尾哈希>","synced_at":"2026-01-02T12:00:00Z","code":null,"warning":"","notices":[],"notice_ids":[],"devices":[{"id":"<本机 ID>","name":"Desk","system":"Windows","public":"<公钥>","local":true,"unread":0,"last_activity":"2026-01-02T12:00:00Z"}],"requests":[{"id":"<新机 ID>","name":"Notebook","system":"Darwin","public":"<公钥>","nonce":"<随机数>","at":"2026-01-02T11:59:00Z","sig":"<签名>","code":"482 913","request_hash":"<申请哈希>"}]}}
 ```
 
 另返回与偏好设置一致的 `project_instructions_status` 和 `project_instructions_files`。
@@ -2273,7 +2273,7 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 
 | action | values | 核对要点 |
 | --- | --- | --- |
-| enable | `{name,repository?}` | 新建私库，默认 dot-bridge-devices，已有仓库不会覆盖 |
+| enable | `{name,repository?}` | 新建私库，默认 dot-bridge-remote-control，已有仓库不会覆盖 |
 | join、reset | `{name,key,tail}` | 用发现或状态结果的仓库和尾哈希，首次操作可省略 name 使用电脑名 |
 | approve、reject | `{id,request_hash}` | 核对预览的 request 及其六位码 |
 | rename | `{id,name}` | 名字可显示、1 至 40 字符、不区分大小写去重 |
@@ -2285,19 +2285,19 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 #### `client_devices_start_preview(action, values)`
 
 ```json
-{"args":["join",{"name":"Notebook","key":"Fern/dot-bridge-devices","tail":"<尾哈希>"}],"result":{"ok":true,"action":"join","key":"Fern/dot-bridge-devices","repo_id":101,"owner_id":42,"branch":"main","tail":"<尾哈希>","me":null,"name":"Notebook","devices":[{"id":"<设备 ID>","name":"Desk","system":"Windows","public":"<公钥>"}],"preview_hash":"<预览哈希>"}}
+{"args":["join",{"name":"Notebook","key":"Fern/dot-bridge-remote-control","tail":"<尾哈希>"}],"result":{"ok":true,"action":"join","key":"Fern/dot-bridge-remote-control","repo_id":101,"owner_id":42,"branch":"main","tail":"<尾哈希>","me":null,"name":"Notebook","devices":[{"id":"<设备 ID>","name":"Desk","system":"Windows","public":"<公钥>"}],"preview_hash":"<预览哈希>"}}
 ```
 
 #### `client_devices_start_confirm(action, values, preview_hash, confirmed=false)`
 
 ```json
-{"args":["join",{"name":"Notebook","key":"Fern/dot-bridge-devices","tail":"<尾哈希>"},"<预览哈希>",true],"result":{"ok":true,"status":"waiting","key":"Fern/dot-bridge-devices","me":"<新机 ID>","default_name":"Notebook","default_repository":"dot-bridge-devices","tail":"<尾哈希>","synced_at":"2026-01-02T11:59:00Z","code":"482 913","warning":"","notices":[],"notice_ids":[],"devices":[{"id":"<设备 ID>","name":"Desk","system":"Windows","public":"<公钥>","local":false,"unread":0,"last_activity":null}],"requests":[]}}
+{"args":["join",{"name":"Notebook","key":"Fern/dot-bridge-remote-control","tail":"<尾哈希>"},"<预览哈希>",true],"result":{"ok":true,"status":"waiting","key":"Fern/dot-bridge-remote-control","me":"<新机 ID>","default_name":"Notebook","default_repository":"dot-bridge-remote-control","tail":"<尾哈希>","synced_at":"2026-01-02T11:59:00Z","code":"482 913","warning":"","notices":[],"notice_ids":[],"devices":[{"id":"<设备 ID>","name":"Desk","system":"Windows","public":"<公钥>","local":false,"unread":0,"last_activity":null}],"requests":[]}}
 ```
 
 #### `client_devices_preview(action, values)`
 
 ```json
-{"args":["send",{"to":"<对端 ID>","body":"列出交付清单"}],"result":{"ok":true,"action":"send","key":"Fern/dot-bridge-devices","me":"<本机 ID>","tail":"<尾哈希>","warnings":[],"recipient":{"id":"<对端 ID>","name":"Notebook","system":"Darwin","public":"<公钥>"},"envelope":{"from":"<本机 ID>","to":"<对端 ID>","seq":1,"body":"列出交付清单"},"preview_hash":"<预览哈希>"}}
+{"args":["send",{"to":"<对端 ID>","body":"列出交付清单"}],"result":{"ok":true,"action":"send","key":"Fern/dot-bridge-remote-control","me":"<本机 ID>","tail":"<尾哈希>","warnings":[],"recipient":{"id":"<对端 ID>","name":"Notebook","system":"Darwin","public":"<公钥>"},"envelope":{"from":"<本机 ID>","to":"<对端 ID>","seq":1,"body":"列出交付清单"},"preview_hash":"<预览哈希>"}}
 ```
 
 #### `client_devices_confirm(action, values, preview_hash, confirmed=false)`

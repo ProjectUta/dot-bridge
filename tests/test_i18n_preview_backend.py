@@ -1,4 +1,4 @@
-"""The preview's stand-in backend (mock.js from mockHttps on), setup and My Devices in every language.
+"""The preview's stand-in backend (mock.js from mockHttps on), setup and Remote Sessions in every language.
 
 Node runs the real pages in tests/fake_dom.js with the preview data in mock.js. The stand-in answers the way
 the app's backend does: in the language the page is set to, with the error codes the client checks next to
@@ -238,7 +238,7 @@ run(async () => {
     const page = openPage("drawer.html", {search: "?preview=1&lang=" + lang, hash: ""});
     await page.ready;
     window.DotBridgeData.devicesDiscover = () => Promise.resolve({ok: true, account: "Fern", repositories: [
-      {key: "Fern/dot-bridge-devices", tail: "x", devices: [{id: "1", name: "desk"}, {id: "2", name: "laptop"}]}]});
+      {key: "Fern/dot-bridge-remote-control", tail: "x", devices: [{id: "1", name: "desk"}, {id: "2", name: "laptop"}]}]});
     page.fire(document.querySelector(".devices-enable-btn"), "click");
     await page.settle();
     const found = document.querySelectorAll(".device-banner--info").map(el => el.textContent);

@@ -1,4 +1,4 @@
-"""Optional Windows journey through the real 我的设备 drawer and chat.
+"""Optional Windows journey through the real 远程会话 drawer and chat.
 
 Run python -m unittest tests.devices_check with Playwright and installed Edge.
 Screenshots go to build/devices-check. All Git writes use a temporary origin.
@@ -330,7 +330,7 @@ class DevicesJourney(unittest.TestCase):
     def enable(self):
         page = self.a.drawer
         self.status(self.a, "disabled")
-        expect(page.locator(".devices-head-title")).to_have_text("我的设备")
+        expect(page.locator(".devices-head-title")).to_have_text("远程会话")
         expect(page.locator(".devices-disabled-row")).to_contain_text("在自己的电脑之间互传消息")
         self.shot(page, "01-disabled")
         page.locator(".devices-enable-btn").click()

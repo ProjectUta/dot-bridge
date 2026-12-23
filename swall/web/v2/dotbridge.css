@@ -7706,7 +7706,7 @@ html[data-theme="dark"] .app-update-file-badge--removed {
   margin-top: var(--df-sp-px-1);
 }
 
-/* ====== My Devices (Drawer Section, Chat Device Mode & Modals) ====== */
+/* ====== Remote Sessions (Drawer Section, Chat Device Mode & Modals) ====== */
 
 .devices-section {
   position: relative;
@@ -8445,7 +8445,7 @@ html[data-theme="dark"] .device-handoff-btn {
   cursor: default;
 }
 
-/* ====== My Devices Modals (Drawer + Chat Window) ====== */
+/* ====== Remote Sessions Modals (Drawer + Chat Window) ====== */
 
 .device-modal-backdrop {
   position: fixed;

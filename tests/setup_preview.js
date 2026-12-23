@@ -525,7 +525,7 @@ async function checkApiForm(query) {
   await tick();
   assert.deepEqual(inflight.map(call => call[0]), ["save", "later"]);
   assert.deepEqual(usable(saving), [true, true, true]);
-  // Connecting this computer on the My Devices card keeps none of the three waiting.
+  // Connecting this computer on the Remote Sessions card keeps none of the three waiting.
   const joining = page("?preview=1&lang=en&state=logged-in&step=github");
   joining.run("setup");
   await tick();

@@ -1,4 +1,4 @@
-"""Setup, AI backend, runtime, Git, migration, update and My Devices texts in each interface language."""
+"""Setup, AI backend, runtime, Git, migration, update and Remote Sessions texts in each interface language."""
 import ast
 import hashlib
 import io
@@ -98,8 +98,8 @@ class TextTests(unittest.TestCase):
                     self.assertNotIn("デバイス", str(i18n.CATALOGS["ja"][key]))
                     self.assertNotIn("端末一覧", str(i18n.CATALOGS["ja"][key]))   # the client says 端末リスト
         self.assertGreater(checked, 20)
-        self.assertEqual(i18n.diagnostic("尚未开启", "ja"), "「自分の端末」が無効です。")
-        self.assertEqual(i18n.diagnostic("请从“我的设备”加入", "ja"), "「自分の端末」から参加してください。")
+        self.assertEqual(i18n.diagnostic("尚未开启", "ja"), "「リモートセッション」が無効です。")
+        self.assertEqual(i18n.diagnostic("请从“远程会话”加入", "ja"), "「リモートセッション」から参加してください。")
 
     def test_a_masked_key_and_a_batch_wrapper_read_the_same_as_the_client_shows_them(self):
         self.assertEqual([i18n.diagnostic("尾号 4321", lang) for lang in i18n.LANGS],
@@ -325,7 +325,7 @@ class UpdateTests(unittest.TestCase):
 
 
 class BridgeTests(unittest.TestCase):
-    """Setup and My Devices calls as the windows reach them: the exposed functions."""
+    """Setup and Remote Sessions calls as the windows reach them: the exposed functions."""
 
     def setUp(self):
         tmp = TemporaryDirectory()

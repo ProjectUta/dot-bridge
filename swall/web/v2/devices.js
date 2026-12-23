@@ -1,4 +1,4 @@
-/* Dot Bridge v2: My Devices (drawer section, device chat mode, and preview/confirm modals).
+/* Dot Bridge v2: Remote Sessions (drawer section, device chat mode, and preview/confirm modals).
  * All device names, bodies, notes, warnings, notices, and analysis fields are
  * untrusted text and must be rendered with textContent only. */
 (function () {
@@ -8,13 +8,13 @@
 
   var STRINGS = {
     zh: {
-      section_title: "我的设备",
+      section_title: "远程会话",
       enable_btn: "开启",
       local_tag: "本机",
-      menu_aria: "我的设备操作菜单",
+      menu_aria: "远程会话操作菜单",
       menu_add: "添加设备",
       menu_manage: "管理设备",
-      collapse_aria: "展开或收起我的设备",
+      collapse_aria: "展开或收起远程会话",
       approve_btn: "允许",
       reject_btn: "拒绝",
       waiting_title: "连接请求已发送",
@@ -47,7 +47,7 @@
       close: "关闭",
       confirm_btn: "确认",
       op_failed: "操作失败，请重试",
-      enable_title: "开启「我的设备」",
+      enable_title: "开启「远程会话」",
       discover_repo_label: "设备仓库",
       discover_join_btn: "连接这台电脑",
       discover_or_new: "新建独立设备仓库",
@@ -75,7 +75,7 @@
       connected: "已连接，可以互发消息了",
       reset_old_devices: "以下旧设备将全部失效",
       add_title: "添加另一台电脑",
-      add_intro: "按照以下步骤把你的另一台电脑加入「我的设备」：",
+      add_intro: "按照以下步骤把你的另一台电脑加入「远程会话」：",
       manage_title: "管理设备",
       stop_title: "不再使用？如何停用并删除设备仓库",
       stop_why: "Dot Bridge 不会替你删除仓库，这样就不必向 GitHub 申请删除仓库的权限。",
@@ -86,13 +86,13 @@
       peer_offline_feed: "设备当前未处于可用状态，无法加载或发送消息。"
     },
     en: {
-      section_title: "My Devices",
+      section_title: "Remote Sessions",
       enable_btn: "Enable",
       local_tag: "This device",
-      menu_aria: "My Devices menu",
+      menu_aria: "Remote Sessions menu",
       menu_add: "Add device",
       menu_manage: "Manage devices",
-      collapse_aria: "Toggle My Devices section",
+      collapse_aria: "Toggle Remote Sessions section",
       approve_btn: "Allow",
       reject_btn: "Reject",
       waiting_title: "Connection request sent",
@@ -125,7 +125,7 @@
       close: "Close",
       confirm_btn: "Confirm",
       op_failed: "Operation failed. Please try again.",
-      enable_title: "Enable My Devices",
+      enable_title: "Enable Remote Sessions",
       discover_repo_label: "Device repository",
       discover_join_btn: "Connect this computer",
       discover_or_new: "Create a new device repository",
@@ -153,7 +153,7 @@
       connected: "Connected. You can send messages now.",
       reset_old_devices: "All old devices below will stop working",
       add_title: "Add another computer",
-      add_intro: "Follow these steps to add another computer to My Devices:",
+      add_intro: "Follow these steps to add another computer to Remote Sessions:",
       manage_title: "Manage devices",
       stop_title: "Not using it anymore? How to turn off and delete the device repository",
       stop_why: "Dot Bridge never deletes repositories for you, so it never needs GitHub's permission to delete repositories.",
@@ -164,13 +164,13 @@
       peer_offline_feed: "Messaging is unavailable in the current device state."
     },
     ja: {
-      section_title: "自分の端末",
+      section_title: "リモートセッション",
       enable_btn: "有効にする",
       local_tag: "この端末",
-      menu_aria: "自分の端末メニュー",
+      menu_aria: "リモートセッションメニュー",
       menu_add: "端末を追加",
       menu_manage: "端末を管理",
-      collapse_aria: "自分の端末セクションを開閉",
+      collapse_aria: "リモートセッションセクションを開閉",
       approve_btn: "許可",
       reject_btn: "拒否",
       waiting_title: "接続リクエストを送信しました",
@@ -203,7 +203,7 @@
       close: "閉じる",
       confirm_btn: "確認",
       op_failed: "操作に失敗しました。再試行してください。",
-      enable_title: "「自分の端末」を有効にする",
+      enable_title: "「リモートセッション」を有効にする",
       discover_repo_label: "端末リポジトリ",
       discover_join_btn: "この PC を接続",
       discover_or_new: "新しい端末リポジトリを作成",
@@ -231,7 +231,7 @@
       connected: "接続しました。メッセージを送信できます。",
       reset_old_devices: "以下の古い端末はすべて無効になります",
       add_title: "別の PC を追加",
-      add_intro: "以下の手順で別の PC を「自分の端末」に追加できます：",
+      add_intro: "以下の手順で別の PC を「リモートセッション」に追加できます：",
       manage_title: "端末を管理",
       stop_title: "使わなくなったら：停止して端末リポジトリを削除する方法",
       stop_why: "Dot Bridge はリポジトリを削除しません。そのため GitHub のリポジトリ削除権限は不要です。",
@@ -697,7 +697,7 @@
 
     function openEnableModal() {
       var defaultName = (getStatus() && getStatus().default_name) || "";
-      var defaultRepo = (getStatus() && getStatus().default_repository) || "dot-bridge-devices";
+      var defaultRepo = (getStatus() && getStatus().default_repository) || "dot-bridge-remote-control";
       var modal = modalHost.open({
         title: t("enable_title"),
         hideConfirm: true,
@@ -1108,7 +1108,7 @@
     /* ====== Section Menu Modals: Add Device & Manage Devices ====== */
 
     function openAddDeviceModal() {
-      var repo = (getStatus() && getStatus().key) || (getStatus() && getStatus().default_repository) || "dot-bridge-devices";
+      var repo = (getStatus() && getStatus().key) || (getStatus() && getStatus().default_repository) || "dot-bridge-remote-control";
       setAddGuide(modalHost.open({
         title: t("add_title"),
         onClose: function () { setAddGuide(null); },
@@ -4990,7 +4990,7 @@
           : ["new", "shared", "existing"];
         var labelMap = {
           "new": t("card_choice_new"),
-          "shared": t("card_choice_shared"),
+          "shared": t("card_choice_shared", { repo: (st.status && st.status.key) || "" }),
           "existing": t("card_choice_existing")
         };
         var groupName = "device-card-repo-mode-" + Date.now();
