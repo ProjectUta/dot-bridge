@@ -9,7 +9,7 @@ import subprocess
 import time
 
 from . import groupadmin as admin, groupinfo, i18n, locations, repoinfo, send
-from .bridgeroot import DEFAULT_ROOT, bridge_root, group_roots, paths
+from .bridgeroot import DEFAULT_ROOT, bridge_root, group_roots, paths, tree_alarms
 from .bridgetemplate import render_template
 from .gitio import Git, checked_sha
 from .groups import delivery_guard, group_github, group_key, group_label, normalize, require_writable
@@ -450,6 +450,10 @@ def advance_own(store, repo, base, sha):
                 and record.get("pending_warnings") == []):
             return False
         try:
+            git, root = Git(repo["path"]), bridge_root(repo)
+            # By the names alone: a push of this device's own changes the content of its file each time.
+            if tree_alarms(git, sha, root).keys() - tree_alarms(git, base, root).keys():
+                return False   # its file came beside a name that a checkout may take for it: the next scan lists both
             admin.update_copy(store, key, repo, sha)
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
             # 远端已成功。保留提交标记，下一次扫描重试检出，不能提前推进已审位置。

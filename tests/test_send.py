@@ -17,6 +17,7 @@ from swall.scan import scan
 from swall.send import (PreviewExpired, _gh, _reply_subject, deliver, letter_topic,
                         make_preview, mention_body, mention_file, push_candidate)
 from swall.state import Store
+from swall.toolrun import _Tree
 
 
 INBOX, ARCHIVE = ".bridge/inbox", ".bridge/archive"
@@ -40,7 +41,7 @@ class GhTests(unittest.TestCase):
         tree.assert_called_once()
         if sys.platform == "win32":
             with patch("swall.toolrun.resolve_executable", return_value=sys.executable), \
-                    patch.object(subprocess.Popen, "__init__", side_effect=OSError) as spawn:
+                    patch.object(_Tree.__base__, "__init__", side_effect=OSError) as spawn:
                 with self.assertRaises(OSError):
                     _gh(["gh", "api"], timeout=5)
             self.assertTrue(spawn.call_args.kwargs["creationflags"] & subprocess.CREATE_NO_WINDOW)

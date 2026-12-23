@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import Mock, patch
 import uuid
 
-from swall import bridgeroot, changes, farewell, groupadmin as admin, history, send, statuscheck
+from swall import bridgeadmin, bridgeroot, changes, farewell, groupadmin as admin, history, send, statuscheck
 from swall.bridgetemplate import PUBLISHED, render_template, upgrade_template
 from swall.gitio import Git, GitError
 from swall.locations import reviewed_copy
@@ -894,6 +894,26 @@ class CloneTests(GroupAdminFixture):
         ack(self.store, KEY, sha, self.record()["pending_warnings"])
         self.scan(Mock())
         self.assertEqual((self.record()["approved_sha"], self.record()["pending_warnings"]), (sha, []))
+
+    def test_a_file_of_our_own_beside_a_name_like_it_is_listed(self):
+        self.joined()
+        fields = ("Star", "闲聊")
+        for files, expected in (({".bridge/groups.md": b"other"}, []),   # positive control: not alike
+                                ({".bridge/group.md": b"other"}, [".bridge/GROUP.md", ".bridge/group.md"])):
+            with self.subTest(files=files):
+                sha = commit_files(Git(self.origin), {".bridge/GROUP.md": None, **files}, self.folder)
+                self.scan(Mock())
+                ack(self.store, KEY, sha)
+                shown = bridgeadmin.edit_group_info(self.config, self.store, KEY, *fields)
+                bridgeadmin.edit_group_info(self.config, self.store, KEY, *fields, preview_hash=shown["preview_hash"])
+                self.scan(Mock())
+                self.assertEqual(self.record()["pending_warnings"], expected)
+        ack(self.store, KEY, self.record()["last_sha"])
+        # Confirmed: the next change of our own to it does not list them again.
+        shown = bridgeadmin.edit_group_info(self.config, self.store, KEY, "Star", "其他")
+        bridgeadmin.edit_group_info(self.config, self.store, KEY, "Star", "其他", preview_hash=shown["preview_hash"])
+        pushed = Git(self.origin).text("rev-parse", "main")
+        self.assertEqual((self.record()["approved_sha"], self.record()["pending_warnings"]), (pushed, []))
 
     def test_a_name_says_why_it_warns_in_each_language(self):
         self.joined()
