@@ -1,5 +1,7 @@
 """从审核中的固定版本生成本机交接单，并按用户每次选的去处打开：桌面应用、新终端里的 CLI、只打开交接单所在
-文件夹，或复制交接提示。转交只交接，不算已读：回执只由用户点“标为已读”产生（bridge-template/PROTOCOL.md）。"""
+文件夹，或复制交接提示。AI 拿到信（在这里打开了，或正在运行的会话领走了）就标为已读，和用户点“标为已读”走同一条路；只打开
+文件夹、只复制提示不标，AI 自己不勾回执。"""
+import contextlib
 import hashlib
 import json
 import os
@@ -23,7 +25,8 @@ from .parser import FormatError, parse_letter, same_except_ticks, valid_filename
 from .toolrun import Tools
 from .tools import APP_FOLDER, URL_SCHEMES
 from .i18n import t
-from .state import HANDOFF_REMIND_SECONDS, handed, put_back, read_json, safe_child, write_json, write_text_atomic
+from .state import (HANDOFF_REMIND_SECONDS, handed, put_back, queued_reads, read_json, safe_child, write_json,
+                    write_text_atomic)
 
 
 def require_analysis(item, me, lang, *, data=None):
@@ -72,7 +75,11 @@ def handoff_note(store, item, repo, *, rebuilt=False):
     token = _record_id(record)
     from .groupadmin import managed_clone
     copy = reviewed_copy(repo)
-    letter = str(copy / "inbox" / item["filename"]) if valid_filename(item["filename"]) else filename
+    letter = filename
+    if valid_filename(item["filename"]):
+        # The AI may read it once the last reader's tick has moved it, which can be the one this handoff queues.
+        letter = t("handoff_letter_path", lang, inbox=copy / "inbox" / item["filename"],
+                   archive=copy / "archive" / item["filename"])
     protocol = rules = str(copy / "PROTOCOL.md")
     if not managed_clone(store, item["repo"], repo):
         # The user's own clone, never checked out: its files may not have been reviewed. The letter goes by its object
@@ -92,6 +99,7 @@ def handoff_note(store, item, repo, *, rebuilt=False):
                 (" ".join(instructions) if lang == "en" else "".join(instructions)),
                 send_steps(repo, lang, filename=filename)]
     _append_review(sections, item, report, lang, notice=t("handoff_rebuilt_notice", lang) if rebuilt else None)
+    sections[:0] = _handed_before(store, store.item_key(item), lang)
     write_json(safe_child(store.data, HANDOFF, token + ".json"), record)
     write_text_atomic(path, "\n\n".join(sections) + "\n")
     return path, token
@@ -116,8 +124,43 @@ def write_device_handoff(store, item, plan):
     _append_review(sections, item, report, lang)
     if "card" in item:
         sections.append(card_instructions(lang, store.read().get("devices", {}), continues=item["id"]))
+    sections[:0] = _handed_before(store, store.key("devices", item["id"]), lang)
     write_text_atomic(path, "\n\n".join(sections) + "\n")
     return path
+
+
+def _handed_before(store, key, lang):
+    """The first paragraph of a handoff file whose letter reached a target before: the latest one, so that the AI looks
+    first whether the work is done. An empty list when it never did (failed, taken back, or no session took it)."""
+    records = store.read().get("handoffs", {}).get(key)
+    done = [r for r in (records if isinstance(records, list) else ())
+            if handed(r) and r["outcome"] != "queued_for_session"]
+    if not done:
+        return []
+    # Records of older versions may not say where the letter went: the latest one that does.
+    last = next((r for r in reversed(done) if known(r.get("target")) and isinstance(r.get("at"), (int, float))), None)
+    if last is None:
+        return [t("handoff_before_unknown", lang)]
+    return [t("handoff_before", lang, at=time.strftime("%Y-%m-%d %H:%M", time.localtime(last["at"])),
+              label=target_label(last["target"], lang))]
+
+
+_HANDED_BEFORE = re.compile("|".join(
+    ".*".join(map(re.escape, t(key, lang, at="\0", label="\0").split("\0")))
+    for lang in i18n.LANGS for key in ("handoff_before", "handoff_before_unknown")))
+
+
+def refresh_note(store, key, path, token):
+    """A handoff file that goes again as it is: only its first paragraph is made anew (_handed_before). One that is
+    already there, in any language, is replaced; nothing after it is looked at, it may be the sender's own words. Its
+    verification ID (token) is to last as long as the file: sweep goes by the time each was written."""
+    if token:
+        os.utime(safe_child(store.data, HANDOFF, token + ".json"))
+    text = path.read_bytes().decode("utf-8")
+    first, separator, rest = text.partition("\n\n")
+    if separator and _HANDED_BEFORE.fullmatch(first):
+        text = rest
+    write_text_atomic(path, "\n\n".join([*_handed_before(store, key, i18n.current(store.data)), text]))
 
 
 def api_payload(store, item, plan):
@@ -267,12 +310,11 @@ def _verify(git, record, limit, root):
     tip = git.pin(branch)
     if not git.is_ancestor(pin, tip):
         return 2
-    original = git.objects(pin, own.inbox).get(name)
+    # In archive/ once the last reader ticked it: after the handoff, or before a file made again (rebuild_note).
+    original, remote = (git.objects(sha, own.inbox).get(name) or git.objects(sha, own.archive).get(name)
+                        for sha in (pin, tip))
     if not original or original[0] not in (b"100644", b"100755") or original[2] != oid:
         return 2
-    remote = git.objects(tip, own.inbox).get(name)
-    if remote is None:
-        remote = git.objects(tip, own.archive).get(name)
     if not remote or remote[0] not in (b"100644", b"100755"):
         return 2
     if remote[2] == oid:
@@ -344,7 +386,8 @@ def write_merged_handoff(store, group, notes, lang):
     path = _check_path(store.handoff_dir(group) / f"batch-{digest}.md", store.data)
     header = t("batch_handoff_header", lang, count=len(notes))
     notice = t("no_ai_notice", lang)
-    if any(note.startswith(notice) for note in notes.values()):
+    # In a letter's file it is the first paragraph, or the second when the letter was handed off before.
+    if any(notice in note.split("\n\n", 2)[:2] for note in notes.values()):
         header = notice + "\n\n" + header
     write_text_atomic(path, header + "\n\n" + "\n".join(notes.values()))
     return path
@@ -367,6 +410,7 @@ CREATE_NEW_CONSOLE = 0x00000010
 OUTCOMES = ("prefilled", "started", "folder", "clipboard", "advised", "queued_for_session", "claimed", "unclaimed",
             "failed")
 CONTINUED = ("prefilled", "started", "folder", "clipboard")
+OPENED = ("prefilled", "started")   # an AI has the letter, as with "claimed": it is marked as read
 # Targets that can also go to a session already running in the working folder (the hooks there take it in: swall.
 # session_inbox): Claude Code. The Claude desktop app offers no way in from outside; Codex and Antigravity have hooks of
 # their own, not checked on a real device yet: for those, "copy the handoff prompt" is the way into a running session.
@@ -791,8 +835,35 @@ def withdraw_folder(store, folder, now=None, *, group=None):
     return len(gone)
 
 
-def settle_sessions(store, repos, now=None):
-    """What the hooks did, into the handoff records: a delivery a session took is claimed (when, by which session).
+def finish_handoff(config, repo, store, config_path, key):
+    """A running session took this letter in: it is marked as read as the user does it (webui._mark_read, which marks
+    the ones handoff_confirm opened): the receipt is queued with its undo window; one unread here only is read here
+    again. One not waiting any more (read, ignored, answered, changed by its sender) is left alone. A refusal (a
+    read-only group, another version) leaves the letter to review: the session has it all the same."""
+    from . import outbox
+    from .history import checked_commit
+    try:
+        item = next((i for i in store.pending() if store.item_key(i) == key), None)
+        if item is None or store.mark_read_here(key):
+            return
+        record = store.read()["repos"].get(group_key(repo), {})
+        outbox.check_enqueue_target(config, repo, store, config_path)
+        # At the commit checked now, as the windows have it: read_task compares the version there with this one.
+        outbox.enqueue(store, [outbox.read_task(config, repo, store, dict(item, pinned=checked_commit(record)), key)])
+    except Exception as error:   # the session has it whatever goes wrong here; the letters after it go on
+        log_unread(store, group_key(repo), error)
+
+
+def log_unread(store, group, error):
+    """A letter an AI has got that could not be marked as read: only the log says why, the letter stays to review. A
+    log that cannot be written (a full disk, text UTF-8 does not take) stops nothing either."""
+    with contextlib.suppress(Exception):
+        store.log_event("转交后没能标为已读", repo=group, error=str(error)[:300])  # i18n: log
+
+
+def settle_sessions(store, config, now=None, *, config_path=None):
+    """What the hooks did, into the handoff records: a delivery a session took is claimed (when, by which session),
+    and its letters are marked as read (finish_handoff) by whoever wrote that, the scan or the window, so only once.
     One no session took in UNCLAIMED_SECONDS, or whose chosen session has ended, moves to expired/ and is unclaimed,
     with one notice for each of its letters: the card offers to hand it off elsewhere (one withdraw took back has
     none). Returns whether anything changed. With withdraw, the only place where a delivery ends (a session cannot
@@ -834,11 +905,12 @@ def settle_sessions(store, repos, now=None):
             gone[path.name.removesuffix(f".{match[5]}.json") + ".json"] = {
                 "late": "expired", "ended": "session_ended", "withdrawn": "withdrawn", "off": "withdrawn_folder"}[match[5]]
     changed = False
+    claimed = []
+    by_group = {group_key(repo): repo for repo in config["repos"]}
     # Written only when a record waits for one of these (an expired delivery stays in expired/ for days).
     state = store.read()
     named = _deliveries(state)
     if _deliveries(state, waiting=True) & (set(taken) | set(gone)):
-        by_group = {group_key(repo): repo for repo in repos}
         with store.edit() as live:
             for key, records in live.get("handoffs", {}).items():
                 for record in records if isinstance(records, list) else ():
@@ -847,6 +919,7 @@ def settle_sessions(store, repos, now=None):
                     name = record.get("delivery")
                     if name in taken:
                         record.update(outcome="claimed", claimed_at=taken[name][0], claimed_by=taken[name][1])
+                        claimed.append(key)
                         changed = True
                     elif name in gone:
                         record.update(outcome="unclaimed", code=gone[name], unclaimed_at=now)
@@ -864,6 +937,10 @@ def settle_sessions(store, repos, now=None):
         # record, which the next settle finds (sweep removes one never named after SESSION_DAYS).
         if (path.stem + ".json" if path.suffix == ".taking" else path.name) in named:
             path.unlink(missing_ok=True)
+    for key in claimed:
+        repo = by_group.get(json.loads(key)[0])
+        if repo is not None:   # a group no longer configured has nothing to mark
+            finish_handoff(config, repo, store, config_path, key)
     return changed
 
 
@@ -931,8 +1008,8 @@ def new_record(target, outcome, *, at, workspace=None, note=None, token=None, mo
 def add_records(store, entries, *, seen=()):
     """Append records in one state write: entries are (key, record). Handing a letter off counts as having seen it
     (seen: its (group, filename, blob)). A letter that reached its new target is not for a running session any more:
-    what still waited for one with it is taken back first (withdraw; a failed try leaves it waiting). Nothing else
-    changes: a handoff is not a read."""
+    what still waited for one with it is taken back first (withdraw; a failed try leaves it waiting). The records come
+    first: marking as read what an AI has got is the caller's next step, and may fail without losing them."""
     with store.edit() as state:
         withdraw(store.data, state, {key for key, record in entries if handed(record)})
         records = state.setdefault("handoffs", {})
@@ -994,9 +1071,24 @@ def latest_key(state, group, filename):
     return best and best[1]
 
 
+def kept_note(store, state, key):
+    """The handoff file of a letter handed off before and its verification ID, (path, token), while both are here; None
+    when it is to be made again (rebuild_note). Without its ID's record verify-handoff would only say it has expired.
+    Records of older versions name no ID (token None): their file goes as it is."""
+    group, filename, fingerprint = json.loads(key)
+    path = store.handoff_path(dict(repo=group, filename=filename, fingerprint=fingerprint))
+    records = state.get("handoffs", {}).get(key)
+    token = next((r["token"] for r in reversed(records if isinstance(records, list) else ())
+                  if isinstance(r, dict) and r.get("token")), None)
+    if not path.is_file() or token and not safe_child(store.data, HANDOFF, token + ".json").is_file():
+        return None
+    return path, token
+
+
 def rebuild_note(store, config, repo, key):
-    """A letter that is no longer waiting, handed off before, whose handoff file has gone: the file again from the
-    reviewed copy at the checked commit (inbox or archive), when that copy still has this version of it."""
+    """A letter that is no longer waiting, handed off before, whose handoff file has gone (or its verification ID,
+    kept_note): the file again from the reviewed copy at the checked commit (inbox or archive), when that copy still
+    has this version of it."""
     from .history import reviewed_item
     lang = i18n.current(store.data)
     group, name, fingerprint = json.loads(key)
@@ -1006,15 +1098,19 @@ def rebuild_note(store, config, repo, key):
         item, _ = reviewed_item(config, repo, state["repos"].get(group, {}), name, lang=lang, state=state)
     if item is None or item["fingerprint"] != fingerprint:
         raise i18n.coded(ValueError(t("handoff_note_gone", lang)), "stale")
+    if item["blob_id"] is None:   # in archive/ at that commit: the file names this blob, and verify-handoff wants it
+        git = Git(group_clone(repo), tools=Tools(config))
+        item["blob_id"] = git.objects(item["pinned"], paths(bridge_root(repo)).archive)[name][2]
     return handoff_note(store, item, repo, rebuilt=True)
 
 
 def remind(store, repos, now=None):
-    """One notice for each letter handed off REMIND_SECONDS ago and still not marked as read."""
+    """One notice for each letter handed off REMIND_SECONDS ago and still not marked as read: only its folder was opened
+    or its prompt copied, or marking it did not work or was undone. One whose receipt has yet to go out is read."""
     from . import notices
     now = time.time() if now is None else now
     state, pending = store.snapshot()
-    waiting = {store.item_key(item) for item in pending}
+    waiting = {store.item_key(item) for item in pending} - queued_reads(state)
     by_group = {group_key(repo): repo for repo in repos}
     due = [key for key, records in state.get("handoffs", {}).items()
            if key in waiting and json.loads(key)[0] in by_group and _due(records, now)]

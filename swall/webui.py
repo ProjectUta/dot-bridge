@@ -836,8 +836,8 @@ class Api(ClientApi):
 
     def _handoff_plan(self, refs):
         """What handing these letters off would do now. A letter waiting to be reviewed goes as it is (after its
-        analysis, like before); one that is not waiting any more (read, or marked read by an older version when it
-        was handed off) goes again with its handoff file, made again from the reviewed copy when it has gone."""
+        analysis, like before); one that is not waiting any more (read, by the user or once an AI had it) goes again
+        with its handoff file, made again from the reviewed copy when it has gone (handoff.kept_note)."""
         lang = self._lang()
         settings = self._settings()
         state, checked = self._checked_queue()
@@ -865,9 +865,8 @@ class Api(ClientApi):
                 if key is None or queued.get((group, name), key) != key:
                     # Never handed off; or another version is waiting and not yet checked: never an older one instead.
                     raise ValueError(t("stale", lang))
-                parts = json.loads(key)
-                own = self._store.handoff_path(dict(repo=parts[0], filename=parts[1], fingerprint=parts[2]))
-                letters.append(dict(ref=ref, key=key, source="note" if own.is_file() else "rebuild"))
+                kept = handoff.kept_note(self._store, state, key)
+                letters.append(dict(ref=ref, key=key, source="note" if kept else "rebuild"))
             except ValueError as error:
                 blocked.append(dict(ref=ref, code="blocked", error=_write_error(error, lang)))
         groups = []
@@ -933,13 +932,15 @@ class Api(ClientApi):
 
     @_persist
     def handoff_confirm(self, token, target, mode=None, session=None, repo=None):
-        """Hand off what handoff_preview showed to the target the user chose. Whatever happens, no read receipt is
-        queued and the letters stay where they were (waiting ones keep waiting): each gets a record in
-        handoffs[key], a failed attempt too. mode "running" (a target with that mode): each group's handoff file
-        waits for a Claude Code session running in its working folder, the next one to take a prompt there, or only
-        the session given (one of preview's sessions, one group only). repo (target "clipboard" only; needed with
-        letters of several repositories): only this one of preview's clipboard rows goes, and the preview stays good
-        for the others. Returns a HandoffResult."""
+        """Hand off what handoff_preview showed to the target the user chose. Each letter gets a record in
+        handoffs[key], a failed attempt too. A waiting letter an AI was opened with (handoff.OPENED) is then marked as
+        read, each on its own, as the user would (_mark_read; read in its row, the receipts in tasks): one that cannot
+        be marked stays to review, and its handoff is as good. With the folder opened or the prompt copied, letters
+        stay to review too. mode "running" (a target with that mode): each group's handoff file waits for a Claude Code
+        session running in its working folder, the next one to take a prompt there, or only the session given (one of
+        preview's sessions, one group only); the letters are marked once it took them (handoff.settle_sessions). repo
+        (target "clipboard" only; needed with letters of several repositories): only this one of preview's clipboard
+        rows goes, and the preview stays good for the others. Returns a HandoffResult."""
         lang = self._lang()
         _string(token, 64, lang)
         _string(target, 32, lang)
@@ -975,7 +976,7 @@ class Api(ClientApi):
         now = time.time()
         folders = {row["group"]: row for row in groups}
         available = self._available_targets()
-        results, records, seen, notes, done, deliveries = [], [], [], {}, [], {}
+        results, records, seen, notes, done, deliveries, opened = [], [], [], {}, [], {}, []
         for group in dict.fromkeys(letter["ref"]["group"] for letter in letters):
             repo = self._repos[group]
             entries = [letter for letter in letters if letter["ref"]["group"] == group]
@@ -1015,12 +1016,15 @@ class Api(ClientApi):
                 running = dict(mode=mode, session=session, delivery=deliveries.get(group)) if mode == "running" else {}
                 records.append((entry["key"], handoff.new_record(target, outcome, at=now, workspace=workspace,
                                                                  note=name, token=tokens.get(entry["key"]), **running)))
-                row = dict(entry["ref"], outcome=outcome["outcome"])
+                row = dict(entry["ref"], outcome=outcome["outcome"], read=False)
                 row.update((k, outcome[k]) for k in ("code", "error") if outcome.get(k))
                 results.append(row)
+                if entry["source"] == "pending" and outcome["outcome"] in handoff.OPENED:
+                    opened.append((entry["key"], row))
         handoff.add_records(self._store, records, seen=seen)
         result = {"ok": any(row["outcome"] != "failed" for row in results),
                   "target": {"id": target, "label": option["label"]}, "mode": mode, "results": results,
+                  "tasks": self._mark_opened(opened),
                   "blocked": [dict(row["ref"], code=row["code"], error=row["error"]) for row in blocked],
                   "groups": list(folders)}
         if len(folders) == 1:
@@ -1035,7 +1039,21 @@ class Api(ClientApi):
             # Nothing reached its target: the preview stays, another target can be confirmed with it.
             failed = next(row for row in results if row["outcome"] == "failed")
             result.update(code=failed.get("code"), error=failed.get("error"))
+        if result["tasks"]:
+            result.update(queued=True, undo_until=max(task["undo_until"] or 0 for task in result["tasks"]) or None)
         return result
+
+    def _mark_opened(self, opened):
+        """Mark the letters an AI was just opened with as read (opened: (key, result row)); returns their receipts'
+        rows (_enqueue). Whatever goes wrong with one, the AI has it: it stays to review, and the rest go on."""
+        tasks = []
+        for key, row in opened:
+            try:
+                tasks.extend(self._mark_read(key).get("tasks", ()))   # none: it was unread on this device only
+                row["read"] = True
+            except Exception as error:
+                handoff.log_unread(self._store, row["group"], error)
+        return tasks
 
     def _to_session(self, folder, note, session, deliveries, lang, keys):
         """One group's handoff file, left for a session running in its working folder (folder: the preview's row).
@@ -1062,13 +1080,11 @@ class Api(ClientApi):
         """The handoff file of one planned letter and its verification ID."""
         if entry["source"] == "pending":
             return handoff.handoff_note(self._store, entry["item"], repo)
-        parts = json.loads(entry["key"])
-        path = self._store.handoff_path(dict(repo=parts[0], filename=parts[1], fingerprint=parts[2]))
-        if entry["source"] == "note" and path.is_file():
-            records = self._store.read().get("handoffs", {}).get(entry["key"], [])
-            token = next((r.get("token") for r in reversed(records) if r.get("token")), None)
-            return path, token
-        return handoff.rebuild_note(self._store, self._config, repo, entry["key"])
+        kept = handoff.kept_note(self._store, self._store.read(), entry["key"]) if entry["source"] == "note" else None
+        if kept is None:
+            return handoff.rebuild_note(self._store, self._config, repo, entry["key"])
+        handoff.refresh_note(self._store, entry["key"], *kept)
+        return kept
 
     @_read
     def client_open_handoff_note(self, record_id):
@@ -2630,7 +2646,7 @@ def _watch_ui(api, token, stop, wait_request=None):
             if taken != sessions_seen:
                 sessions_seen = taken
                 with suppress(OSError, ValueError):
-                    handoff.settle_sessions(api._store, api._config["repos"])
+                    handoff.settle_sessions(api._store, api._config, config_path=api._config_path)
             if not (api._drawer_open or api._chat_open):
                 continue
             # External processes publish atomically. Only changing files trigger

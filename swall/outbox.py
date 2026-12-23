@@ -32,7 +32,7 @@ def _task(repo, kind, name, pinned, *, undo=False, **fields):
 
 
 def read_task(config, repo, store, item, queue_key=None, *, checked=None, record=None):
-    """Marking as read: the receipt waits UNDO_SECONDS before it goes out (every read task comes from the user)."""
+    """Marking as read: the receipt waits UNDO_SECONDS before it goes out (marked by the user, or handed to an AI)."""
     group = group_key(repo)
     if record is None:
         record = store.read()["repos"].get(group, {})

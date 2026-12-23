@@ -877,8 +877,8 @@ class Store:
             if not different_blob and not keep_handoff:
                 state["handed_off_at"].pop(key, None)
                 state.get("handoff_backends", {}).pop(key, None)
-            if status == "read_elsewhere" and not keep_handoff:
-                self.drop_handoff(item)
+            if status == "read_elsewhere" and not keep_handoff and key not in handed_keys(state):
+                self.drop_handoff(item)   # one an AI may be working from stays (handoff.sweep)
             if delivery:
                 self.record_delivery(state, *delivery)
             self.save(state)  # A crash here cannot make a handled item actionable.

@@ -237,7 +237,7 @@ def _legacy(store, state):
 
 def migrate_handoffs(store, repos):
     """The old handoff marked the letter as read at once ("handed_off" and a queued receipt). Now a handoff is a
-    record in handoffs[key] and only the user marks a letter as read (design 4.10):
+    record in handoffs[key], and a letter is read once its receipt is out, whoever queued it (design 4.10):
 
     - each handed_off letter gets a "legacy" record (target unknown when none was kept, never taken for Claude);
     - a receipt that version queued and that has not gone out is withdrawn, the letter is scanned again and comes

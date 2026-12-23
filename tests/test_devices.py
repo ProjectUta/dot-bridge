@@ -556,8 +556,8 @@ class DevicesTests(RepositoryFixture):
                 self.assertFalse(self.b.client_devices_confirm("handoff", args, preview["preview_hash"], True)["ok"])
             self.assertFalse(self.b.client_devices_confirm("handoff", args, "a"*64, True)["ok"])
             launch.assert_not_called()
-            result = self.apply(self.b, "handoff", **args)
-            self.assertTrue(result["launched"])
+            queued = self.apply(self.b, "handoff", **args)
+            self.assertTrue(queued["launched"])
             launch.assert_called_once()
             note = launch.call_args.args[1].read_text("utf8")
             self.assertIn(f"{handoff.START}\n{preview['raw']}\n{handoff.END}", note)
@@ -573,13 +573,46 @@ class DevicesTests(RepositoryFixture):
                                  available=["codex"])
             self.assertEqual(result["code"], "no_workspace")
             opened.assert_not_called()
-            # A handoff is not a read: no receipt is queued, the message stays unread and can go again.
+            # The AI has it: its read receipt is queued as "read" does it, with the undo window; it can go again.
             state = self.b._store.read()
-            self.assertEqual(state["outbox"], {})
-            self.assertEqual(state["handoffs"][self.b._store.key("devices", item["id"])][-1]["outcome"], "prefilled")
+            key = self.b._store.key("devices", item["id"])
+            task, = state["outbox"].values()
+            self.assertEqual((task["kind"], task["envelope"]["message"], queued["job"], queued["undo_until"]),
+                             ("device", item["id"], task["id"], task["undo_until"]))
+            self.assertTrue(queued["read"] and queued["queued"])
+            self.assertEqual(state["handoffs"][key][-1]["outcome"], "prefilled")
             again, = self.b.client_devices_messages(a)["messages"]
-            self.assertTrue(again["handoff_ready"] and not again["read"])
+            self.assertEqual((again["handoff_ready"], again["read"], again["receipt"], again["outbox_id"]),
+                             (True, False, "pending", task["id"]))
             self.assertEqual([r["outcome"] for r in again["handoffs"]], ["prefilled"])
+            # Again while it waits: no second receipt, and the file starts by saying that it went before.
+            second = self.apply(self.b, "handoff", **args)
+            self.assertEqual((second["read"], list(self.b._store.read()["outbox"])), (False, [task["id"]]))
+            head, _, rest = launch.call_args.args[1].read_text("utf8").partition("\n\n")
+            self.assertRegex(head, handoff._HANDED_BEFORE)
+            self.assertEqual(rest, note)
+            # Taken back, and only the folder opened: it stays unread.
+            self.assertTrue(self.b.client_cancel_outbox([task["id"]])["ok"])
+            launch.return_value = {"outcome": "folder"}
+            self.assertFalse(self.apply(self.b, "handoff", **args)["read"])
+            self.assertEqual(self.b._store.read()["outbox"], {})
+            # The receipt cannot be queued: the AI was opened all the same, and the record is there.
+            launch.return_value = {"outcome": "started"}
+            with patch("swall.outbox._task", side_effect=OSError("fixture: refused")):
+                third = self.apply(self.b, "handoff", **args)
+            self.assertEqual((third["outcome"], third["read"], third["queued"]), ("started", False, False))
+            self.assertEqual([r["outcome"] for r in self.b._store.read()["handoffs"][key]],
+                             ["prefilled", "prefilled", "folder", "started"])
+            # It goes out like any other: read on both devices.
+            queued = self.apply(self.b, "handoff", **args)
+            with patch("swall.devices.time.time", return_value=queued["undo_until"] + 1):
+                self.sync(self.b)
+            self.sync(self.a)
+            for side, peer in ((self.a, b), (self.b, a)):
+                self.assertTrue(side.client_devices_messages(peer)["messages"][0]["read"])
+            # Read by now: it can go again, and nothing is queued.
+            self.assertFalse(self.apply(self.b, "handoff", **args)["read"])
+            self.assertEqual(self.b._store.read()["outbox"], {})
 
     def test_rename_requires_fresh_analysis_and_review_of_the_same_envelope(self):
         a, b = self.pair()

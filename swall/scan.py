@@ -1147,7 +1147,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                     state["version"] = STATE_VERSION
             try:
                 from .handoff import remind, settle_sessions
-                settle_sessions(store, config["repos"])   # what running sessions took in, or did not in a day
+                settle_sessions(store, config, config_path=config_path)   # what running sessions took in, or did not
                 remind(store, config["repos"])   # a letter handed off a day ago and still not marked as read
             except (OSError, ValueError):
                 pass   # a reminder never stops the scan; the next one tries again

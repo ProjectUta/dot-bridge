@@ -1429,8 +1429,8 @@ class Delivery(unittest.TestCase):
                 self.assertFalse(api.client_device_card_continue(*args, preview["preview_hash"], False)["ok"])
                 result = api.client_device_card_continue(*args, preview["preview_hash"], True)
                 self.assertTrue(result["ok"], result)
-                # Continuing is not reading: no receipt is queued, the card stays unread.
-                self.assertFalse(result["queued"])
+                # Continuing is not reading, with an AI opened either: no receipt is queued, the card stays unread.
+                self.assertFalse(result["queued"] or result["read"])
                 self.assertEqual(self.store.read()["outbox"], {})
                 self.assertFalse(self.store.read()["devices"]["messages"][item["id"]]["read"])
                 records = self.store.read()["handoffs"][key]
@@ -1445,6 +1445,8 @@ class Delivery(unittest.TestCase):
             note = handoff.note_path(self.store, records[-1]["note"]).read_text(encoding="utf-8")
             self.assertIn("--continues " + item["id"], note)
             self.assertIn("check tests", note)
+            self.assertRegex(note.partition("\n\n")[0], handoff._HANDED_BEFORE)   # continued before: it says so first
+            self.assertIn(handoff.target_label("file", "en"), note.partition("\n\n")[0])
             self.assertEqual(update_rules.call_count, 2)
             # Its CLAUDE.local.md (when the user has turned it on) is the hooks module's: the folder may get one now.
             update_rules.assert_called_with(self.store.data.parent, self.config, self.store.data, add=[str(folder)])

@@ -18,13 +18,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import Mock, patch
 
 import install_snapshot as installer
-from swall import handoff, hooks, session_inbox, webui
-from swall.state import handed_keys, pending_keys
+from swall import handoff, hooks, outbox, session_inbox, webui
+from swall.state import Store, handed_keys, pending_keys
 from swall.state import read_json, write_json
 from tests.test_groupadmin import KEY, LETTER
 from tests.test_handoff_redo import _Flow
@@ -466,7 +467,8 @@ class DeliveryTests(_Running):
         record, = self.records()
         self.assertEqual((record["mode"], record["session"], record["outcome"]), ("running", None, "queued_for_session"))
         self.assertTrue(record["delivery"])
-        # Not a read, nothing opened: T3 for this outcome too.
+        self.assertEqual((result["results"][0]["read"], result["tasks"]), (False, []))
+        # No session has it yet: not a read, nothing opened.
         state = self.store.read()
         self.assertEqual((state["outbox"], state["handled"]), (before["outbox"], before["handled"]))
         self.assertIn(self.key, {self.store.item_key(i) for i in self.store.pending()})
@@ -479,13 +481,19 @@ class DeliveryTests(_Running):
         note = self.store.handoff_path(next(i for i in self.store.pending() if i["filename"] == A))
         self.assertEqual(said, f"[Dot Bridge] 新交接单：请读 {note}（编号 {record['delivery'].split('-')[-1][:8]}）\n")
         self.assertEqual(self.prompt("this-session"), "")
-        self.assertTrue(handoff.settle_sessions(self.store, self.config["repos"]))
+        self.assertTrue(handoff.settle_sessions(self.store, self.config))
         record, = self.records()
         self.assertEqual((record["outcome"], record["claimed_by"]), ("claimed", session_inbox.session_key("this-session")))
         self.assertAlmostEqual(record["claimed_at"], time.time(), delta=60)
         self.assertEqual(os.listdir(session_inbox.claimed_dir(self.store.data)), [])
-        self.assertEqual([(h["outcome"], bool(h["claimed_at"])) for h in self.message(A)["handoffs"]], [("claimed", True)])
-        self.assertFalse(handoff.settle_sessions(self.store, self.config["repos"]))   # nothing more to settle
+        message = self.message(A)
+        self.assertEqual([(h["outcome"], bool(h["claimed_at"])) for h in message["handoffs"]], [("claimed", True)])
+        self.assertTrue(message["read_pending"])   # the session has it: marked as read, as the button does
+        task, = self.store.read()["outbox"].values()
+        self.assertEqual((task["kind"], task["queue_key"], task["status"]), ("read", self.key, "pending"))
+        self.assertFalse(handoff.settle_sessions(self.store, self.config))   # nothing more to settle
+        self.assertTrue(self.drain())
+        self.assertEqual(self.store.read()["handled"][self.key], "marked_read")
 
     def test_a_portable_folder_moved_while_it_waited_the_line_names_where_the_file_is_now(self):
         # Review N1 (round 4): the handoff file goes with the data folder of a portable install folder moved since;
@@ -533,16 +541,16 @@ class DeliveryTests(_Running):
         self.api.handoff_confirm(self.preview(B)["token"], "claude-cli", "running",
                                  session_inbox.session_key("ending-session"))
         session_inbox.forget(self.store.data, "ending-session")   # its SessionEnd hook
-        self.assertTrue(handoff.settle_sessions(self.store, self.config["repos"]))
+        self.assertTrue(handoff.settle_sessions(self.store, self.config))
         self.assertEqual([(r["outcome"], r["code"]) for r in self.records(B)], [("unclaimed", "session_ended")])
         self.assertEqual(self.records(A)[0]["outcome"], "queued_for_session")
         later = time.time() + handoff.UNCLAIMED_SECONDS + 60
         # A day on, still waiting for a session: no "handed off a day ago, not marked as read" for it.
         self.assertEqual(handoff.remind(self.store, self.config["repos"], now=later), 0)
-        self.assertTrue(handoff.settle_sessions(self.store, self.config["repos"], now=later))
+        self.assertTrue(handoff.settle_sessions(self.store, self.config, now=later))
         written = self.store.path.read_bytes()
         os.utime(self.store.path, (1, 1))
-        self.assertFalse(handoff.settle_sessions(self.store, self.config["repos"], now=later))
+        self.assertFalse(handoff.settle_sessions(self.store, self.config, now=later))
         # Nothing more to settle: state.json is not even written again (the windows would refresh for nothing).
         self.assertEqual((self.store.path.stat().st_mtime, self.store.path.read_bytes()), (1, written))
         self.assertEqual([(r["outcome"], r["code"]) for r in self.records(A)], [("unclaimed", "expired")])
@@ -602,7 +610,7 @@ class WithdrawTests(_On):
         self.assertEqual((self.files(session_inbox.inbox_dir), self.files(session_inbox.expired_dir)),
                          ([], [delivery[:-5] + ".withdrawn.json"]))
         self.assertIn(self.key, handed_keys(self.store.read()))   # handed off: to the folder
-        self.assertFalse(handoff.settle_sessions(self.store, self.config["repos"]))
+        self.assertFalse(handoff.settle_sessions(self.store, self.config))
         self.assertEqual(self.handoff_notices(), [])   # the user's own doing: no notice
         self.assertEqual([h["code"] for h in self.message(A)["handoffs"]], ["withdrawn", None])
 
@@ -612,7 +620,7 @@ class WithdrawTests(_On):
         self.running(session=session_inbox.session_key("chosen-session"))   # then, again, the chosen one
         said = [self.prompt("other-session"), self.prompt("chosen-session")]
         self.assertEqual([("[Dot Bridge]" in s) for s in said], [False, True], said)
-        self.assertTrue(handoff.settle_sessions(self.store, self.config["repos"]))
+        self.assertTrue(handoff.settle_sessions(self.store, self.config))
         self.assertEqual(self.outcomes(), [("unclaimed", "withdrawn"), ("claimed", None)])
 
     def test_handed_again_the_old_one_goes_before_the_new_one_comes(self):
@@ -686,7 +694,7 @@ class WithdrawTests(_On):
         self.running()
         self.assertIn("[Dot Bridge]", self.prompt("fast-session"))
         self.assertTrue(self.api.handoff_confirm(self.preview(A)["token"], "file")["ok"])   # handed again after that
-        self.assertTrue(handoff.settle_sessions(self.store, self.config["repos"]))
+        self.assertTrue(handoff.settle_sessions(self.store, self.config))
         self.assertEqual(self.outcomes(), [("claimed", None), ("folder", None)])
 
     def test_taken_back_before_its_record_was_written_it_is_settled_all_the_same(self):
@@ -695,7 +703,7 @@ class WithdrawTests(_On):
         delivery = self.records()[0]["delivery"]
         self.assertTrue(session_inbox.withdraw(self.store.data, delivery))
         self.assertEqual(self.prompt("later-session"), "")
-        self.assertTrue(handoff.settle_sessions(self.store, self.config["repos"]))
+        self.assertTrue(handoff.settle_sessions(self.store, self.config))
         self.assertEqual(self.outcomes(), [("unclaimed", "withdrawn")])
         self.assertEqual(self.handoff_notices(), [])
 
@@ -709,23 +717,109 @@ class SettleTests(_On):
 
         def racing(store, records, **kwargs):
             self.assertIn("[Dot Bridge]", self.prompt("fast-session"))   # the session took it at once
-            handoff.settle_sessions(self.store, self.config["repos"])   # the scan or the window settles meanwhile
+            handoff.settle_sessions(self.store, self.config)   # the scan or the window settles meanwhile
             self.assertEqual(len(self.files(session_inbox.claimed_dir)), 1)   # kept for its record
             return original(store, records, **kwargs)
 
         with patch.object(handoff, "add_records", racing):
             self.running()
-        self.assertTrue(handoff.settle_sessions(self.store, self.config["repos"]))
+        self.assertTrue(handoff.settle_sessions(self.store, self.config))
         record, = self.records()
         self.assertEqual((record["outcome"], record["claimed_by"]), ("claimed", session_inbox.session_key("fast-session")))
         self.assertEqual(self.files(session_inbox.claimed_dir), [])
         # One no record ever names goes after a week (sweep).
         session_inbox.deliver(self.store.data, self.work, "[Dot Bridge] x")
         self.assertIn("[Dot Bridge] x", self.prompt("fast-session"))
-        handoff.settle_sessions(self.store, self.config["repos"])
+        handoff.settle_sessions(self.store, self.config)
         self.assertEqual(len(self.files(session_inbox.claimed_dir)), 1)
         handoff.sweep(self.store, now=time.time() + handoff.SESSION_DAYS * 86400 + 60)
         self.assertEqual(self.files(session_inbox.claimed_dir), [])
+
+    def reads(self):
+        return [row["queue_key"] for row in self.store.read()["outbox"].values() if row["kind"] == "read"]
+
+    def test_the_scan_and_the_window_settling_at_once_mark_it_once(self):
+        self.running()
+        self.assertIn("[Dot Bridge]", self.prompt("fast-session"))
+        marked = []
+        real = handoff.finish_handoff
+
+        def finish(*args):
+            marked.append(args[-1])
+            real(*args)
+
+        gate = threading.Barrier(4)
+
+        def settle():
+            store = Store(self.store.data)   # as another process has it
+            gate.wait()
+            handoff.settle_sessions(store, self.config)
+
+        with patch.object(handoff, "finish_handoff", finish):
+            threads = [threading.Thread(target=settle) for _ in range(4)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(60)
+        self.assertEqual((marked, self.reads(), self.outcomes()), ([self.key], [self.key], [("claimed", None)]))
+        # Undone by the user: a later scan does not mark it again.
+        task, = self.store.read()["outbox"]
+        self.assertTrue(self.api.client_cancel_outbox([task])["ok"])
+        handoff.settle_sessions(self.store, self.config)
+        self.assertEqual((self.reads(), self.outcomes()), ([], [("claimed", None)]))
+        self.assertTrue(self.message(A)["pending"])
+
+    def test_each_letter_a_session_took_is_marked_unless_it_is_not_waiting_any_more(self):
+        other = self.queue(B)
+        self.running(A, B)   # one handoff file
+        self.assertIn("[Dot Bridge]", self.prompt("fast-session"))
+        self.api.ignore(other)   # after the session took it
+        self.assertTrue(handoff.settle_sessions(self.store, self.config))
+        self.assertEqual((self.reads(), self.store.read()["handled"]), ([self.key], {other: "ignored"}))
+        self.assertEqual((self.outcomes(A), self.outcomes(B)), ([("claimed", None)], [("claimed", None)]))
+
+    def test_one_that_cannot_be_marked_stays_to_review_and_is_claimed(self):
+        self.running()
+        self.assertIn("[Dot Bridge]", self.prompt("fast-session"))
+        with patch("swall.outbox.read_task", side_effect=ValueError("fixture: refused")):
+            self.assertTrue(handoff.settle_sessions(self.store, self.config))
+        self.assertEqual((self.reads(), self.outcomes()), ([], [("claimed", None)]))
+        self.assertTrue(self.message(A)["pending"])
+
+    def test_whatever_goes_wrong_with_one_the_next_of_the_same_file_is_marked(self):
+        other = self.queue(B)
+        self.running(A, B)
+        self.assertIn("[Dot Bridge]", self.prompt("fast-session"))
+        real = outbox.read_task
+
+        def refusing(config, repo, store, item, *args, **kwargs):
+            if item["filename"] == A:
+                raise AttributeError("fixture: refused \udc80")   # the log cannot take this text either
+            return real(config, repo, store, item, *args, **kwargs)
+
+        with patch.object(outbox, "read_task", refusing):
+            self.assertTrue(handoff.settle_sessions(self.store, self.config))
+        self.assertEqual((self.reads(), self.outcomes(A), self.outcomes(B)),
+                         ([other], [("claimed", None)], [("claimed", None)]))
+
+    def test_marked_at_the_commit_checked_when_it_is_settled(self):
+        self.running()
+        self.assertIn("[Dot Bridge]", self.prompt("fast-session"))
+        self.push_letter("20260102-0900-other.md")   # and a scan checked it: the letter waiting is of the commit before
+        tip = self.follow()
+        self.assertNotEqual(tip, self.sha)
+        self.assertTrue(handoff.settle_sessions(self.store, self.config))
+        self.assertEqual([(row["queue_key"], row["pinned"]) for row in self.store.read()["outbox"].values()],
+                         [(self.key, tip)])
+
+    def test_one_unread_here_only_is_read_here_again(self):
+        item = next(i for i in self.store.pending() if i["filename"] == A)
+        self.assertTrue(self.store.mark_unread_here(item))
+        self.running()
+        self.assertIn("[Dot Bridge]", self.prompt("fast-session"))
+        self.assertTrue(handoff.settle_sessions(self.store, self.config))
+        state = self.store.read()
+        self.assertEqual((state["outbox"], state["local_unread"], self.store.pending()), ({}, {}, []))
 
     def test_a_hook_that_stopped_after_its_rename_took_it(self):
         self.running()
@@ -734,10 +828,10 @@ class SettleTests(_On):
         claimed.mkdir(parents=True, exist_ok=True)
         os.replace(Path(session_inbox.inbox_dir(self.store.data)) / delivery, claimed / (delivery[:-5] + ".taking"))
         self.assertEqual(self.prompt("later-session"), "")
-        self.assertFalse(handoff.settle_sessions(self.store, self.config["repos"]))   # it may still be writing it
+        self.assertFalse(handoff.settle_sessions(self.store, self.config))   # it may still be writing it
         old = time.time() - 700
         os.utime(claimed / (delivery[:-5] + ".taking"), (old, old))
-        self.assertTrue(handoff.settle_sessions(self.store, self.config["repos"]))
+        self.assertTrue(handoff.settle_sessions(self.store, self.config))
         record, = self.records()
         self.assertEqual((record["outcome"], record["claimed_by"]), ("claimed", None))
         self.assertEqual(self.files(session_inbox.claimed_dir), [])
@@ -849,11 +943,14 @@ class SessionRecordTests(_On):
     def test_the_reminder_day_counts_from_the_claim(self):
         self.running()
         self.prompt("taking-session")
-        self.assertTrue(handoff.settle_sessions(self.store, self.config["repos"]))
+        self.assertTrue(handoff.settle_sessions(self.store, self.config))
         with self.store.edit() as live:
             record, = live["handoffs"][self.key]
             record["at"] = record["claimed_at"] - 20 * 3600   # handed 20 hours before a session took it
             claimed = record["claimed_at"]
+        # Marked as read by that, it is not reminded of, sent or not; undone by the user, it is.
+        self.assertEqual(handoff.remind(self.store, self.config["repos"], now=claimed + 25 * 3600), 0)
+        self.assertTrue(self.api.client_cancel_outbox(list(self.store.read()["outbox"]))["ok"])
         self.assertEqual(handoff.remind(self.store, self.config["repos"], now=claimed + 5 * 3600), 0)
         self.assertEqual(handoff.remind(self.store, self.config["repos"], now=claimed + 25 * 3600), 1)
 
@@ -960,7 +1057,7 @@ class FolderWithdrawTests(HookFixture):
             state = self.store.read()
             self.assertEqual(set(state.get("known", {})), {self.key})
             self.assertEqual(pending_keys(dict(state, tray_letters=[self.key])), set())
-        handoff.settle_sessions(self.store, read_json(self.config)["repos"],
+        handoff.settle_sessions(self.store, read_json(self.config),
                                 now=time.time() + handoff.UNCLAIMED_SECONDS + 60)
         self.assertEqual([n for n in self.store.read().get("notices", []) if n.get("kind") == "handoff"], [])
 

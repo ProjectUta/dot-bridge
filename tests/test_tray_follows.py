@@ -232,7 +232,7 @@ class KnownTests(Waiting):
         with self.store.edit() as state:                          # as settle_sessions writes it a day later
             state["handoffs"][self.a][0].update(outcome="unclaimed", code="expired")
         self.assertEqual(self.news(), {self.a, self.b})
-        self.assertFalse(settle_sessions(self.store, [self.repo]))
+        self.assertFalse(settle_sessions(self.store, self.config))
 
     def test_unignored_although_it_was_not_found_and_a_scan_finds_it_after_all(self):
         item = self.item(self.a)
