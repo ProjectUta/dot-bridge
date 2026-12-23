@@ -114,6 +114,8 @@
                 <div class="setup-option-grid" id="pref-handoff-list" role="radiogroup"></div>
                 <div class="setup-callout setup-callout--danger is-hidden-el" id="pref-handoff-error" role="alert"></div>
                 <span class="setup-hint" id="pref-handoff-hint"></span>
+                <!-- Only while this computer has none of the AI tools; step 4 says more -->
+                <div class="setup-callout setup-callout--info is-hidden-el" id="pref-handoff-none-note" role="status"></div>
               </div>
             </div>
 
@@ -267,7 +269,8 @@
                 <span class="setup-choice-desc" id="ai-mode-api-desc"></span>
               </button>
             </div>
-            <!-- Only AI command-line tools found on this computer are offered -->
+            <!-- Only AI command-line tools found on this computer are offered; with no AI tool at all, this says which
+                 ones Dot Bridge works with -->
             <div class="setup-callout setup-callout--info is-hidden-el" id="ai-cli-none-note" role="status"></div>
 
             <!-- CLI panel -->

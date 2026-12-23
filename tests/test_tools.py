@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -110,6 +111,7 @@ class DetectTests(unittest.TestCase):
 
     def test_the_ids_are_the_backends(self):
         self.assertEqual(tools.IDS, tuple(backends.LABELS))
+        self.assertEqual(tools.IDS, tuple(tools.NAMES))
         self.assertEqual(tools.IDS, tuple(handoff.CLI_LABELS))
         self.assertEqual(set(tools.APP_FOLDER), set(tools.IDS))
         self.assertEqual(set(tools.MAC_APPS), set(tools.IDS))
@@ -132,6 +134,58 @@ class DetectTests(unittest.TestCase):
             self.assertEqual((row["installed"], row["version"], row["logged_in"]), (True, "2.1.3", None))
         with patch.object(tools.subprocess, "run", side_effect=OSError("gone")):
             self.assertEqual(tools.probe("claude", ["claude"]), (None, None))
+
+
+class NoneDetectedTests(unittest.TestCase):
+    """What the setup wizard is told while this device has no AI tool (client_setup_status)."""
+
+    @contextlib.contextmanager
+    def device(self, installed):
+        """The setup methods on a device that has the tools installed: {(id, kind)}, which may change meanwhile."""
+        class Api(setupapi.SetupApi):
+            _config = {}
+            _store = SimpleNamespace(data=None)
+            _group_config_path = _cache_health = lambda *args: None
+            _lang = lambda self: "en"
+            client_group_project_folders = lambda self: []
+
+        def prefix(config, backend):
+            if (backend, "cli") not in installed:
+                raise ValueError("找不到")
+            return [backend]
+        with patch.object(tools, "app_installed", side_effect=lambda backend: (backend, "app") in installed), \
+                patch.object(backends, "command_prefix", side_effect=prefix), \
+                patch.object(backends, "analysis_options", return_value=dict(options=[], backend="none")), \
+                patch.object(setupapi, "summary", side_effect=lambda *args: dict(github={}, cli=[])), \
+                patch.object(setupapi.locations, "root_of_config"):
+            yield Api()
+
+    def status(self, installed):
+        with self.device(installed) as api:
+            return api.client_setup_status()
+
+    def test_none_is_detected_only_without_all_six(self):
+        self.assertIs(self.status(set())["none_detected"], True)
+        for backend in tools.IDS:
+            for kind in ("app", "cli"):
+                with self.subTest(backend=backend, kind=kind):
+                    self.assertIs(self.status({(backend, kind)})["none_detected"], False)
+
+    def test_each_check_looks_again(self):
+        # "Re-check" within the time that detect() keeps what it found (CACHE_SECONDS).
+        installed = set()
+        with self.device(installed) as api:
+            for tool in (("codex", "app"), ("codex", "cli")):
+                self.assertIs(api.client_setup_status()["none_detected"], True)
+                installed.add(tool)
+                self.assertFalse(any(found.installed for found in tools.detect(api._config)))   # what it kept is old
+                self.assertIs(api.client_setup_status()["none_detected"], False)
+                installed.clear()
+
+    def test_the_supported_ones_are_the_product_names(self):
+        self.assertEqual(self.status(set())["supported"][:3], ["Claude Code", "Codex", "Antigravity"])
+        with patch.dict(tools.NAMES, nimbus="Nimbus Code"):   # one more: the page is told so, with nothing else to change
+            self.assertEqual(self.status(set())["supported"][-1], "Nimbus Code")
 
 
 if __name__ == "__main__":

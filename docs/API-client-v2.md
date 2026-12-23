@@ -100,7 +100,7 @@
 
 ### `client_preferences()`
 
-读取本机引导偏好，不写文件。没有存过语言时，`language` 是系统显示语言，认不出时为英文（`client_handshake` 会把它存下来）。`handoff_targets` 是转交去处（见“转交去处（TargetView）”），引导里“按推荐（X）”对应没有保存的 `default`，保存的去处本机已没有时显示“X（本机已没有）”，不能选。
+读取本机引导偏好，不写文件。没有存过语言时，`language` 是系统显示语言，认不出时为英文（`client_handshake` 会把它存下来）。`handoff_targets` 是转交去处（见“转交去处（TargetView）”），引导里“每次询问”对应没有保存的 `default`，保存的去处本机已没有时显示“X（本机已没有）”，不能选。
 
 引导以 `choice_required` 判断是否仍需用户选择分析方式。新安装时 `backend` 为 null，停留在选择页。工具检测的 `ready` 和旧配置的默认后端均不能代替这一步。
 
@@ -161,7 +161,7 @@
 
 仅当 Python、Git、gh 均可用、GitHub 已登录、未发现明文回退，且 Git 提交身份完整时，`ready` 为真。AI 可跳过。Git 需要 2.30 以上，gh 需要 2.40 以上。私有包按上游发布日期计算 `age_days`，满 90 天时 `update_recommended=true`，显示“建议更新 Dot Bridge”。外部程序的发布日期、无法快速确认的 CLI 版本和登录状态可能为 null。
 
-`git.download` 和 `gh.download` 给出当前平台的固定包。安装前展示 `source`、`version`、`archive`、`url` 和估算的 `size_mb`。不支持的平台返回 null。CLI 三项分别提供 `install_command` 和 `login_command`。引导只列 `installed` 为真的 CLI，没装的不显示、不提供安装；一个都没有时只显示一句不点名产品的说明。`api` 返回三种协议的配置，与 `client_api_providers().providers` 一致。引导在同一张「模型 API」表单中用下拉菜单选择协议。下面只展开一个 CLI，省略下载项和 API 明细。
+`git.download` 和 `gh.download` 给出当前平台的固定包。安装前展示 `source`、`version`、`archive`、`url` 和估算的 `size_mb`。不支持的平台返回 null。CLI 三项分别提供 `install_command` 和 `login_command`。引导只列 `installed` 为真的 CLI，没装的不显示、不提供安装；一个都没有时只显示一句说明。`none_detected` 为真表示三家的桌面应用和 CLI 六种都没检测到，这时那句说明写出支持哪几家，名字用 `supported`（产品名，按显示顺序），页面里不另写；为假时说明不点名产品。`api` 返回三种协议的配置，与 `client_api_providers().providers` 一致。引导在同一张「模型 API」表单中用下拉菜单选择协议。下面只展开一个 CLI，省略下载项和 API 明细。
 
 ```json
 {
@@ -175,6 +175,7 @@
     "github": {"logged_in": true, "login": "sample-account", "plaintext": false},
     "identity": {"name": "sample-account", "email": "42+sample-account@users.noreply.github.com", "source": "github"},
     "cli": [{"id": "codex", "label": "Codex", "installed": false, "version": null, "logged_in": null, "install_command": "npm i -g @openai/codex", "login_command": "codex"}],
+    "supported": ["Claude Code", "Codex", "Antigravity"], "none_detected": true,
     "api": []
   }
 }

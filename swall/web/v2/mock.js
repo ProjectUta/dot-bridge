@@ -5623,6 +5623,8 @@
         github: ghCopy,
         identity: setupMock.identity,
         cli: setupMock.cli.map(function (c) { return Object.assign({}, c, {ready: Boolean(c.installed && c.version && c.logged_in !== false)}); }),
+        supported: setupMock.cli.map(function (c) { return HANDOFF_LABELS[c.id + "-cli"].replace(/ CLI$/, ""); }),
+        none_detected: !setupMock.handoff_options.length && !setupMock.cli.some(function (c) { return c.installed; }),
         api: localizeSetupProviders(setupMock),
         options: buildSetupBackendOptions(setupMock).options
       }));

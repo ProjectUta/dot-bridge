@@ -358,7 +358,7 @@ def _quote(text):
 # clipboard 把交接提示放进剪贴板，由用户粘贴到正在用的会话里。
 TARGETS = ("claude", "codex", "agy", "claude-cli", "codex-cli", "agy-cli", "file", "clipboard")
 FIXED = ("file", "clipboard")
-CLI_LABELS = {"claude": "Claude Code CLI", "codex": "Codex CLI", "agy": "Antigravity CLI"}
+CLI_LABELS = {backend: name + " CLI" for backend, name in tools.NAMES.items()}
 CREATE_NEW_CONSOLE = 0x00000010
 # "advised": an API was sent a device card's handoff file and answered. It opens nothing on this device and checks
 # nothing out, so a card it advised on has not been continued.

@@ -22,6 +22,10 @@ python release/public_check.py
 
 Platform-specific tests may skip. Check changes to installers on each affected operating system. Release tests use a temporary Git repository and a stand-in compiler.
 
+## Add an AI
+
+The supported AIs are listed once, in `swall/tools.py` (`IDS` and `NAMES`). Add the new one there and run `python -m unittest tests.test_ai_list` first: it names every table, script and text that still lacks it. [Section 2.8 of the AI backend design](docs/specs/SPEC-ai-backend.md) lists these places and the behavior that the test cannot check.
+
 ## Build a release
 
 1. Check [package-manifest.txt](release/package-manifest.txt). Each entry is a root-relative file or a directory ending in `/` that includes every tracked descendant. Keep release tooling, contributor files and design notes out of the package.
