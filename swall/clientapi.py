@@ -1549,7 +1549,7 @@ class ClientApi(SetupApi):
             self._chat_open = False
         return {"ok": True, "chat_open": False}
 
-    def toggle_drawer(self, force=None):
+    def toggle_drawer(self, force=None, *, instant_hide_then=None):
         if force is not None and type(force) is not bool:
             raise ValueError(i18n.t("arg_invalid", self._lang()))
         with self._window_lock:
@@ -1557,7 +1557,10 @@ class ClientApi(SetupApi):
             if opened:
                 self._leaving.reopen()
             if self._slide_drawer is not None:
-                self._slide_drawer(opened)
+                if not opened and instant_hide_then is not None:
+                    self._slide_drawer(False, instant_hide_then=instant_hide_then)
+                else:
+                    self._slide_drawer(opened)
             self._drawer_open = opened
             if not opened:
                 ClientApi._follow_drawer(self, False)

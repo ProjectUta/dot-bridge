@@ -1405,13 +1405,14 @@ def _drawer_dropped(api, rect, place, monitors, pointer_x=None, native_rights=No
     else:
         monitor, side = snapped
         target, dock = placement.docked(monitor[1], side), list(monitor[0])
-    if target != rect:
+    hide = placement.hide_on_drop(snapped, pointer_x, native_rights)
+    if not hide and target != rect:
         place(target)
     api._drawer_rect, api._drawer_dock, api._drawer_side, api._drawer_inner = target, dock, side, None
     _save_window(api._store.data, drawer_bounds=target,
                  drawer_docked={"monitor": dock, "side": side} if dock else False, drawer_side=side)
-    if placement.hide_on_drop(snapped, pointer_x, native_rights):
-        api.toggle_drawer(False)
+    if hide:
+        api.toggle_drawer(False, instant_hide_then=partial(place, target))
 
 
 def _display_list():
@@ -1448,9 +1449,7 @@ def _redock(api):
         card.queue.put((_place_docked, (api, card, rect)))
         return
     api._drawer_rect = rect
-    from System import Action
-    form = window.native
-    form.Invoke(Action(lambda: _set_form_rect(form, rect)))
+    _set_form_rect(window.native, rect)
 
 
 def _place_docked(api, card, rect):
@@ -1475,8 +1474,15 @@ def _form_rect(form):
 
 
 def _set_form_rect(form, rect):
-    scale = _form_scale(form)
-    form.SetBounds(*(round(v * scale) for v in rect))
+    def apply():
+        scale = _form_scale(form)
+        form.SetBounds(*(round(v * scale) for v in rect))
+
+    if form.InvokeRequired:  # The card worker after Hide, or the display watcher.
+        from System import Action
+        form.Invoke(Action(apply))
+    else:
+        apply()
 
 
 def _win_drag(form):

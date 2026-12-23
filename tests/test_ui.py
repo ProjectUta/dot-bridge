@@ -1583,8 +1583,15 @@ require("./mock.js");
             self.assertIsNone(webui._win_pointer_x())
             self.assertIsNone(webui._win_pointer_x())
             self.assertEqual((api, rect, monitors), (self.api, [400, 100, 320, 724], displays))
+            form.InvokeRequired = False
             place([946, 14, 320, 724])
             form.SetBounds.assert_called_once_with(1419, 21, 480, 1086)
+            form.InvokeRequired = True  # after a hiding drop, on the card worker
+            with patch.dict(sys.modules, {"System": NS(Action=lambda fn: fn)}):
+                place([960, 0, 320, 752])
+            form.SetBounds.assert_called_once()
+            form.Invoke.call_args.args[0]()
+            form.SetBounds.assert_called_with(1440, 0, 480, 1128)
             dropped.reset_mock()
             begin(form, None)
             form.WindowState = "Minimized"
@@ -1827,25 +1834,47 @@ require("./mock.js");
             reveal()
             self.assertEqual((api._drawer_dock, api._drawer_inner), ([0, 0, 1280, 800], None))
 
-    def test_drop_at_right_edge_saves_the_dock_before_hiding_and_reopens_there(self):
+    def test_drop_at_right_edge_hides_in_place_then_docks_and_reopens_there(self):
+        from swall.presentation import Card
         displays = [((0, 0, 1280, 800), (40, 0, 1240, 752))]
         api = self.api
         api._drawer_open = True
-        api._slide_drawer = Mock()
+        window, events = Mock(), []
+        window.hide.side_effect = lambda: events.append("hide")
+        card = Card(window, "drawer", self.store, window.show)
+        self.addCleanup(card.close)
+        card.ready = card.visible = card.opened = True
+        card.motion = Mock(origin=None)
+        card.motion.frames.side_effect = lambda opened: iter(())
+        api._drawer_card, api._slide_drawer = card, Mock(wraps=card.request)
+        api._present_chat = Mock()
+        self.assertTrue(api.open_chat("org/chat")["ok"])
+        chat = api._chat_target
+        api._present_chat.reset_mock()
         place = Mock()
         webui._drawer_dropped(api, [1130, 0, 320, 600], place, displays, pointer_x=1240)
         self.assertTrue(api._drawer_open)   # past the work area but the pointer is still beside the taskbar
         api._slide_drawer.assert_not_called()
-        place.reset_mock()
-        webui._drawer_dropped(api, [1130, 0, 320, 600], place, displays, pointer_x=1278)
         place.assert_called_once_with([920, 0, 320, 752])
-        api._slide_drawer.assert_called_once_with(False)
-        self.assertFalse(api._drawer_open)
+        place.reset_mock()
+        parked = Event()
+        place.side_effect = lambda rect: (events.append(rect), parked.set())
+        webui._drawer_dropped(api, [1130, 0, 320, 600], place, displays, pointer_x=1278)
+        api._slide_drawer.assert_called_once_with(False, instant_hide_then=ANY)
+        self.assertTrue(parked.wait(2))
+        self.assertEqual(events, ["hide", [920, 0, 320, 752]])
+        card.motion.frames.assert_not_called()
+        self.assertFalse(card.visible or card.opened or api._drawer_open or api._chat_open)
+        api._present_chat.assert_called_once_with(False)
         saved = webui.backends.read_settings(self.store.data)
         self.assertEqual(saved["drawer_bounds"], [920, 0, 320, 752])
         self.assertEqual(saved["drawer_docked"], {"monitor": list(displays[0][0]), "side": "right"})
         self.assertTrue(api.toggle_drawer()["drawer_open"])
         api._slide_drawer.assert_called_with(True)
+        self.assertTrue(card.refreshable.wait(2))
+        card.motion.frames.assert_called_once_with(True)
+        self.assertTrue(card.visible and api._chat_open)
+        api._present_chat.assert_called_with(True, chat, ANY)
         self.assertEqual((api._drawer_rect, webui._docked_side(api)), ([920, 0, 320, 752], "right"))
 
     def test_macos_pointer_is_read_on_the_main_thread_or_unknown(self):
@@ -3385,6 +3414,30 @@ function load(platform, hash, search = "") {
         card.opened = card.visible = True
         card._ready(False)
         window.run_js.assert_called_once_with("window.DotBridgeV2.refresh(true)")
+
+    def test_instant_hide_invalidates_pending_frames_and_parks_before_an_immediate_open(self):
+        from swall.presentation import Card
+        window, events = Mock(), []
+        card = Card(window, "drawer", self.store, window.show)
+        self.addCleanup(card.close)
+        card.ready = card.visible = card.opened = True
+        card.motion = Mock(origin=(1130, 0))
+        window.hide.side_effect = lambda: events.append("hide")
+        card.motion.cancel.side_effect = lambda: events.append("cancel")
+        card.motion.conceal.side_effect = lambda: events.append("conceal")
+
+        def frames(opened):
+            events.append("open" if opened else "close")
+            yield
+            events.append("finished")
+
+        card.motion.frames.side_effect = frames
+        revision = card.revision
+        card.request(False, instant_hide_then=lambda: events.append("park"))
+        card.queue.put((card._native_frame, (revision, frames(False))))
+        card.request(True)
+        self.assertTrue(card.refreshable.wait(2))
+        self.assertEqual(events, ["hide", "cancel", "park", "conceal", "open", "finished"])
 
     def test_windows_presents_a_populated_static_page_at_zero_host_alpha(self):
         from queue import Queue

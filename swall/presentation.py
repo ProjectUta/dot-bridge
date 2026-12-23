@@ -72,14 +72,23 @@ class Card:
         self.ready = True
         self._present()
 
-    def request(self, opened, target=None, started_ms=None):
+    def request(self, opened, target=None, started_ms=None, *, instant_hide_then=None):
         self.refreshable.clear()
-        self.queue.put((self._request, (opened, target, started_ms or time.time_ns() // 1_000_000)))
+        started_ms = started_ms or time.time_ns() // 1_000_000
+        self.queue.put((self._request, (opened, target, started_ms, instant_hide_then)))
 
-    def _request(self, opened, target, started_ms):
+    def _request(self, opened, target, started_ms, instant_hide_then=None):
         self.revision += 1
         self.opened, self.target, self.started_ms = opened, target, started_ms
-        if self.ready:
+        if not opened and instant_hide_then is not None:
+            # Hide at the release point. Finish parking before even an immediate reopen can measure the window.
+            self.window.hide()
+            self.visible = self.closing = False
+            if self.motion and (self.staged or self.motion.origin is not None):
+                self.motion.cancel()
+            self.staged = False
+            instant_hide_then()
+        elif self.ready:
             self._present()
 
     def reappear(self, started_ms=None):
