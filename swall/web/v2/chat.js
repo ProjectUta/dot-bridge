@@ -194,7 +194,7 @@
       window.DotBridgeHandoff.takeOver(was, node);
       return;
     }
-    ["class", "title", "aria-expanded", "aria-controls", "aria-selected"].forEach(function (name) {
+    ["class", "title", "data-widest", "aria-expanded", "aria-controls", "aria-selected"].forEach(function (name) {
       var value = node.getAttribute(name);
       if (value === was.getAttribute(name)) return;
       if (value === null) was.removeAttribute(name);
@@ -202,6 +202,7 @@
     });
     was.disabled = node.disabled;
     patchChildren(was, Array.prototype.slice.call(node.childNodes));
+    if (node.dotBridgeLine) window.DotBridgeHandoff.takeOver(was, node);   // from here on it follows its session itself
   }
 
   function part(el, name) {
@@ -720,14 +721,16 @@
     return (msg.group || state.groupId || "") + "/" + msg.filename;
   }
 
-  // Hands this letter off (handoff_dialog.js): straight to the default the button names, or in the dialog (always with
-  // choose), where without a default the last target it reached is preselected again.
-  function handOff(msg, choose) {
+  // Hands this letter off (handoff_dialog.js): straight to the default the button names, or the way just chosen for it
+  // (a running session, a new one), or in the dialog (always with choose), where without a default the last target it
+  // reached is preselected again.
+  function handOff(msg, choose, way) {
     var ref = { group: msg.group || state.groupId, filename: msg.filename, blob: msg.blob || null };
     window.DotBridgeHandoff.open({
       key: handoffKey(msg),
       refs: [ref],
       choose: choose,
+      way: way,
       lastTarget: window.DotBridgeHandoff.lastTarget(msg.handoffs),
       onDone: function (res) {
         refreshLocal();
@@ -2226,7 +2229,8 @@
     function handoffButton(opts) {
       return part(window.DotBridgeHandoff.splitButton(Object.assign({
         key: handoffKey(msg),
-        onGo: function (choose) { handOff(msg, choose); },
+        group: msg.group || state.groupId,
+        onGo: function (choose, way) { handOff(msg, choose, way); },
         onError: function (text) { showToast(text); }
       }, opts)), "handoff-split");
     }
@@ -2397,10 +2401,10 @@
     }
     if (fresh ? Boolean(lastHandoff || (msg.pending && msg.queue_key)) : offered.handoffLine) {
       offered.handoffLine = true;
-      var handoffLine = window.DotBridgeHandoff.recordLine(lastHandoff, function (text) { showToast(text); });
+      var earlier = null;
       if (handoffs.length > 1) {
         // Every handoff before the last, on request (a new one changes this line only).
-        var earlier = document.createElement("button");
+        earlier = document.createElement("button");
         earlier.type = "button";
         earlier.className = "link-btn msg-record-link";
         earlier.textContent = T("chat.earlier_records", { n: handoffs.length - 1 });
@@ -2410,8 +2414,13 @@
           state.recordsOpen[msgKey] = !state.recordsOpen[msgKey];
           renderFeed({ preserveAnim: true });
         });
-        handoffLine.appendChild(earlier);
       }
+      var handoffLine = window.DotBridgeHandoff.recordLine(lastHandoff, function (text) { showToast(text); }, {
+        key: handoffKey(msg),
+        group: msg.group || state.groupId,
+        more: earlier,
+        onGo: function (way) { handOff(msg, false, way); }
+      });
       part(handoffLine, "handoff");
       dig.appendChild(handoffLine);
       if (handoffs.length > 1 && state.recordsOpen[msgKey]) {
@@ -2914,9 +2923,13 @@
       var isMine = Boolean(state.me && senderId && senderId === state.me);
       var starKey = state.groupId + "/" + msgKey;
       var starred = Object.prototype.hasOwnProperty.call(starPending, starKey) ? starPending[starKey] : Boolean(m.starred);
-      // What the card is made from. Not in it: the star, which changes in place, and "seen", which only takes the
-      // New badge away.
-      var source = JSON.stringify([Object.assign({}, m, { starred: null, seen: null }), titleByFilename[m.reply_to], state.me,
+      // What the card is made from. Not in it: the star, which changes in place, "seen", which only takes the New
+      // badge away, and when a running session was reached (rung_at), which only the record line says.
+      var unrung = { starred: null, seen: null };
+      if (Array.isArray(m.handoffs)) {
+        unrung.handoffs = m.handoffs.map(function (r) { return Object.assign({}, r, { rung_at: null }); });
+      }
+      var source = JSON.stringify([Object.assign({}, m, unrung), titleByFilename[m.reply_to], state.me,
         formatMessageSender(m, isMine), isMemberDeparted(senderId, m), formatRecipients(m), formatTimeLabel(m.time || ""),
         DotBridgeI18n.lang()]);
       var signature = source + JSON.stringify([state.focusId === msgKey, state.expandedId === msgKey,
@@ -3637,7 +3650,7 @@
         quiet: Boolean(m.quiet),
         // Every handoff record shows on the card: a new one (handed off again) or a handoff file gone redraws it.
         handoffs: (Array.isArray(m.handoffs) ? m.handoffs : []).map(function (r) {
-          return [r.id, r.outcome, r.note, r.label];
+          return [r.id, r.outcome, r.note, r.label, r.rung_at];
         }),
         starred: Boolean(m.starred),
         risk_level: m.risk_level || null,

@@ -1,3 +1,13 @@
+/* DotBridgeData: the pages' one way to the backend, and what answers in its place when a page is opened in a browser
+ * (?preview=1), with sample data. Most of the preview's own parameters are explained where they are read.
+ * ?running= : Claude Code sessions are open in every linked working folder, with the hooks that take handoffs in. The
+ * first is the default; one was opened before the hooks (it cannot be woken), one has no title, one a very long one.
+ * What a letter sent to a session that can be woken meets there:
+ *   quick   it takes the letter within 2 seconds
+ *   busy    it is reached after 1 second and takes the letter after 20
+ *   silent  nothing happens
+ *   closed  it closes after 4 seconds without taking it
+ * With ?handoff=cli as well, one press goes to the default session. */
 (function () {
   "use strict";
 
@@ -1746,6 +1756,11 @@
     if (handoffPreset === "unlinked") mockState.groups.forEach(function (g) { g.workdir = null; });
   }
 
+  // ?running= (see the head of this file): what a session does with a letter sent to it.
+  var runningPreset = nativeCard ? null : getQueryParam("running");
+  if (["quick", "busy", "silent", "closed"].indexOf(runningPreset) === -1) runningPreset = null;
+  if (runningPreset) mockState.groups.forEach(function (g) { g.running_hooks = Boolean(g.workdir); });
+
   if (setupMock && setupMock.preset === "skip") {
     Object.values(mockState.messagesByGroup).forEach(function (messages) {
       messages.forEach(function (m) {
@@ -2221,7 +2236,7 @@
     "codex-cli": "Codex CLI", "agy-cli": "Antigravity CLI" };
   var HANDOFF_APP_FOLDER = { claude: "unverified", codex: "yes", agy: "no" };
   // Targets that can also go to a session already running in the working folder (swall/handoff.py RUNNING).
-  var HANDOFF_RUNNING = ["claude-cli"];
+  var HANDOFF_RUNNING = ["claude", "claude-cli"];
   var mockHandoffPreviews = {};
   var mockHandoffCounter = 0;
   var mockDeviceFolder = null;
@@ -2285,6 +2300,59 @@
       return { outcome: "failed", code: "open_failed", error: previewText("preview.handoff_open_failed") };
     }
     return { outcome: option.kind === "cli" ? "started" : "prefilled" };
+  }
+
+  // The sessions recorded in a group's working folder, as handoff_sessions lists them: the default first, then the most
+  // recently active. Without ?running= there is one.
+  /* i18n-exempt-begin: preview user content (titles of AI sessions) */
+  var MOCK_SESSIONS = [
+    { title: "整理春季水位记录", ago: 300, can_wake: true, open: true },
+    { title: "把北岸、东岸和芦苇样点的观测脚本合并成一个命令行工具，补上单位换算、断网重试与逐日汇总", ago: 1500,
+      can_wake: true, open: true },
+    { title: null, ago: 4000, can_wake: true, open: true },
+    { title: "核对栈道里程", ago: 7200, can_wake: false, open: null }
+  ];
+  /* i18n-exempt-end */
+  var mockSince = Date.now() / 1000;
+  var mockClosedSessions = {};
+  function mockSessions(group) {
+    var groupObj = findMockGroup(group);
+    if (!groupObj || !groupObj.workdir) return [];
+    var at = mockState.groups.indexOf(groupObj);
+    var rows = (runningPreset ? MOCK_SESSIONS : [{ title: null, ago: 300, can_wake: true, open: true }]).map(function (s, i) {
+      return { id: ("0123456789abcdef0123" + (100 * at + i + 1000)).slice(0, 24), short: "1a2b" + (100 * at + i + 1000),
+        title: s.title, folder: groupObj.workdir, group: group, tool: "claude-code", source: "startup",
+        started_at: mockSince - s.ago - 5100, last_active: mockSince - s.ago, can_wake: s.can_wake, open: s.open,
+        default: false };
+    }).filter(function (s) { return !mockClosedSessions[s.id]; });
+    var usual = rows.filter(function (s) { return s.open && s.can_wake; })[0] || rows.filter(function (s) { return s.open; })[0];
+    if (usual) usual.default = true;
+    return rows;
+  }
+
+  // What becomes of a letter sent to a session (?running=): its record changes, and the page is told to fetch it again
+  // as the app would tell it. One that went elsewhere meanwhile is not waited for any more.
+  function mockSessionMeets(record, group, filename, session) {
+    function after(seconds, change) {
+      setTimeout(function () {
+        if (record.outcome !== "queued_for_session") return;
+        change(Date.now() / 1000);
+        if (window.DotBridgeV2 && window.DotBridgeV2.refresh) window.DotBridgeV2.refresh();
+      }, seconds * 1000);
+    }
+    if (!session) return;
+    if (runningPreset === "closed") {
+      after(4, function () {
+        mockClosedSessions[session.id] = true;
+        Object.assign(record, { outcome: "unclaimed", code: "session_ended" });
+      });
+    } else if (session.can_wake && (runningPreset === "quick" || runningPreset === "busy")) {
+      after(1, function (now) { record.rung_at = now; });
+      after(runningPreset === "quick" ? 2 : 20, function (now) {
+        Object.assign(record, { outcome: "claimed", claimed_at: now });
+        DotBridgeData.clientMarkRead(group, filename);
+      });
+    }
   }
 
   // Whether an AI has got what was handed off: then it is marked as read (not for the folder or a copied prompt).
@@ -3772,19 +3840,23 @@
       });
       var token = "mock-handoff-" + (++mockHandoffCounter);
       mockHandoffPreviews[token] = refs;
-      // One Claude Code session recorded in each linked working folder (handoff_preview's sessions: listed whether
-      // or not the hooks for running sessions are on there now).
-      var now = Date.now() / 1000;
-      var sessions = groups.filter(function (g) { return g.workspace_state === "linked"; }).map(function (g, i) {
-        return { id: ("0123456789abcdef0123456" + i).slice(0, 24), short: "1a2b3c4" + i, started_at: now - 5400,
-          source: "startup", title: null, last_active: now - 300, group: g.group, tool: "claude-code",
-          folder: g.workspace };
-      });
+      // Listed whether or not the hooks for running sessions are on there now.
+      var sessions = groups.reduce(function (rows, g) { return rows.concat(mockSessions(g.group)); }, []);
       return Promise.resolve(clone({ ok: true, token: token, letters: letters, groups: groups,
         targets: mockDrawerTargets(), sessions: sessions, clipboard: mockClipboardParts(groups), blocked: blocked }));
     },
 
-    // repo: only that repository's letters, copied (one of the preview's clipboard rows).
+    // The sessions open in a group's working folder (C1 rows, the default first); none where its hooks are off.
+    handoffSessions: function (group) {
+      if (isPywebviewPresent()) return callApi("handoff_sessions", [group]);
+      var groupObj = findMockGroup(group);
+      var on = Boolean(groupObj && groupObj.workdir && groupObj.session_hooks !== false && groupObj.running_hooks === true);
+      return Promise.resolve(clone({ ok: true, running_hooks: on, sessions: on ? mockSessions(group) : [] }));
+    },
+
+    // mode "new" or "running" (session: which one; none, the next to speak there); without a mode each group goes to
+    // its default session, or to a new one. repo: only that repository's letters, copied (one of the preview's
+    // clipboard rows).
     handoffConfirm: function (token, target, mode, session, repo) {
       if (isPywebviewPresent()) {
         var args = [token, target];
@@ -3802,7 +3874,7 @@
       if (!option) {
         return Promise.resolve({ ok: false, code: "target_missing", error: previewText("preview.handoff_target_unavailable") });
       }
-      var running = mode === "running" && option.modes.indexOf("running") !== -1;
+      var canRun = option.modes.indexOf("running") !== -1;
       return DotBridgeData.handoffPreview(refs).then(function (preview) {
         var parts = target === "clipboard" ? preview.clipboard : [];
         var part = parts.filter(function (row) { return repo ? row.repo === repo : parts.length === 1; })[0];
@@ -3813,17 +3885,32 @@
         var results = [];
         var now = Date.now() / 1000;
         preview.groups.forEach(function (g) {
-          var outcome = mockHandoffOutcome(option, g.workspace, running ? "running" : null, g.running_hooks);
+          var into = preview.sessions.filter(function (s) {
+            return canRun && g.running_hooks && s.group === g.group && (mode === "running" ? s.id === session : !mode && s.default);
+          })[0] || null;
+          var way = canRun && (mode === "running" || into) ? "running" : option.modes[0];
+          var said = into ? { short: into.short, title: into.title } : null;
+          var outcome = mockHandoffOutcome(option, g.workspace, way, g.running_hooks);
           preview.letters.filter(function (l) { return l.group === g.group; }).forEach(function (l) {
             var msg = (mockState.messagesByGroup[l.group] || []).find(function (m) { return m.filename === l.filename; });
-            msg.handoffs = (msg.handoffs || []).concat([{ id: "rec-" + (++mockHandoffCounter), at: now, target: target,
-              label: option.label, mode: running ? "running" : option.modes[0], outcome: outcome.outcome,
-              code: outcome.code || null, claimed_at: null, note: outcome.outcome !== "failed" }]);
-            results.push(Object.assign({ group: l.group, filename: l.filename, blob: null }, outcome));
+            var record = { id: "rec-" + (++mockHandoffCounter), at: now, target: target,
+              label: option.label, mode: way, outcome: outcome.outcome,
+              code: outcome.code || null, claimed_at: null, session: said, can_wake: into ? into.can_wake : null,
+              rung_at: null, note: outcome.outcome !== "failed" };
+            if (outcome.outcome !== "failed") {
+              (msg.handoffs || []).forEach(function (r) {   // it waits for no other session any more
+                if (r.outcome === "queued_for_session") Object.assign(r, { outcome: "unclaimed", code: "withdrawn" });
+              });
+            }
+            msg.handoffs = (msg.handoffs || []).concat([record]);
+            if (outcome.outcome === "queued_for_session") mockSessionMeets(record, l.group, l.filename, into);
+            results.push(Object.assign({ group: l.group, filename: l.filename, blob: null, mode: way, session: said }, outcome));
           });
         });
         var ok = results.some(function (r) { return r.outcome !== "failed"; });
-        var result = { ok: ok, target: { id: target, label: option.label }, mode: running ? "running" : option.modes[0],
+        var ways = results.map(function (r) { return r.mode; });
+        var result = { ok: ok, target: { id: target, label: option.label },
+          mode: ways.every(function (way) { return way === ways[0]; }) ? ways[0] : null,
           results: results,
           blocked: preview.blocked, groups: preview.groups.map(function (g) { return g.group; }) };
         if (preview.groups.length === 1) {

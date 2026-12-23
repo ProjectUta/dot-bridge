@@ -1225,7 +1225,7 @@ run(async () => {
   mode.value = "running";
   page.fire(mode, "change");
   assert.equal(running.classList.contains("is-unseen"), false);
-  assert.ok(text(running).includes("An idle session does not wake up by itself"));
+  assert.ok(text(running).includes("An idle session wakes up and reads it"));
   assert.ok(confirm.disabled);                                        // the folder's hooks are off
   const tick = running.querySelector(".handoff-hooks-row input");
   assert.equal(text(tick.closest("label")), window.DotBridgeI18n.T("groupadmin.workdir_running_label"));
@@ -1249,7 +1249,8 @@ run(async () => {
                             ["o/g", "/work/g", true, null, true]]);
   const sessions = running.querySelector(".handoff-session-row select");
   assert.deepEqual(sessions.options.map(o => [o.value, text(o)]),
-                   [["", "The next session to speak in this folder"], [session.id, "Session c0ffee00"]]);
+                   [[session.id, "Session c0ffee00"], ["", "The next session to speak in this folder"]]);
+  assert.equal(sessions.value, "");                                   // none of them is the default
   sessions.value = session.id;
   page.fire(sessions, "change");
   page.fire(confirm, "click");

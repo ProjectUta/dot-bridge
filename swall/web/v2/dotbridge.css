@@ -370,6 +370,7 @@
   --menu-fallback-height: 84px;
   --menu-viewport-width: 320px;
   --menu-viewport-height: 600px;
+  --handoff-title-min: 4em;   /* a session's title in the record line is not cut shorter */
 
   /* Stacking order */
   --df-z-raised: 1;
@@ -2459,6 +2460,46 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
     align-content: flex-start;
   }
 }
+/* A letter that went to a running session (handoff_dialog.js paintLine): one line whatever it comes to say, as wide as
+   the longest of it ([data-widest]). Where that does not fit, the session's title is cut short to about four
+   characters, then the time after the words, then the words after the title. The two ways on (another session, a new
+   one) have their place from the start: unseen, no pointer, key or screen reader gets to them. */
+.msg-handoff.is-session { flex-wrap: nowrap; }
+.msg-handoff.is-session > * {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.msg-handoff.is-session > .msg-handoff-text {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+.msg-handoff-words {
+  display: flex;
+  white-space: pre;
+}
+.msg-handoff-name {
+  flex: 1 0 var(--handoff-title-min);
+  max-width: max-content;
+}
+.msg-handoff-rest { flex-shrink: 0; }
+.msg-handoff-name ~ .msg-handoff-rest { flex-shrink: 1; }
+.msg-handoff-name ~ .msg-handoff-rest.is-when { flex-shrink: 10000; }   /* all of it before any of the words */
+.msg-handoff-name,
+.msg-handoff-name ~ .msg-handoff-rest {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.msg-handoff-ways {
+  display: inline-flex;
+  gap: var(--df-sp-5);
+}
+.msg-handoff-way.is-unseen { visibility: hidden; }
+@media (max-width: 560px) {
+  .msg-handoff.is-session { flex-wrap: wrap; }
+  .msg-handoff.is-session > .msg-handoff-text { flex-basis: 100%; }
+}
 /* The record's status: one line (a long error is cut short, whole in its title), its links whole after it. */
 .msg-record-status { flex-wrap: nowrap; }
 .msg-record-text {
@@ -3540,11 +3581,13 @@ html[data-theme="dark"] .setting-select.remark-group-select:focus-visible {
 }
 
 /* The list of the default handoff target (handoff_dialog.js toggleMenu), the same on the chat card and the sidebar. A
-   target's name is whole, on two lines when it is long; a small window scrolls the list. Its first item gets the focus
-   as it opens: it is visible at once (.context-menu fades visibility in, and what is hidden takes no focus). */
+   target's name is whole, on two lines when it is long; the list scrolls where the room on its side of the button is
+   too small for it (placeMenu). Its first item gets the focus as it opens: it is visible at once (.context-menu fades
+   visibility in, and what is hidden takes no focus). */
 .handoff-menu {
-  max-height: calc(100vh - var(--df-size-16));
+  max-height: min(var(--menu-room, 100vh), calc(100vh - var(--df-size-16)));
   overflow-y: auto;
+  overscroll-behavior: contain;   /* the end of the list scrolls nothing behind it, which would close the menu */
   transition: opacity 0.14s ease, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .handoff-menu-list {
@@ -3554,6 +3597,26 @@ html[data-theme="dark"] .setting-select.remark-group-select:focus-visible {
 }
 .handoff-menu .context-menu-label {
   white-space: normal;
+}
+/* A running session in that menu: its title on one line, under it when it last spoke. */
+.handoff-session-name,
+.handoff-session-about {
+  display: block;
+}
+.handoff-session-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.handoff-session-about {
+  font-size: var(--df-fs-xs);
+  color: var(--ink-muted);
+}
+.handoff-session-tag {
+  flex-shrink: 0;
+  font-size: var(--df-fs-xs);
+  font-weight: 600;
+  color: var(--ink-muted);
 }
 
 .toast.is-anchored {
@@ -8762,7 +8825,7 @@ html[data-theme="dark"] .device-btn-danger {
   min-height: var(--df-size-1p5em);
 }
 
-/* "Always hand off here", greyed while a running session is chosen. */
+/* "Always hand off here", greyed while a running session other than the default one is chosen. */
 .handoff-always.is-off,
 .handoff-always.is-off > .sheet-checkbox {
   cursor: default;
