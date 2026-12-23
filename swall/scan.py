@@ -1184,8 +1184,8 @@ def session_report(config, repo, store, *, gh_runner=None, part=False, borrowed=
 
 
 def _snapshot_report(config, repo, store, git, gh_runner, part=False, borrowed=False, banners=None):
-    from .handoff import card_instructions, send_steps, verification_steps
-    from . import repoinfo
+    from .handoff import card_instructions, read_with_git, send_steps, verification_steps
+    from . import groupadmin, repoinfo
     lang = i18n.current(store.data)
     backend, warning = backends.selection(config, store.data)
     mode = backends.label(backend, lang)
@@ -1209,7 +1209,9 @@ def _snapshot_report(config, repo, store, git, gh_runner, part=False, borrowed=F
         folder = str(reviewed_copy(repo))
         pin = previous.get("approved_sha") or checked_sha(previous)
         if not pin:
-            steps = (i18n.t("session_scan", lang), i18n.t("session_bridge_wait", lang, folder=folder),
+            own = not groupadmin.managed_clone(store, group_key(repo), repo)
+            steps = (i18n.t("session_scan", lang),
+                     i18n.t("session_own_clone_wait" if own else "session_bridge_wait", lang, folder=folder),
                      i18n.t("session_send", lang), *(() if part else (card_instructions(lang),)))
             return f"[bridge] {mode} " + " ".join(steps) + elsewhere
     me = repo["me"]
@@ -1250,8 +1252,15 @@ def _snapshot_report(config, repo, store, git, gh_runner, part=False, borrowed=F
     checked = checked_sha(previous)
     if bridge:
         approved = previous.get("approved_sha")
-        report += "\n[bridge] " + (i18n.t("session_bridge", lang, pin=approved, folder=folder)
-                                    if approved else i18n.t("session_bridge_wait", lang, folder=folder))
+        own = not groupadmin.managed_clone(store, group_key(repo), repo)   # its files may not have been reviewed
+        if approved and own:
+            rules = read_with_git(repo, f"{approved}:{bridgeroot.paths(root).protocol}")
+            say = i18n.t("session_own_clone", lang, pin=approved, folder=folder, command=rules)
+        elif approved:
+            say = i18n.t("session_bridge", lang, pin=approved, folder=folder)
+        else:
+            say = i18n.t("session_own_clone_wait" if own else "session_bridge_wait", lang, folder=folder)
+        report += "\n[bridge] " + say
         report += " " + i18n.t("session_send", lang)
     elif isinstance(checked, str) and re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", checked):
         report += "\n[bridge] " + i18n.t("session_checked", lang, pin=checked)

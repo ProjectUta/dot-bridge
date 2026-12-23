@@ -26,7 +26,7 @@
 
 1. 每个群由 Dot Bridge 在自己的数据目录里另放一份克隆：`data/groups/<键的摘要>/repo`。fetch、读信、发信都在这份克隆上做，走 `gitio`（空 hooks、不拉子模块，规则不变）。同一仓库的几个群各有一份，只稀疏检出本群的文件夹：默认群是 `.bridge/`，排除 `.bridge/groups/`。没有排除的默认群克隆（以前建的，扫描时补上；用户自己的，见第 3 条）连别的群的文件夹一起审，规则同 §1.4 的 `"repo"`。
 2. 读信读 git 对象（已审提交）；发信沿用 `send.py`：临时索引、以远端最新提交为底、`--force-with-lease` 只快进，**提交的文件集合必须全部在 `.bridge/` 下**（`scope: "bridge"` 的群在 send 层强制校验，越界就拒绝）。
-3. Dot Bridge 的克隆可以检出到已审提交（detached），作为 AI 的只读副本，见 §5。加入时选了现成克隆（`--clone-dir`，预检的 `reuse` 为 true）的例外：那是用户的工作树，Dot Bridge 只更新 Git 引用，从不检出，里面的文件不一定停在已审提交。
+3. Dot Bridge 的克隆可以检出到已审提交（detached），作为 AI 的只读副本，见 §5。加入时选了现成克隆（`--clone-dir`，预检的 `reuse` 为 true）的例外：那是用户的工作树，Dot Bridge 只更新 Git 引用，从不检出，里面的文件不一定停在已审提交；会话报告和交接单给 AI 的是从已审提交读取的 `git show` 命令，不是文件路径。
 4. `scope: "bridge"` 的群，session-report **不再提示** `git merge --ff-only`；用户的工作克隆在哪个分支、有没有未提交改动都不受影响。
 5. 分支：沿用条目里的 `branch`，默认 `main`。main 有分支保护的仓库可以填一个专用分支（如 `bridge`），路径仍是 `.bridge/`。
 

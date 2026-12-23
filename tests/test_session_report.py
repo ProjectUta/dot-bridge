@@ -18,7 +18,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import main as tool
-from swall import health, scan, verdict
+from swall import handoff, health, i18n, scan, verdict
 from swall.state import Store
 from tests.git_fixture import RepositoryFixture
 from tests.helpers import app, proc
@@ -608,8 +608,10 @@ class ScopeTests(RepositoryFixture):
         with patch.object(tool, "ROOT", self.folder):
             lines = self.report(workdir, inject=False)
         self.assertIn(f"但 {key} 最近一次拉取失败", lines[0])
-        self.assertIn(f"已审只读副本的提交：{self.pin}", "\n".join(lines))
-        self.assertIn(str(self.reader.repo / ".bridge"), "\n".join(lines))
+        # The clone here is the user's own, never checked out: its files are not the reviewed ones.
+        rules = handoff.read_with_git(self.alpha, f"{self.pin}:.bridge/PROTOCOL.md")
+        self.assertIn(i18n.t("session_own_clone", "zh", pin=self.pin, folder=self.reader.repo / ".bridge", command=rules),
+                      "\n".join(lines))
         self.assertIn(f"最近一次拉取 {key} 失败", lines[-1])
         self.assertIn("verify-handoff --id HANDOFF_ID", "\n".join(lines))
         self.assertNotIn("ff-reviewed", "\n".join(lines))
