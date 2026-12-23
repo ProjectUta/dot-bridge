@@ -412,15 +412,17 @@ class ReportTests(SharedFixture):
         self.assertEqual(self.parts(lines), [])
 
     def test_a_muted_group_still_says_what_is_wrong(self):
-        # Letters that are none are counted on its line, a warning of the wall has a line of its own; nothing else.
+        # Letters that are none are counted on its line, a warning of the wall has a line of its own before the parts.
         notes = self.plain("notes")
         self.link(CHAT, notes)
         self.commit({".bridge/groups/chat/inbox/2026-01-01-bob-to-alice-x.md": b"not a letter for alice"})
         self.reviewed("alice", CHAT)
         borrowed = "[bridge] " + i18n.t("session_borrowed", "zh")
+        before = []
 
         def part():
             lines = self.report(notes)
+            before[:] = lines[:lines.index(self.parts(lines)[0])]
             return lines[lines.index(self.parts(lines)[0]):lines.index(next(
                 line for line in lines if i18n.t("device_send_hint", "zh") in line))]
 
@@ -436,12 +438,12 @@ class ReportTests(SharedFixture):
             self.assertIn(f"[chat · chat · {CHAT}] {muted}", self.parts(self.report(notes))[0])
         self.prefer(language="zh")
         quiet = part()
-        self.assertEqual(len(quiet), 1, quiet)
+        self.assertEqual((len(quiet), before), (1, []), quiet)
         self.add_member(".bridge/groups/chat", "dave")
         self.scan_as("alice")
-        warned = part()
-        self.assertEqual((len(warned), warned[0]), (2, quiet[0]), warned)
-        self.assertIn(f"[{CHAT}] 拉取前请先看这些改动", warned[1])
+        self.assertEqual(part(), quiet)
+        self.assertEqual(len(before), 1, before)
+        self.assertIn(f"[{CHAT}] 拉取前请先看这些改动", before[0])
 
     def test_a_group_that_fails_leaves_the_others_part(self):
         self.link(KEY, self.shared)
@@ -480,6 +482,30 @@ class ReportTests(SharedFixture):
         self.assertEqual(len(self.parts(text.splitlines())), 2)
         self.assertNotIn("会话报告太长", text)
         self.assertLessEqual(len(text), main.REPORT_MAX)
+
+    def test_a_report_cut_short_keeps_every_groups_warning(self):
+        # What does not fit is cut from the end: the warnings come before the parts, the last group's too.
+        self.link(KEY, self.shared)
+        self.link(CHAT, self.shared)
+        self.add_member(".bridge/groups/chat", "dave")
+        self.scan_as("alice")
+
+        def told(limit):
+            out = StringIO()
+            with patch.object(main, "REPORT_MAX", limit), redirect_stdout(out):
+                main.session_report_command(["session-report", "--repo", str(self.shared)], data=self.store.data,
+                                            config=read_json(self.config), store=self.store)
+            return out.getvalue()
+
+        whole = told(main.REPORT_MAX)
+        first, second = self.parts(whole.splitlines())
+        warning = f"[{CHAT}] 拉取前请先看这些改动"
+        self.assertNotIn("会话报告太长", whole)
+        self.assertLess(whole.index(warning), whole.index(first))
+        cut = told(whole.index(second))   # no room for the second group's part (control)
+        self.assertIn("会话报告太长", cut)
+        self.assertEqual(self.parts(cut.splitlines()), [first])
+        self.assertIn(warning, cut)
 
     def test_the_groups_own_words_stay_out_of_what_an_ai_is_told(self):
         # T14: GROUP.md's name is not in the sections or the heads; control: the user's own name is.

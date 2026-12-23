@@ -214,7 +214,7 @@ DotBridgeI18n.add("preview", {
     "workdir_other_group": "Folder overlaps another group.",
     "workdir_other_repo": "This folder is linked to a group of another repository. Groups of different repositories cannot share a folder.",
     "workdir_other_me": "You go by another member name in the group this folder is linked to. A folder can have only one member name.",
-    "workdir_too_broad": "This folder is not a Git working tree, but there are Git projects right below it: instructions written here would be read by the sessions of all of them. Choose one of the projects, or make a folder of its own.",
+    "workdir_too_broad": "This folder is not a Git worktree, but there are Git projects right below it: instructions written here would be read by the sessions of all of them. Choose one of the projects, or make a folder of its own.",
     "workdir_not_absolute": "Choose an absolute path to an existing folder.",
     "group_already_added": "This group is already added.",
     "no_push_access": "No push access.",
