@@ -508,10 +508,12 @@ run(async () => {
     def test_a_setting_that_shows_itself_says_nothing_and_a_failure_does(self):
         self.node(SIDEBAR + r"""
 const WRITES = ["set_language", "client_set_backend", "set_backend", "set_handoff_default", "client_set_preferences",
-                "set_tray_enabled", "set_close_action", "set_reminder_mode", "set_group_label", "set_remarks", "set_hotkey"];
+                "set_tray_enabled", "set_drawer_auto_hide", "set_close_action", "set_reminder_mode", "set_group_label",
+                "set_remarks", "set_hotkey"];
 const pick = (page, id, value) => { $(id).value = value; page.fire($(id), "change"); };
 const steps = {
   tray: page => page.fire($("setting-tray-btn"), "click"),
+  "auto-hide": page => page.fire($("auto-hide-btn"), "click"),
   backend: page => pick(page, "setting-backend", "codex"),
   handoff: page => pick(page, "setting-handoff", "codex"),
   closing: page => pick(page, "setting-close", "quit"),
@@ -556,6 +558,31 @@ run(async () => {
       await page.settle();
     }
   }
+});
+""")
+
+    def test_the_auto_hide_switch_shows_the_saved_state_and_goes_back_when_a_change_fails(self):
+        self.node(SIDEBAR + r"""
+run(async () => {
+  let saved = false, fail = false;
+  const calls = [];
+  const page = sidebar({client_drawer_auto_hide: () => ({ok: true, auto_hide: saved}), set_drawer_auto_hide(on) {
+    calls.push(on);
+    return fail ? {ok: false, error: "Settings are locked"} : {ok: true, auto_hide: saved = on};
+  }});
+  const row = $("auto-hide-btn"), state = () => [row.getAttribute("aria-checked"), $("auto-hide-switch").classList.contains("is-on")];
+  assert.deepEqual([row.getAttribute("role"), state()], ["switch", ["true", true]]);   // the default, until it is read
+  await page.ready;
+  assert.deepEqual([text(row), state()], ["Auto-hide at the screen edge", ["false", false]]);
+  page.fire(row, "click");
+  assert.deepEqual(state(), ["true", true]);                                           // before the answer
+  await page.settle();
+  assert.deepEqual([calls, state(), toast()], [[true], ["true", true], ""]);           // the switch says it itself
+  fail = true;
+  page.fire(row, "click");
+  assert.deepEqual(state(), ["false", false]);
+  await page.settle();
+  assert.deepEqual([calls, state(), toast()], [[true, false], ["true", true], "Settings are locked"]);
 });
 """)
 

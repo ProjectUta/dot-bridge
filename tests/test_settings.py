@@ -84,6 +84,8 @@ class SchemaTests(unittest.TestCase):
         self.assertIs(value({"tray_enabled": "yes"}, "tray_enabled"), False)     # only true is on
         self.assertIs(value({"drawer_on_top": "no"}, "drawer_on_top"), True)     # only false is off
         self.assertIs(value({"drawer_on_top": False}, "drawer_on_top"), False)
+        self.assertIs(value({"drawer_auto_hide": 0}, "drawer_auto_hide"), True)  # likewise
+        self.assertIs(value({"drawer_auto_hide": False}, "drawer_auto_hide"), False)
         self.assertIs(value({"project_instructions": 1}, "project_instructions"), False)
         self.assertEqual(value({"reminder_mode": "loud"}, "reminder_mode"), "normal")
         self.assertIsNone(value({"close_action": "minimize"}, "close_action"))

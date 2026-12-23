@@ -89,6 +89,8 @@ SCHEMA = {
     "drawer_bounds": Key(list, None),
     "drawer_docked": Key((dict, bool), None),
     "drawer_side": Key(str, None),
+    # Docked, whether the sidebar tucks itself away at its edge once the pointer has left it (swall.dock).
+    "drawer_auto_hide": Key(bool, True),
     "chat_bounds": Key(list, None),
     "chat_size": Key(list, None, legacy=True),
 }

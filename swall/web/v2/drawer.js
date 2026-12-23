@@ -30,6 +30,9 @@
   var remindTrackEl = document.getElementById("remind-track");
   var remindDescEls = Array.prototype.slice.call(remindPanelEl.querySelectorAll("[data-remind-desc]"));
 
+  var autoHideBtnEl = document.getElementById("auto-hide-btn");
+  var autoHideSwitchEl = document.getElementById("auto-hide-switch");
+
   var cardBackdropEl = document.getElementById("card-backdrop");
   var remarkCardEl = document.getElementById("remark-card");
   var remarkTitleEl = document.getElementById("remark-title");
@@ -1469,6 +1472,15 @@
     pinBtnEl.setAttribute("aria-checked", drawerOnTop ? "true" : "false");
     pinBtnEl.setAttribute("aria-label", P("label"));
     pinBtnEl.title = P(drawerOnTop ? "on" : "off");
+  }
+
+  // The switch under Personalization: whether a docked sidebar tucks itself away at the edge. No drag changes it.
+  var drawerAutoHide = true;
+
+  function renderAutoHide(on) {
+    drawerAutoHide = on;
+    autoHideBtnEl.setAttribute("aria-checked", on ? "true" : "false");
+    autoHideSwitchEl.classList.toggle("is-on", on);
   }
 
   // The window buttons at the right end of the top bar. Close puts both windows away at once, whatever is
@@ -12302,6 +12314,17 @@
     });
   }
 
+  autoHideBtnEl.addEventListener("click", function () {
+    var previous = drawerAutoHide;
+    renderAutoHide(!previous);
+    window.DotBridgeData.setDrawerAutoHide(!previous).then(function (res) {
+      if (!res || res.ok === false) {
+        renderAutoHide(previous);
+        showToast((res && res.error) || T("shell.auto_hide_failed"));
+      }
+    });
+  });
+
   if (minimizeBtnEl) {
     minimizeBtnEl.addEventListener("click", function () {
       window.DotBridgeData.minimizeDrawer().then(function (res) {
@@ -13104,8 +13127,8 @@
       ev.preventDefault();
       closeContextMenu();
       var nextOpen = !drawerEl.classList.contains("is-open");
-      // The backend toggles: a docked sidebar is tucked away at its edge then, as with the global shortcut (macOS has
-      // none; this one is the shortcut there).
+      // The backend toggles: a docked sidebar is tucked away at its edge then (with auto-hide on), as with the global
+      // shortcut (macOS has none; this one is the shortcut there).
       window.DotBridgeData.toggleDrawer(window.DotBridgeData.hasBackend() ? null : nextOpen).then(function (res) {
         if (res && res.ok === false) {
           showToast(res.error || T("notices.sidebar_toggle_failed"));
@@ -13141,6 +13164,9 @@
     renderWindowButtons();
     window.DotBridgeData.drawerOnTop().then(function (res) {
       if (res && res.ok !== false) renderPin(res.on_top);
+    });
+    window.DotBridgeData.drawerAutoHide().then(function (res) {
+      if (res && res.ok !== false) renderAutoHide(res.auto_hide);
     });
   });
 

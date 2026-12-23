@@ -21,7 +21,7 @@ PHASES = ("closed", "shown", "collapsing", "collapsed", "expanding")
 
 class DockState:
     def __init__(self, docked=lambda: False):
-        self.docked = docked        # whether the sidebar is docked now (the windows module knows its place)
+        self.docked = docked        # whether it may be tucked away now: docked, auto-hide on (the windows module knows)
         self.phase = "closed"       # shown: on the screen, docked or floating; collapsed: only its tab is
         self.entered = False        # the pointer has been on it since it was last brought out by a command
         self.left_at = None         # when the pointer was first seen away from it, while it is out
@@ -71,7 +71,7 @@ class DockState:
 
     def tuck(self):
         """A command tucks away a docked sidebar that is out (holds do not count: it was asked for). True if it
-        does: the caller slides it out."""
+        does: the caller slides it out. Not with auto-hide off: the command closes it then, as when it floats."""
         with self._lock:
             if self.phase in ("shown", "expanding") and self.docked():
                 self.phase, self.left_at, self.tucked_at = "collapsing", None, None
@@ -79,8 +79,8 @@ class DockState:
             return False
 
     def undocked(self):
-        """It floats now (dragged off its edge, or that edge is gone). True when it was tucked away: the caller
-        brings it out; floating, it is never tucked away."""
+        """It floats now (dragged off its edge, or that edge is gone), or auto-hide has been turned off. True when
+        it was tucked away: the caller brings it out; like this, it is never tucked away."""
         with self._lock:
             if self.tucked:
                 self.phase, self.tab_at, self.tucked_at = "expanding", None, None
