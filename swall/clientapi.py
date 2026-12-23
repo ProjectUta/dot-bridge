@@ -41,7 +41,8 @@ CLIENT_METHODS = SETUP_METHODS + ("open_setup_wizard", "client_setup_health", "c
                   "client_device_card_confirm",
                   "client_device_card_continue_options",
                   "client_device_card_continue",
-                  "client_devices_messages", "client_devices_send", "client_devices_dismiss_notice", "open_device_chat",
+                  "client_devices_messages", "client_devices_send", "client_devices_mark_read",
+                  "client_devices_dismiss_notice", "open_device_chat",
                   "client_add_group_check", "client_add_group", "client_write_request", "client_leave_group_preview", "client_leave_group_confirm",
                   "client_notices", "client_notice_history", "client_mark_notices_read", "client_mark_notices_unread",
                   "client_pending_invites",
@@ -239,6 +240,10 @@ class ClientApi(SetupApi):
         if result.get("queued") and values.get("files"):
             self._staging.queued(values["files"])
         return result
+
+    @_api_write
+    def client_devices_mark_read(self, id):
+        return device_mail.queue_receipt(self._store, id)
 
     def client_devices_status(self):
         return devices.status(self._store, self._config, locations.root_of_config(self._group_config_path()))

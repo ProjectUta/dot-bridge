@@ -177,7 +177,8 @@ def _write(method, *, persist=False, windows=False):
             if posted:
                 self._refresh(groups=posted, kinds=["notices"])
         elif result.get("ok"):
-            device_write = method.__name__ in ("client_devices_send", "client_devices_confirm",
+            device_write = method.__name__ in ("client_devices_send", "client_devices_mark_read",
+                                               "client_devices_confirm",
                                                "client_device_card_confirm", "client_device_card_continue",
                                                "client_device_file_action", "client_device_files_delete",
                                                "client_devices_start_confirm")

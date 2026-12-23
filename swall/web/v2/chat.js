@@ -97,6 +97,7 @@
     filterMode: "all",
     expandedId: null,
     fullBodyOpen: {},
+    openAnalysis: null,
     bodyCache: {},
     bodyLoading: {},
     repliesOpen: {},
@@ -2015,13 +2016,30 @@
     return JSON.stringify([key, msg.blob || state.loadedSha, Boolean(msg.format_error)]);
   }
 
-  // Whether an open letter's original text is open. As the reader left it until the letter is closed (renderFeed starts
-  // anew then); until they touch it, closed under the AI's key points, and open when there are none, or nothing would
-  // say what is in the letter. Once open it stays so: key points that come later do not close it.
+  // Whether an open letter's original text is open. Decided as the letter is opened: closed under the AI's key points,
+  // and open when there are none, or nothing would say what is in the letter. From then on only the reader changes it,
+  // until the letter is closed (renderFeed starts anew then): not key points that come later, nor those that go.
   function bodyIsOpen(msg) {
     var msgKey = msg.filename;
-    if (state.fullBodyOpen[msgKey] === undefined && !groupKeyPoints(msg).length) state.fullBodyOpen[msgKey] = true;
-    return state.fullBodyOpen[msgKey] === true;
+    if (state.fullBodyOpen[msgKey] === undefined) state.fullBodyOpen[msgKey] = !groupKeyPoints(msg).length;
+    return state.fullBodyOpen[msgKey];
+  }
+
+  // What the AI says of the open letter. A letter that is marked as read has none of it any more, and one that is
+  // analyzed again has none until that is done: what was shown stays until the letter is closed, or there is something
+  // new to show, or its sender changed it (another queue key).
+  function openAnalysis(msg) {
+    var shown = state.openAnalysis;
+    if (!shown || (msg.queue_key && msg.queue_key !== shown.version)) {
+      shown = state.openAnalysis = { version: msg.queue_key, points: [], risk: null, suspicious: [] };
+    }
+    var points = groupKeyPoints(msg);
+    if (points.length) shown.points = points;
+    if (msg.risk_level) shown.risk = msg.risk_level;
+    var letter = getMatchingReviewLetter(msg);
+    var suspicious = (letter && letter.analysis && letter.analysis.suspicious_instructions) || msg.suspicious_instructions;
+    if (Array.isArray(suspicious)) shown.suspicious = suspicious;
+    return shown;
   }
 
   // Draws a letter opened just now, wherever that was done, or whose original was just opened or closed.
@@ -2102,13 +2120,13 @@
     var cacheKey = bodyCacheKey(msg);
     var dig = document.createElement("div");
     part(dig, "digest").className = "ai-digest" + (preserveAnim ? " is-no-anim" : "");
+    dig.dotBridgeFilename = msgKey;
 
-    var digestGroups = groupKeyPoints(msg);
+    var analysis = openAnalysis(msg);
+    var digestGroups = analysis.points;
     var hasDigestGroups = digestGroups.length > 0;
-    var reviewLetter = getMatchingReviewLetter(msg);
-    var analysis = reviewLetter && reviewLetter.analysis ? reviewLetter.analysis : null;
 
-    if (hasDigestGroups || msg.risk_level) {
+    if (hasDigestGroups || analysis.risk) {
       var head = document.createElement("div");
       head.className = "ai-digest-head";
 
@@ -2116,7 +2134,7 @@
       headLeft.textContent = T(hasDigestGroups ? "chat.digest_title" : "chat.safety_check_title");
       head.appendChild(headLeft);
 
-      var risk = msg.risk_level;
+      var risk = analysis.risk;
       if (risk) {
         var safeSpan = document.createElement("span");
         if (risk === "high") {
@@ -2161,8 +2179,8 @@
       dig.appendChild(groupsWrap);
     }
 
-    var suspicious = (analysis && analysis.suspicious_instructions) || msg.suspicious_instructions;
-    if (Array.isArray(suspicious) && suspicious.length) {
+    var suspicious = analysis.suspicious;
+    if (suspicious.length) {
       var warnBox = document.createElement("div");
       warnBox.className = "digest-warning";
       warnBox.textContent = T("chat.suspicious", { items: suspicious.join(T("chat.suspicious_sep")) });
@@ -2184,7 +2202,12 @@
     bodyToggle.addEventListener("click", function (ev) {
       ev.stopPropagation();
       var card = bodyToggle.closest(".msg-card");
-      state.pressedCard = { card: card, top: card.getBoundingClientRect().top, keep: true };
+      var cardTop = card.getBoundingClientRect().top;
+      var line = bodyToggle.getBoundingClientRect();
+      var view = chatFeedEl.getBoundingClientRect();
+      // Pressed with the keyboard once it has been scrolled out of the feed, the line comes to the feed's upper edge.
+      var seen = line.bottom > view.top && line.top < view.bottom;
+      state.pressedCard = { card: card, top: seen ? cardTop : cardTop - line.top + view.top + 12, keep: seen };
       state.revealCard = null;
       state.fullBodyOpen[msgKey] = !bodyIsOpen(msg);
       drawOpened(msg, null, { preserveAnim: true });
@@ -2795,6 +2818,7 @@
 
   window.addEventListener("resize", function () {
     if (chatFeedEl.clientWidth !== feedWidth) releaseTitleRows();
+    else setFeedRoom(0);
   });
 
   // Scrolls just far enough to show the whole letter that was clicked. One that is higher than the feed goes up until
@@ -2828,16 +2852,20 @@
     // opened or closed).
     var pressed = state.pressedCard;
     state.pressedCard = null;
-    var openBody = preserveAnim && chatFeedEl.querySelector(".msg-full-body");
-    var bodyTop = openBody && openBody.getBoundingClientRect().top;
+    // What the reader has before them of an open letter: its text, or with that closed what is open of its card.
+    var openPart = chatFeedEl.querySelector(".msg-full-body") ? ".msg-full-body" : ".ai-digest";
+    var reading = preserveAnim && chatFeedEl.querySelector(openPart);
+    var readingTop = reading && reading.getBoundingClientRect().top;
     if (state.actionsOfferedFor !== state.expandedId) {
       state.actionsOffered = null;
+      state.openAnalysis = null;
       state.keptUnseen = {};   // closed, or another one opened: opened again it is seen again
       state.fullBodyOpen = {};   // and its original is open or not as at first (bodyIsOpen)
     }
     state.actionsOfferedFor = state.expandedId;
-    // 原本就在底部（差不到一行）时，新信进来后继续贴底。
-    var wasAtBottom = !feedRoom && chatFeedEl.scrollHeight - chatFeedEl.scrollTop - chatFeedEl.clientHeight < 40;
+    // 原本就在底部（差不到一行）、又没有开着的信时，新信进来后继续贴底。
+    var wasAtBottom = !state.expandedId
+      && chatFeedEl.scrollHeight - chatFeedEl.scrollTop - chatFeedEl.clientHeight < 40;
     var savedReplyInputs = {};
     var focusedReplyFor = null;
     var focusedReplySel = null;
@@ -3289,7 +3317,7 @@
       }
     });
 
-    var newBody = openBody && chatFeedEl.querySelector(".msg-full-body");
+    var stillReading = reading && chatFeedEl.querySelector(openPart);
     if (state.shouldScrollFocus && focusedEl && typeof focusedEl.scrollIntoView === "function") {
       // Its text may still be on its way: once it is there the letter is brought into view as high as it is then.
       state.shouldScrollFocus = Boolean(state.bodyLoading[openedBodyKey()]);
@@ -3306,14 +3334,14 @@
         setFeedRoom(feedRoom + fell);
         chatFeedEl.scrollTop += fell;
       }
-    } else if (newBody && newBody.dotBridgeFilename === openBody.dotBridgeFilename) {
-      // Keep the same line in view even when cards above the letter change height. Setting the place stops a
-      // scroll that is under way (revealCard), so only when it did change.
-      var shift = newBody.getBoundingClientRect().top - bodyTop;
-      if (Math.abs(shift) > 0.5) chatFeedEl.scrollTop += shift;
-    } else if (state.scrollToLatest || (wasAtBottom && savedScrollTop > 0 && !state.fullBodyOpen[state.expandedId])) {
+    } else if (state.scrollToLatest || (wasAtBottom && savedScrollTop > 0)) {
       if (state.data && (state.data.messages || []).length) state.scrollToLatest = false;
       scrollToEnd();
+    } else if (stillReading && stillReading.dotBridgeFilename === reading.dotBridgeFilename) {
+      // Keep the same line in view even when cards above the letter change height. Setting the place stops a
+      // scroll that is under way (revealCard), so only when it did change.
+      var shift = stillReading.getBoundingClientRect().top - readingTop;
+      if (Math.abs(shift) > 0.5) chatFeedEl.scrollTop += shift;
     } else {
       chatFeedEl.scrollTop = savedScrollTop;
     }
@@ -4024,6 +4052,7 @@
           state.expandedId = null;
           state.lastAppliedFocus = null;
           state.fullBodyOpen = {};
+          state.actionsOfferedFor = null;   // a letter of the same name is another one: renderFeed starts anew with it
           state.repliesOpen = {};
           state.recordsOpen = {};
           state.warningFileOpen = {};

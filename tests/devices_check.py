@@ -118,7 +118,7 @@ class DevicesJourney(unittest.TestCase):
         switch({"device": peer})
         expect(field).to_have_value(TEXT)
         page.evaluate("() => hold('devicesPreview')")
-        page.get_by_text("标为已读", exact=True).click()
+        page.get_by_text("转到 AI…", exact=True).click()
         switch({"group": group})
         page.evaluate("() => release.devicesPreview()")
         expect(modal).to_have_count(0)

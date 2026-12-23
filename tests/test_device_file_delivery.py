@@ -1596,9 +1596,7 @@ class Delivery(unittest.TestCase):
                 result = api.client_device_card_continue(item["id"], target, ws, preview["preview_hash"], True)
                 return result["outcome"], state()
             steps = [go(provider), go("codex")]
-            plan, original = mail.plan(self.config, self.store, data(), self.snap, "read", dict(id=item["id"]),
-                                       preview=False)
-            self.assertTrue(mail.confirm(self.config, self.store, data(), self.snap, plan, original)["queued"])
+            self.assertTrue(mail.queue_receipt(self.store, item["id"])["queued"])
             steps.append(go("file"))                                 # its receipt is on its way
             with self.store.edit() as saved:                         # the receipt went out
                 saved["outbox"] = {}
@@ -1642,13 +1640,13 @@ class Delivery(unittest.TestCase):
         self.assertEqual((row["card_state"], row["continued_by"], row["handoff_ready"]), ("continued", "codex", True))
         self.assertEqual(row["handoffs"][0]["label"], handoff.target_label("codex"))
 
-    def test_a_read_device_message_handed_off_before_can_go_again(self):
+    def test_a_read_device_message_can_be_handed_off_before_or_never(self):
         message = self.incoming()[:-2]
         with self.store.edit() as state:
             state["devices"]["messages"][message]["read"] = True
             state["devices"]["limit"] = self.config["max_letter_bytes"]
         row, = mail.messages(self.store, self.peer["id"])["messages"]
-        self.assertFalse(row["handoff_ready"])               # read and never handed off: no button
+        self.assertTrue(row["handoff_ready"])                # read and never handed off: marked by mistake, perhaps
         with self.store.edit() as state:
             state["handoffs"] = {self.store.key("devices", message): [dict(
                 id="r", at=1.0, target="file", mode="folder", workspace=None, note=None, token=None, outcome="folder",
@@ -1660,7 +1658,7 @@ class Delivery(unittest.TestCase):
             plan, _ = mail.plan(self.config, self.store, data, self.snap, "handoff", dict(id=message, target="file"))
             self.assertEqual((plan["target"], plan["workspace_state"]), ("file", "missing"))
             with self.assertRaises(ValueError):                # marking it as read again is refused
-                mail.plan(self.config, self.store, data, self.snap, "read", dict(id=message))
+                mail.queue_receipt(self.store, message)
 
     def test_a_device_message_handed_off_goes_again_while_its_receipt_is_on_its_way(self):
         message = self.incoming()[:-2]
@@ -1675,15 +1673,10 @@ class Delivery(unittest.TestCase):
             return mail.confirm(*args(), plan, item)
         with patch.object(mail, "check_original"), patch.object(mail, "check_handoff"), \
                 patch.object(handoff, "_open_target") as opened:
-            # Positive control: marked as read and never handed off, it has no handoff (as once it is read).
-            self.assertTrue(go("read")["queued"])
-            self.assertEqual((row()["receipt"], row()["handoff_ready"]), ("pending", False))
-            with self.store.edit() as state:
-                state["outbox"] = {}
             self.assertTrue(go("handoff", target="file")["ok"])
             self.assertEqual(self.store.read()["outbox"], {})
             # Handed off, then marked as read: while the receipt is on its way (or kept after a failure) it goes again.
-            self.assertTrue(go("read")["queued"])
+            self.assertTrue(mail.queue_receipt(self.store, message)["queued"])
             for status in ("pending", "failed"):
                 with self.store.edit() as state:
                     task, = state["outbox"].values()
@@ -1695,7 +1688,7 @@ class Delivery(unittest.TestCase):
             self.assertEqual(len(self.store.read()["outbox"]), 1)    # still only the one receipt
             self.assertEqual(opened.call_count, 3)
             with self.assertRaisesRegex(ValueError, "回执已在队列"):  # marking it as read again is what waits
-                go("read")
+                mail.queue_receipt(self.store, message)
 
     def test_a_device_messages_records_stay_while_the_message_does(self):
         item = self.card_item()

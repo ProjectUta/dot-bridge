@@ -183,7 +183,8 @@ def merge_reviews(store, repo, messages):
 def copy_reviews(destination, source):
     for key, item in source.items():
         current = destination.get(key)
-        if (item.get("analysis_pending") is not False or not current or not reviewable(current)
+        # One marked as read meanwhile keeps the analysis that was under way: it can still be handed off.
+        if (item.get("analysis_pending") is not False or not current
                 or not current.get("analysis_pending") or current["raw"] != item["raw"]
                 or any(current.get(k) != item.get(k) for k in ("analysis_backend", "analysis_language",
                                                               "analysis_version", "analysis_me"))):
@@ -206,7 +207,6 @@ def messages(store, peer, project="all"):
     for item in data.get("messages", {}).values():
         rows_of = state.get("handoffs", {}).get(store.key("devices", item["id"]))
         records[item["id"]] = [r for r in rows_of if isinstance(r, dict)] if isinstance(rows_of, list) else []
-    handed = {key for key, rows_of in records.items() if any(map(handoff.handed, rows_of))}
     for item in data.get("messages", {}).values():
         if peer != (item["to"] if item["from"] == me else item["from"]):
             continue
@@ -221,9 +221,8 @@ def messages(store, peer, project="all"):
                         analysis_notice=i18n.t("no_ai_notice", lang) if manual else None,
                         analysis_state="none" if manual else "error" if error else "ready" if report else "pending",
                         prior_risk=analyze.prior_risk(item, me),
-                        # A read message handed off before can go again, elsewhere; one only marked as read cannot.
-                        handoff_ready=(reviewable(item) or item["id"] in handed)
-                        and (manual or bool(report and not error)))
+                        # Read or not: marked as read by mistake, it can still go to an AI.
+                        handoff_ready=manual or bool(report and not error))
             if records[item["id"]]:
                 view["handoffs"] = [handoff.record_view(store, r, lang) for r in records[item["id"]]]
         rows.append(view)
@@ -238,10 +237,6 @@ def messages(store, peer, project="all"):
                 if view["id"] == row["message"]:
                     view["receipt"] = task["status"]
                     view.update(outbox_id=task["id"], attempts=task.get("attempts", 0))   # not gone out yet: cancel()
-                    # Marked as read and never handed off: no handoff (as once it is read). One handed off before
-                    # goes again, whatever its receipt does; so does a card.
-                    if "card" not in view and view["id"] not in handed:
-                        view["handoff_ready"] = False
         else:
             rows.append(dict({k: row[k] for k in (FIELDS | OPTIONAL) - {"sig"} if k in row}, delivery=task["status"],
                              id=p.digest(p.canonical(row)), read=row["to"] == me, handoff_ready=False))
@@ -363,39 +358,38 @@ def plan(config, store, data, snap, action, values, *, preview=True):
         row = _compose(config, data, members, values)
         warnings = send.compose_warnings(row["body"])
         return dict(base, envelope=row, recipient=members[row["to"]], warnings=warnings), None
-    p.require(action in ("read", "handoff", "continue"))
+    p.require(action in ("handoff", "continue"))
     item = data.get("messages", {}).get(values["id"])
     p.require(item and item["pinned"] == snap.pin and data["pin"] == snap.pin, STALE)
     check_original(config, data, snap, item)
     base.update(id=item["id"], pin=snap.pin)
-    # Handing off (or continuing a card) again is never refused for being read: the handoff itself marks it so.
-    p.require(item["to"] == me and (not item["read"] or action != "read"), STALE)
+    # Handing off (or continuing a card) is never refused for being read: the handoff itself marks it so.
+    p.require(item["to"] == me, STALE)
     base.update(sender=members[item["from"]], raw=item["raw"])
-    if action in ("handoff", "continue"):
-        target = values["target"]
-        lang = i18n.current(store.data)
-        report = handoff.require_analysis(item, me, lang, data=store.data)
-        # The one TargetView of every handoff; a card's also lists the APIs, for advice only.
-        view = handoff.targets(config, store.data, devices=True, cards=action == "continue")
-        option = next((o for o in view["options"] if o["id"] == target), None)
-        p.require(option is not None and (action == "continue") == ("card" in item), "无效的 AI 后端")
-        if action == "continue" and option["kind"] == "api":
-            # Nothing is checked out or opened: the API is sent the review below (no local paths) and answers.
-            base.update(card=item["card"], workspace=None, workspace_state="none", host=option["host"])
-        elif action == "continue":
-            project = device_project.coordinates(item["card"])
-            if preview:
-                device_project.check(config, **project)
-            folder = values.get("workspace")
-            base.update(card=item["card"], workspace=device_project.workspace(config, store, project, folder),
-                        workspace_state="linked")
-        else:
-            # The registered project the message is tagged with, else the folder chosen for device messages; never
-            # Dot Bridge's own data folder.
-            folder, status = handoff.device_folder(store, item)
-            base.update(workspace=None if folder is None else str(folder), workspace_state=status)
-        base.update(target=target, analysis=report, language=lang, prior_risk=analyze.prior_risk(item, me),
-                    goal="continue" if "card" in item else "brief", targets=view)
+    target = values["target"]
+    lang = i18n.current(store.data)
+    report = handoff.require_analysis(item, me, lang, data=store.data)
+    # The one TargetView of every handoff; a card's also lists the APIs, for advice only.
+    view = handoff.targets(config, store.data, devices=True, cards=action == "continue")
+    option = next((o for o in view["options"] if o["id"] == target), None)
+    p.require(option is not None and (action == "continue") == ("card" in item), "无效的 AI 后端")
+    if action == "continue" and option["kind"] == "api":
+        # Nothing is checked out or opened: the API is sent the review below (no local paths) and answers.
+        base.update(card=item["card"], workspace=None, workspace_state="none", host=option["host"])
+    elif action == "continue":
+        project = device_project.coordinates(item["card"])
+        if preview:
+            device_project.check(config, **project)
+        folder = values.get("workspace")
+        base.update(card=item["card"], workspace=device_project.workspace(config, store, project, folder),
+                    workspace_state="linked")
+    else:
+        # The registered project the message is tagged with, else the folder chosen for device messages; never
+        # Dot Bridge's own data folder.
+        folder, status = handoff.device_folder(store, item)
+        base.update(workspace=None if folder is None else str(folder), workspace_state=status)
+    base.update(target=target, analysis=report, language=lang, prior_risk=analyze.prior_risk(item, me),
+                goal="continue" if "card" in item else "brief", targets=view)
     return base, item
 
 
@@ -420,36 +414,52 @@ def check_handoff(store, repo, item):
 
 
 def confirm(config, store, data, snap, plan, item):
-    repo, me = data["repo"], plan["me"]
+    repo = data["repo"]
     action = plan["action"]
     if action == "send":
         with store.edit() as state:
             return _queue_letter(config, store, state, snap.roster.members, plan["envelope"], snap.pin)
-    p.require(action in ("read", "handoff", "continue"))
-    seed = p.load_seed(store, snap.roster.members[me])
-    path = remote.RECEIPTS + "/" + item["id"] + ".json"
-    pending = any(t["group"] == repo["key"] and t["filename"] == path for t in store.read()["outbox"].values())
-    if action in ("handoff", "continue"):
-        result = dict(_hand_off(config, store, repo, plan, item), read=False)
-        # A message an AI was opened with is marked as read, as a letter is. A card is not: the user says when its work
-        # is done.
-        if action == "handoff" and result["outcome"] in handoff.OPENED and not item["read"] and not pending:
-            try:
-                receipt = _queue_receipt(store, repo, snap, seed, item, path)
-                result.update(read=True, **{k: receipt[k] for k in ("queued", "job")})
-            except Exception as error:   # the AI has it whatever goes wrong here: it only stays unread
-                handoff.log_unread(store, repo["key"], error)
-        return result
+    p.require(action in ("handoff", "continue"))
     # A receipt on its way (or failed and kept for a retry) stops another read, never a handoff.
-    p.require(not pending, "回执已在队列")
-    p.require(not item["read"], STALE)
-    return _queue_receipt(store, repo, snap, seed, item, path)
+    pending = _receipt_queued(store.read(), repo, item["id"])
+    result = dict(_hand_off(config, store, repo, plan, item), read=False)
+    # A message an AI was opened with is marked as read, as a letter is. A card is not: the user says when its work
+    # is done.
+    if action == "handoff" and result["outcome"] in handoff.OPENED and not item["read"] and not pending:
+        try:
+            receipt = queue_receipt(store, item["id"])
+            result.update(read=True, **{k: receipt[k] for k in ("queued", "job")})
+        except Exception as error:   # the AI has it whatever goes wrong here: it only stays unread
+            handoff.log_unread(store, repo["key"], error)
+    return result
 
 
-def _queue_receipt(store, repo, snap, seed, item, path):
-    row = p.sign(seed, "receipt", {"from": repo["me"], "to": item["from"], "at": p.now(), "message": item["id"]})
-    task = outbox._task(repo, "device", path, snap.pin, envelope=row)
+def _receipt_path(id):
+    return remote.RECEIPTS + "/" + id + ".json"
+
+
+def _receipt_queued(state, repo, id):
+    return any(t["group"] == repo["key"] and t["filename"] == _receipt_path(id) for t in state["outbox"].values())
+
+
+def queue_receipt(store, id):
+    """A message from another device marked as read (by the user, or handed to an AI): its receipt is signed and queued
+    here, from what the last sync verified. Nothing is fetched and no device lock is taken, so it is done at once,
+    offline too. The push checks it again on the remote as it is by then (_prepare): the message is there unchanged, and
+    its sender and this device are still on the list."""
+    p.require(isinstance(id, str), STALE)
     with store.edit() as state:
+        data = state.get("devices", {})
+        p.require(data.get("status") == "active", STALE)
+        repo, item = data["repo"], data.get("messages", {}).get(id)
+        me = repo["me"]
+        member = next((m for m in data["members"] if m["id"] == me), None)
+        p.require(item and item["to"] == me and member and member["public"] == data["public"], STALE)
+        p.require(not _receipt_queued(state, repo, id), "回执已在队列")
+        p.require(not item["read"], STALE)
+        row = p.sign(p.load_seed(store, member), "receipt",
+                     {"from": me, "to": item["from"], "at": p.now(), "message": id})
+        task = outbox._task(repo, "device", _receipt_path(id), data["pin"], envelope=row)
         state["outbox"][task["id"]] = task
     return dict(ok=True, queued=True, job=task["id"], launched=False, groups=[])
 
@@ -529,6 +539,10 @@ def _prepare(config, data, snap, task, items):
         _receipt(row, snap, name)
         message = items.get(row["message"])
         p.require(message and message["to"] == row["from"] and message["from"] == row["to"], STALE)
+        if message["read"]:
+            # Its receipt is there already (collect verified it): one taken back once it had been tried, and queued
+            # again before a sync told that it had gone out. There is nothing left to send.
+            return None, None
         directory = remote.RECEIPTS
     else:
         p.require(FIELDS <= row.keys() <= FIELDS | OPTIONAL, STALE)

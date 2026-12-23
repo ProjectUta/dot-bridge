@@ -2250,6 +2250,7 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 | `open_device_chat(peer)` | `openDeviceChat(peer)` | 在聊天窗口打开设备会话 |
 | `client_devices_messages(peer, project="all")` | `devicesMessages(peer, project)` | 读取与指定设备 ID 的会话和投递状态 |
 | `client_devices_send(values)` | `devicesSend(values)` | 从当前设备会话发送文字和文件 |
+| `client_devices_mark_read(id)` | `devicesMarkRead(id)` | 把收到的一条消息或卡片标为已读 |
 | `client_device_file_action(id, action, path=null, confirmed=false)` | `deviceFileAction` | 操作单个附件 |
 | `client_device_stage_begin(name, size)` | `deviceStageBegin` | 创建私有暂存文件 |
 | `client_device_stage_chunk(stage_id, offset, data_b64)` | `deviceStageChunk` | 顺序写入文件块 |
@@ -2310,8 +2311,7 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 | rename | `{id,name}` | 名字可显示、1 至 40 字符、不区分大小写去重 |
 | remove | `{id}` | 对照 target 二次确认，可移除自己 |
 | send | `{to,body}` | 兼容旧客户端的预览和确认流程。新版会话使用下面的直接发送方法 |
-| read | `{id}` | 来信 ID，核对原文后将本机签名回执入队 |
-| handoff | `{id,target}` | 普通消息概述。目标取转交去处（TargetView）的 `options`。预览另给 `targets`、`workspace`、`workspace_state`：消息带的项目标签对上本机已登记项目时用那个项目的文件夹，否则用为设备消息选的文件夹（`client_set_device_handoff_folder`），都不会是 Dot Bridge 的数据目录，也不会是安装目录里 `work` 文件夹以外的地方。确认的结果同 `handoff_confirm` 的 `outcome`、`code`、`error`、`read`，可以再转。AI 打开了（`prefilled`、`started`）就把未读的消息标为已读，和 `read` 同一条路（`queued` 为 true，另有 `job`）；只打开文件夹、复制提示或失败时不标，排不上回执也不影响转交 |
+| handoff | `{id,target}` | 普通消息概述。目标取转交去处（TargetView）的 `options`。预览另给 `targets`、`workspace`、`workspace_state`：消息带的项目标签对上本机已登记项目时用那个项目的文件夹，否则用为设备消息选的文件夹（`client_set_device_handoff_folder`），都不会是 Dot Bridge 的数据目录，也不会是安装目录里 `work` 文件夹以外的地方。确认的结果同 `handoff_confirm` 的 `outcome`、`code`、`error`、`read`，可以再转。AI 打开了（`prefilled`、`started`）就把未读的消息标为已读，和 `client_devices_mark_read` 同一条路（`queued` 为 true，另有 `job`）；已读的、回执还在排队或失败的消息同样可以转，不再排第二张回执；只打开文件夹、复制提示或失败时不标，排不上回执也不影响转交 |
 
 #### `client_devices_start_preview(action, values)`
 
@@ -2337,11 +2337,7 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 {"args":["send",{"to":"<对端 ID>","body":"列出交付清单"},"<预览哈希>",true],"result":{"ok":true,"queued":true,"job":"<任务 ID>","launched":false,"groups":[]}}
 ```
 
-```json
-{"args":["read",{"id":"<消息 ID>"},"<预览哈希>",true],"result":{"ok":true,"queued":true,"job":"<回执任务 ID>","launched":false,"groups":[]}}
-```
-
-`queued` 只代表已入队。标已读（`read`）的回执马上推送；没推出去的可用 `client_cancel_outbox([job])` 撤回。
+`queued` 只代表已入队。
 
 ### 会话
 
@@ -2363,13 +2359,23 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 {"args":[{"me":"<本机 ID>","tail":"<尾哈希>","to":"<对端 ID>","body":"分镜已更新"}],"result":{"ok":true,"queued":true,"job":"<任务 ID>","launched":false,"groups":[]}}
 ```
 
+#### `client_devices_mark_read(id)`
+
+写锁。仅完整客户端提供。把另一台设备发来的一条消息或卡片标为已读，没有预览和确认。只看本机：设备处于 `active`、消息在上次同步核验过的内容里而且是发给本机的、还没已读、也没有回执在排队，就用本机私钥签回执入队。不联网，不等正在进行的设备同步，断网时也能用。不满足时返回 `{ok:false,error}`，什么都不排。
+
+`queued` 只代表已入队，回执由后台马上推送。推送时在当时的远端上重新核对：名单仍有效、收发两台设备都还在名单里、回执签名对、原消息还在而且一字未变（消息 ID 就是原信封的 SHA-256），有一条不满足就不推，任务转为失败。远端上已有这条消息的有效回执时算作送达，不再推。没推出去的可用 `client_cancel_outbox([job])` 撤回。
+
+```json
+{"args":["<消息 ID>"],"result":{"ok":true,"queued":true,"job":"<回执任务 ID>","launched":false,"groups":[]}}
+```
+
 #### `client_devices_messages(peer, project="all")`
 
 ```json
 {"args":["<对端 ID>"],"result":{"ok":true,"messages":[{"id":"<消息 ID>","from":"<本机 ID>","to":"<对端 ID>","at":"2026-01-02T12:05:00Z","seq":1,"body":"列出交付清单","read":false,"delivery":"published","handoff_ready":false}]}}
 ```
 
-会话返回 `{ok:true,messages:[...]}`，各行含信封字段（不含签名）、消息 `id`、`read`、`delivery`（pending、failed 或 published）、`handoff_ready`。有待同步回执时另有 `receipt`（pending 或 failed）、`outbox_id` 和 `attempts`：确认已读后回执同群信一样马上推送，推完之前页面显示“已读 · 同步中”。试过还没推出去的（`attempts` 大于 0）可以取消（`client_cancel_outbox([outbox_id])`），消息回到未读；失败的（`receipt` 为 failed）不再重试，再确认已读会因回执还在队列里被拒绝，丢弃（同一接口）后才能再标已读。来信另含 `analysis_state`（none、pending、error、ready）、`analysis`、`analysis_error` 和 `prior_risk`。人工模式显示 `analysis_notice`，仍须核对全文。普通消息转到 AI 后标为已读（同群信），只打开文件夹或复制提示不标；接手卡片不算已读、不排回执，由用户点“标为已读”。来信行的 `handoffs` 从早到晚列出转交记录（形状同群信的 `handoffs`，API 给建议的记录 `outcome` 为 `advised`），已读的消息转交过也能再转（`handoff_ready`），回执还在同步或同步失败时也一样。卡片行另含 `card`、`card_state`（收到为 pending，在本机打开过 AI、交接单或复制过提示后为 continued，自己发出为 sent，投递进度另看 delivery）及 `chain`。continued 时另有 `continued_at` 和 `continued_by`（最后一次的目标 ID），卡片仍可再接着做。`chain` 从早到晚列出本机可核验的前序卡片 `{id,device,from_ai}`，不含当前卡，遇到缺失或设备不衔接时停止。卡片 ID 为签名信封的 SHA-256。
+会话返回 `{ok:true,messages:[...]}`，各行含信封字段（不含签名）、消息 `id`、`read`、`delivery`（pending、failed 或 published）、`handoff_ready`。有待同步回执时另有 `receipt`（pending 或 failed）、`outbox_id` 和 `attempts`：标为已读后回执同群信一样马上推送，推完之前页面显示“已读 · 同步中”。试过还没推出去的（`attempts` 大于 0）可以取消（`client_cancel_outbox([outbox_id])`），消息回到未读；失败的（`receipt` 为 failed）不再重试，再标已读会因回执还在队列里被拒绝，丢弃（同一接口）后才能再标已读。来信另含 `analysis_state`（none、pending、error、ready）、`analysis`、`analysis_error` 和 `prior_risk`。人工模式显示 `analysis_notice`，仍须核对全文。普通消息转到 AI 后标为已读（同群信），只打开文件夹或复制提示不标；接手卡片不算已读、不排回执，由用户点“标为已读”。来信行的 `handoffs` 从早到晚列出转交记录（形状同群信的 `handoffs`，API 给建议的记录 `outcome` 为 `advised`），`handoff_ready` 只看分析：分析好了（或没有 AI、由人审核）就是 true，和读没读、转没转过、回执推没推出去都无关，误标了已读的消息也还能转。卡片行另含 `card`、`card_state`（收到为 pending，在本机打开过 AI、交接单或复制过提示后为 continued，自己发出为 sent，投递进度另看 delivery）及 `chain`。continued 时另有 `continued_at` 和 `continued_by`（最后一次的目标 ID），卡片仍可再接着做。`chain` 从早到晚列出本机可核验的前序卡片 `{id,device,from_ai}`，不含当前卡，遇到缺失或设备不衔接时停止。卡片 ID 为签名信封的 SHA-256。
 
 #### 文件气泡与管理
 

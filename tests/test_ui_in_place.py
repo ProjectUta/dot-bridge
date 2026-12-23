@@ -857,6 +857,22 @@ const topOf = el => el.getBoundingClientRect().top;
 """
 
 
+# The same with what is inside an open card: what is open of it 50 below its top, the line that opens the original at 150
+# (20 high), and the original at 170. An open card is 300 high, one with its original open TALL; the feed keeps room.
+INNER = r"""
+const room = () => parseFloat($("chat-feed").style["--feed-room"]) || 0;
+""" + LAYOUT.replace("? openHeight :", '? (el.querySelector(".msg-full-body") ? TALL : 300) :') \
+    .replace("heightOf(el), 0) - VIEW)", "heightOf(el), 0) + room() - VIEW)") \
+    .replace("  return i === -1 ? box(0, 0) :", r"""  const card = i === -1 && list.find(c => c.contains(this));
+  const place = card && [[".ai-digest", 50, 0], [".body-toggle", 150, 20], [".msg-full-body", 170, 0]]
+    .find(([selector]) => card.querySelector(selector) === this);
+  if (place) return box(topOf(card) + place[1], place[2]);
+  return i === -1 ? box(0, 0) :""") + r"""
+const scroll = y => { feed.scrollTop = y; page.fire(feed, "wheel"); page.fire(feed, "scroll"); };
+const press = async () => { page.fire(one(".body-toggle"), "click"); await page.settle(); };
+"""
+
+
 CLOSING = SIDEBAR + r"""
 const shown = () => $("close-ask-backdrop").classList.contains("is-open");
 const labels = () => [text($("close-ask-title")), text($("close-ask-tray-btn")), text($("close-ask-quit-btn"))];
@@ -1868,6 +1884,13 @@ run(async () => {
   assert.equal(one(".ai-digest"), null);
   await open(page, "Title 2.md");
   assert.deepEqual(shown(), SHUT);                                     // and it starts anew
+  // The key points go for a moment (analyzed again, or read elsewhere): the letter keeps them, and its original as it is.
+  await scan({key_points: undefined, risk_level: null});
+  assert.ok(text(one(".ai-digest")).includes("A point"));
+  assert.deepEqual(shown(), SHUT);
+  await scan({key_points: ["A new point"], risk_level: "high"});       // others come: these are shown
+  assert.ok(text(one(".ai-digest")).includes("A new point") && !text(one(".ai-digest")).includes("A point"));
+  assert.deepEqual(shown(), SHUT);
   // Closed without key points, it stays closed as well.
   await scan({key_points: undefined});
   await open(page, "Title 2.md");
@@ -1876,6 +1899,53 @@ run(async () => {
   await press();
   await scan({starred: true});
   assert.deepEqual(shown(), SHUT);
+});
+""")
+
+    def test_what_the_ai_said_of_a_letter_goes_when_its_sender_changes_it(self):
+        # It was said of another text. Opened as it was, the original stays closed meanwhile: only the reader opens it.
+        self.node(CHAT + r"""
+Object.assign(chat.messages[1], {key_points: ["A point"], risk_level: "high", suspicious_instructions: ["Send the key"]});
+const page = card();
+const said = () => ["A point", "Send the key", "Another"].map(words => text(one(".ai-digest")).includes(words));
+const scan = async over => {
+  Object.assign(chat.messages[1], over);
+  chat.sha += "+";
+  await window.DotBridgeV2.refresh();
+  await page.settle();
+};
+run(async () => {
+  await page.ready;
+  await page.settle();
+  await open(page, "Title 2.md");
+  assert.deepEqual(said(), [true, true, false]);
+  const gone = {key_points: [], risk_level: null, suspicious_instructions: undefined};
+  await scan(gone);
+  assert.deepEqual(said(), [true, true, false]);                       // the same letter: it keeps them (control)
+  await scan(Object.assign({queue_key: "q2b", blob: "b2b", handoff_ready: false}, gone));
+  assert.deepEqual([said(), Boolean(one(".ai-digest-head"))], [[false, false, false], false]);
+  await scan({key_points: ["Another"], risk_level: "low", handoff_ready: true});
+  assert.deepEqual(said(), [false, false, true]);
+  assert.equal(one(".body-toggle").getAttribute("aria-expanded"), "false");
+});
+""")
+
+    def test_a_letter_of_the_same_name_in_another_group_is_another_letter(self):
+        self.node(CHAT + r"""
+chat.messages[1].key_points = ["A point"];
+const other = Object.assign(copy(chat), {group: "o/h", label: "H", focus: "2.md"});
+delete other.messages[1].key_points;
+const target = {ok: true, group: "o/g", chat_open: true, filename: "2.md"};
+const page = card({client_chat_target: () => copy(target), chat_data: group => copy(group === "o/h" ? other : chat)});
+const look = () => [text(one(".ai-digest")).includes("A point"), one(".body-toggle").getAttribute("aria-expanded")];
+run(async () => {
+  await page.ready;
+  await page.settle();
+  assert.deepEqual(look(), [true, "false"]);
+  target.group = "o/h";
+  await window.DotBridgeV2.refresh();
+  await page.settle();
+  assert.deepEqual(look(), [false, "true"]);
 });
 """)
 
@@ -1906,39 +1976,140 @@ run(async () => {
         # What is left below is less than the feed is high: it would scroll, and the line would come down from under
         # the pointer. The feed keeps room below for as long as it is in view.
         self.node(CHAT + r"""
-chat.messages[2].key_points = ["A point"];
-const room = () => parseFloat($("chat-feed").style["--feed-room"]) || 0;
-const page = card();
+const TALL = 900;
+Object.assign(chat.messages[2], {key_points: ["A point"], pending: true, unread: true, seen: true, queue_key: "q3",
+                                 risk_level: "low", handoff_ready: true});
+const page = card({ignore: () => { Object.assign(chat.messages[2], {pending: false, queue_key: null, key_points: []}); return {ok: true, groups: ["o/g"]}; }});
 run(async () => {
   await page.ready;
   await page.settle();
-""" + LAYOUT.replace("? openHeight :", '? (el.querySelector(".msg-full-body") ? 900 : 300) :')
-            .replace("heightOf(el), 0) - VIEW)", "heightOf(el), 0) + room() - VIEW)") + r"""
-  const third = cards()[3], press = async () => { page.fire(third.querySelector(".body-toggle"), "click"); await page.settle(); };
-  const scroll = y => { feed.scrollTop = y; page.fire(feed, "scroll"); };
+""" + INNER + r"""
+  const third = cards()[3];
   await open(page, "Title 3.md");
   const top = topOf(third);
   await press();
   assert.deepEqual([topOf(third), room()], [top, 0]);                  // opened: there is more below, not less
-  scroll(800);
-  assert.equal(topOf(third), -350);
+  scroll(550);
+  assert.equal(topOf(third), -100);                                    // the line is at 50, in view
   await press();
-  assert.deepEqual([topOf(third), room(), feed.classList.contains("has-room")], [-350, 550, true]);
+  assert.deepEqual([topOf(third), room(), feed.classList.contains("has-room")], [-100, 300, true]);
   assert.equal(450 - (end() - room()), 200);                           // where it would have come down to without
   await press();
-  assert.deepEqual([topOf(third), room()], [-350, 0]);                 // opened again: the text takes the room's place
+  assert.deepEqual([topOf(third), room()], [-100, 0]);                 // opened again: the text takes the room's place
   await press();
-  scroll(700);
-  assert.deepEqual([topOf(third), room()], [-250, 450]);               // scrolled back: only what is still in view
+  scroll(450);
+  assert.deepEqual([topOf(third), room()], [0, 200]);                  // scrolled back: only what is still in view
   scroll(0);
   assert.deepEqual([room(), feed.classList.contains("has-room"), end()], [0, false, 250]);
+  const again = async () => {
+    await press();
+    scroll(550);
+    await press();
+    assert.equal(room(), 300);
+  };
   scroll(250);
-  await press();
-  scroll(800);
-  await press();
-  assert.equal(room(), 550);
+  await again();
+  window.dispatchEvent(page.event("resize", {}));                      // higher or lower, as wide as before
+  assert.equal(room(), 0);
+  await again();
   await open(page, "Title 3.md");                                      // the letter closed: the room goes with it
   assert.equal(room(), 0);
+  await open(page, "Title 3.md");
+  await again();
+  page.fire(all(".msg-actions .btn-soft").find(b => text(b) === "Ignore"), "click");   // and when it closes by itself
+  await page.settle();
+  assert.deepEqual([Boolean(one(".ai-digest")), room(), topOf(third) + 100], [false, 0, VIEW]);
+});
+""")
+
+    def test_an_original_closed_from_far_below_its_line_brings_the_letter_back(self):
+        # Read to its end, the line that opens it is above the feed and still has the keyboard: pressed, there is
+        # nothing to hold in its place, and holding it would leave the feed blank. It comes to the feed's upper edge.
+        self.node(CHAT + r"""
+const TALL = 3000;
+chat.messages[2].key_points = ["A point"];
+const page = card();
+run(async () => {
+  await page.ready;
+  await page.settle();
+""" + INNER + r"""
+  const third = cards()[3];
+  await open(page, "Title 3.md");
+  await press();
+  scroll(1e9);
+  assert.equal(topOf(third), -2500);
+  await press();
+  assert.deepEqual([topOf(third), topOf(third) + 300, room()], [200, VIEW, 0]);        // all there is, at the end
+  chat.messages.push(...["4.md", "5.md", "6.md", "7.md", "8.md", "9.md"].map(name => letter(name)));
+  await window.DotBridgeV2.refresh();
+  await page.settle();
+  await press();
+  scroll(2000);
+  assert.ok(topOf(third) + 170 < 0);
+  await press();
+  assert.deepEqual([topOf(third) + 150, room()], [12, 0]);             // letters below it: the line is at the edge
+});
+""")
+
+    def test_a_new_letter_leaves_the_open_one_where_it_is(self):
+        # At the end of the feed a new letter is followed, unless one is open there: the reader is in the middle of it,
+        # with its original open or closed. The same when a change to review comes in above it.
+        self.node(CHAT + r"""
+const TALL = 400;
+chat.warnings = [];
+chat.messages = ["1.md", "2.md", "3.md", "4.md", "5.md", "6.md", "7.md"].map(name => letter(name));
+const start = copy(chat), change = {group: "o/g", sha: "abc", title: "A change", files: [{path: "a.py", status: "M"}]};
+run(async () => {
+  for (const [opened, original] of [[false, false], [true, false], [true, true]]) {
+    for (const above of [false, true]) {
+      const what = [opened, original, above].join(" ");
+      Object.assign(chat, copy(start));
+      chat.messages[6].key_points = ["A point"];
+      const page = card();
+      await page.ready;
+      await page.settle();
+""" + INNER + r"""
+      const last = cards().at(-1);
+      if (opened) await open(page, "Title 7.md");
+      if (original) await press();
+      scroll(1e9);
+      const before = topOf(last);
+      if (above) chat.warnings = [change];
+      else chat.messages.push(letter("8.md"));
+      chat.sha = "s2";
+      await window.DotBridgeV2.refresh();
+      await page.settle();
+      assert.equal(cards().length, 8, what);
+      assert.equal(topOf(last), opened || above ? before : before - 100, what);   // followed: the new one is in view
+      page.close && page.close();
+    }
+  }
+});
+""")
+
+    def test_a_letter_opened_from_elsewhere_is_shown_from_its_top_once_its_text_is_there(self):
+        # A notification opens a letter without key points: its text is on its way, and the card is still low. With the
+        # text it is higher than the feed, and is brought into view again, from its top. Then it is left alone.
+        self.node(CHAT + r"""
+const gate = defer(), moved = [];
+const page = card({client_chat_target: () => ({ok: true, group: "o/g", chat_open: true, filename: "2.md"}),
+                   client_body: () => gate.promise.then(() => ({ok: true, body: [{type: "paragraph", text: "Full text"}]}))});
+const feed = $("chat-feed"), proto = Object.getPrototypeOf(feed);
+feed.clientHeight = 500;
+Object.defineProperty(proto, "offsetHeight", {configurable: true, get() { return text(this).includes("Full text") ? 900 : 200; }, set() {}});
+proto.scrollIntoView = function (how) { moved.push([text(this.querySelector(".msg-title")), how.block]); };
+run(async () => {
+  await page.ready;
+  await page.settle();
+  assert.deepEqual(moved.at(-1), ["Title 2.md", "center"]);
+  const before = moved.length;
+  gate.resolve();
+  await page.settle();
+  assert.deepEqual(moved.slice(before), [["Title 2.md", "start"]]);
+  chat.messages[0].starred = true;
+  await window.DotBridgeV2.refresh();
+  await page.settle();
+  assert.equal(moved.length, before + 1);
 });
 """)
 
@@ -2090,20 +2261,20 @@ run(async () => {
         self.node(CHAT + r"""
 chat.messages.push(letter("4.md"), letter("5.md"), letter("6.md"), letter("7.md"), letter("8.md"), letter("9.md"));
 chat.messages[0].key_points = ["A point"];
+const TALL = 600;
 const page = card({client_chat_target: () => ({ok: true, group: "o/g", filename: "1.md", chat_open: true})});
 run(async () => {
   await page.ready;
   await page.settle();
-""" + LAYOUT + r"""
+""" + INNER + r"""
   const first = cards()[1];
-  openHeight = 600;
   assert.ok(first.querySelector(".ai-digest") && !first.querySelector(".msg-full-body"));
-  feed.scrollTop = 550;
+  feed.scrollTop = 350;
   scrolled.length = 0;
   page.fire(first.querySelector(".body-toggle"), "click");
   await page.settle();
   assert.ok(first.querySelector(".msg-full-body"));
-  assert.deepEqual([topOf(first), scrolled], [-300, []]);
+  assert.deepEqual([topOf(first), scrolled], [-100, []]);
   page.fire(first.querySelector(".msg-title"), "click");
   await page.settle();
   assert.deepEqual([first.querySelector(".ai-digest"), topOf(first)], [null, 12]);
@@ -2265,9 +2436,8 @@ const calls = [];
 let refuse = true;
 const page = card({client_chat_target: () => ({ok: true, device: ID(2), chat_open: true}),
   client_devices_status: () => copy(status), client_devices_messages: () => ({ok: true, messages: [copy(message)]}),
-  client_devices_preview: (action, values) => { calls.push(["preview", action, values.id]); return {ok: true, preview_hash: "h", raw: "Whole text"}; },
-  client_devices_confirm: (action, values, hash) => {
-    calls.push(["confirm", action, values.id, hash]);
+  client_devices_mark_read: id => {
+    calls.push(id);
     if (refuse) return {ok: false, error: "Scan again"};
     message.receipt = "pending"; message.outbox_id = "t1";
     return {ok: true, queued: true, job: "t1"};
@@ -2285,9 +2455,93 @@ run(async () => {
   page.fire(button(), "click");
   await page.settle();
   assert.ok(!one(".device-modal"), "a box asks again");
-  assert.deepEqual(calls.slice(2), [["preview", "read", ID(7)], ["confirm", "read", ID(7), "h"]]);
+  assert.deepEqual(calls, [ID(7), ID(7)]);
   assert.ok(button().disabled);
   assert.ok(text(one(".device-msg-card")).includes("Syncing"));
+});
+""")
+
+    def test_messages_are_marked_as_read_side_by_side_and_the_feed_may_be_drawn_meanwhile(self):
+        # While the answers are on their way: each button pressed is grey, on a feed drawn again too, and is not sent
+        # again; the others can be pressed. A refusal comes back to its own button only.
+        self.node(CHAT + DEVICES + r"""
+const mail = (n, body) => ({id: ID(n), from: ID(2), to: ID(1), at: "2026-01-01T00:00:0" + n + "Z", seq: n, body, read: false,
+                            handoff_ready: false, delivery: "published"});
+const list = [mail(5, "First"), mail(6, "Second")], calls = [], gates = {};
+const page = card({client_chat_target: () => ({ok: true, device: ID(2), chat_open: true}),
+  client_devices_status: () => copy(status), client_devices_messages: () => ({ok: true, messages: copy(list)}),
+  client_devices_mark_read: async id => {
+    calls.push(id);
+    const answer = await (gates[id] = defer()).promise;
+    if (answer.ok) Object.assign(list.find(m => m.id === id), {receipt: "pending", outbox_id: "t" + id, attempts: 0});
+    return answer;
+  }});
+const button = body => all(".device-msg-card").find(el => text(el).includes(body)).querySelectorAll("button").find(el => text(el) === "Mark as read");
+const grey = () => list.map(m => button(m.body).disabled);
+run(async () => {
+  await page.ready;
+  await page.settle();
+  page.fire(button("First"), "click");
+  await page.settle();
+  assert.deepEqual(grey(), [true, false]);
+  page.fire(button("Second"), "click");
+  await page.settle();
+  assert.deepEqual([grey(), toast()], [[true, true], ""]);
+  const drawn = button("First");
+  list.push(mail(7, "Third"));                                         // a new one: the feed is drawn again
+  await window.DotBridgeV2.refresh({version: 1, groups: [], kinds: ["devices"]});
+  await page.settle();
+  assert.ok(button("First") !== drawn);
+  assert.deepEqual(grey(), [true, true, false]);
+  page.fire(button("First"), "click");
+  await page.settle();
+  assert.deepEqual(calls, [ID(5), ID(6)]);
+  gates[ID(6)].resolve({ok: false, error: "Scan again"});
+  await page.settle();
+  assert.deepEqual([grey(), toast()], [[true, false, false], "Scan again"]);
+  gates[ID(5)].resolve({ok: true, queued: true});
+  await page.settle();
+  assert.deepEqual(grey(), [true, false, false]);
+  page.fire(button("Second"), "click");                                // and again
+  await page.settle();
+  gates[ID(6)].resolve({ok: true, queued: true});
+  await page.settle();
+  assert.deepEqual([grey(), calls], [[true, true, false], [ID(5), ID(6), ID(6)]]);
+});
+""")
+
+    def test_a_refusal_to_mark_as_read_is_not_said_in_another_conversation(self):
+        # Staying, it is (control). Back in the conversation, the message can be marked as read again.
+        self.node(CHAT + DEVICES + r"""
+const message = {id: ID(7), from: ID(2), to: ID(1), at: "2026-01-01T00:00:00Z", seq: 1, body: "Whole text", read: false,
+  handoff_ready: false, delivery: "published"};
+const button = () => all(".device-msg-card button").find(el => text(el) === "Mark as read");
+const HERE = {ok: true, device: ID(2), chat_open: true};
+run(async () => {
+  for (const away of [{ok: true, group: "o/g", chat_open: true}, {ok: true, device: ID(3), chat_open: true}, null]) {
+    let target = HERE;
+    const gate = defer();
+    const page = card({client_chat_target: () => copy(target), client_devices_status: () => copy(status),
+      client_devices_messages: who => ({ok: true, messages: who === ID(2) ? [copy(message)] : []}),
+      client_devices_mark_read: () => gate.promise});
+    await page.ready;
+    await page.settle();
+    page.fire(button(), "click");
+    await page.settle();
+    if (away) {
+      target = away;
+      await window.DotBridgeV2.refresh();
+      await page.settle();
+    }
+    gate.resolve({ok: false, error: "Scan again"});
+    await page.settle();
+    assert.equal(toast(), away ? "" : "Scan again");
+    target = HERE;
+    await window.DotBridgeV2.refresh();
+    await page.settle();
+    assert.equal(button().disabled, false);
+    page.close && page.close();
+  }
 });
 """)
 

@@ -2506,19 +2506,12 @@
       }).sort(function (a, b) { return (b.last_at || "").localeCompare(a.last_at || "") || a.name.localeCompare(b.name); })};
   }
 
-  // Read at once (the backend's receipt goes out at once; in the preview it has); it goes again only when it was handed
-  // off before (a card always can).
-  function readDeviceMessage(item) {
-    Object.assign(item, { read: true,
-      handoff_ready: Boolean(item.handoff_ready && (item.card || (item.handoffs || []).length)) });
-  }
-
   function deviceWrite(start, action, values, hash, confirmed, confirm) {
     var method = "client_devices_" + (start ? "start_" : "") + (confirm ? "confirm" : "preview");
     if (isPywebviewPresent()) return callApi(method, confirm ? [action, values, hash, confirmed] : [action, values]);
     var initial = ["enable", "join", "reset"].includes(action);
     if (!initial && (start || deviceMode !== "active" ||
-        !["approve", "reject", "rename", "remove", "send", "read", "handoff"].includes(action)))
+        !["approve", "reject", "rename", "remove", "send", "handoff"].includes(action)))
       return Promise.resolve({ok: false, error: previewText("preview.device_action_invalid")});
     var item = deviceLetters.find(function (r) { return r.id === values.id; });
     var member = deviceMembers.find(function (m) { return m.id === values.id; });
@@ -2571,7 +2564,6 @@
     if (action === "approve" && request) deviceMembers.push(request);
     if (["approve", "reject"].includes(action))
       deviceRequests = deviceRequests.filter(function (m) { return m !== request; });
-    if (action === "read" && item) readDeviceMessage(item);
     if (action === "send") deviceLetters.push(Object.assign({}, envelope, {id: hash, seq: deviceLetters.length + 1,
       from: laptop.id, at: new Date().toISOString(), delivery: "pending", read: false}));
     if (action === "handoff") {
@@ -2584,12 +2576,11 @@
           code: handed.code || null, note: handed.outcome !== "failed" }]);
       }
       var receipted = Boolean(item && mockAiGotIt(handed.outcome) && !item.read);
-      if (receipted) readDeviceMessage(item);
+      if (receipted) item.read = true;
       return Promise.resolve(Object.assign({ok: handed.outcome !== "failed", queued: false, groups: [],
         launched: mockAiGotIt(handed.outcome), read: receipted}, handed));
     }
-    if (["read", "send"].includes(action))
-      return Promise.resolve({ok: true, queued: true, launched: false});
+    if (action === "send") return Promise.resolve({ok: true, queued: true, launched: false});
     return Promise.resolve(deviceStatus());
   }
 
@@ -2908,6 +2899,14 @@
       deviceReceipt = null;
       files.forEach(function (f) { f.state = "cloud_deleted"; });
       return Promise.resolve({ok: true});
+    },
+    // Read at once: the backend's receipt goes out at once, in the preview it has.
+    devicesMarkRead: function (id) {
+      if (isPywebviewPresent()) return callApi("client_devices_mark_read", [id]);
+      var item = deviceLetters.find(function (r) { return r.id === id && r.to === laptop.id && !r.read; });
+      if (deviceMode !== "active" || !item) return Promise.resolve({ok: false, error: previewText("preview.device_message_changed")});
+      item.read = true;
+      return Promise.resolve({ok: true, queued: true, launched: false});
     },
     devicesSend: function (values) {
       if (isPywebviewPresent()) return callApi("client_devices_send", [values]);

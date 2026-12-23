@@ -1059,10 +1059,10 @@ for (const [lang, cancel, discard, sure, read] of [
 """)
 
     def test_a_device_message_marked_as_read_goes_grey_where_it_was_pressed_and_its_row_stays(self):
-        # A message from the peer, however high: the button that was pressed and the handoff it no longer offers go
-        # grey in their places, and the title row says Syncing (no toast says it again). Tried and not out, Cancel is
-        # there instead; taken back, the same buttons are there again; gone out, the row stays grey until another
-        # conversation is shown. Nothing below moves.
+        # A message from the peer, however high: the button that was pressed goes grey in its place, and the title row
+        # says Syncing (no toast says it again). Tried and not out, Cancel is there instead; taken back, it is there
+        # again; gone out, it stays grey until another conversation is shown. Nothing below moves. The handoff stays
+        # all the while, and after: marked as read by mistake, the message can still go to an AI.
         node(self, r"""
 for (const [lang, handoff, read, cancel, syncing] of [
     ["en", "Hand off to AI…", "Mark as read", "Cancel", "Read · Syncing"],
@@ -1080,15 +1080,14 @@ for (const [lang, handoff, read, cancel, syncing] of [
     client_devices_status: () => ({ok: true, status: "active", me: "a",
       devices: [{id: "a", local: true}, {id: "b", name: "Desk"}, {id: "c", name: "Attic"}]}),
     client_devices_messages: who => ({ok: true, messages: who !== "b" ? [] : [message]}),
-    client_devices_preview: () => ({ok: true, raw: "Desk → Notebook\n\nHello", preview_hash: "h"}),
-    client_devices_confirm: () => {
-      Object.assign(message, {handoff_ready: false, receipt: "pending", outbox_id: "job1", attempts: 0});
+    client_devices_mark_read: id => {
+      assert.equal(id, "m", lang);
+      Object.assign(message, {receipt: "pending", outbox_id: "job1", attempts: 0});
       return {ok: true, queued: true, job: "job1", launched: false, groups: []};
     },
     client_cancel_outbox: ids => {
       cancels.push(ids);
       RECEIPT.forEach(k => delete message[k]);
-      message.handoff_ready = true;
       return {ok: true, results: [{id: ids[0], outcome: "cancelled", kind: "device", message: "m"}], groups: []};
     }}});
   await page.ready;
@@ -1108,28 +1107,28 @@ for (const [lang, handoff, read, cancel, syncing] of [
     assert.ok(!document.querySelector(".device-modal"), lang + ": a box asks again");
   };
   await mark();
-  assert.deepEqual(row(), [[handoff, true], [read, true]], lang);
+  assert.deepEqual(row(), [[handoff, false], [read, true]], lang);
   assert.equal(card().querySelector(".msg-meta .device-delivery-pill--pending").textContent, syncing, lang);
   assert.deepEqual([parts(), $("toast").textContent], [shape, ""], lang);
   message.attempts = 1;                                              // tried, and not out (offline)
   await refresh();
-  assert.deepEqual(row(), [[handoff, true], [cancel, false]], lang);
+  assert.deepEqual(row(), [[handoff, false], [cancel, false]], lang);
   page.fire(button(card().querySelector(".msg-actions"), cancel), "click");
   await page.settle();
   assert.deepEqual(cancels, [["job1"]], lang);
   assert.deepEqual([row(), parts()], [[[handoff, false], [read, false]], shape], lang);   // unread again, in place
   await mark();
   RECEIPT.forEach(k => delete message[k]);                           // the receipt went out
-  Object.assign(message, {read: true, handoff_ready: false});
+  message.read = true;
   await refresh();
-  assert.deepEqual([row(), parts()], [[[handoff, true], [read, true]], shape], lang);
+  assert.deepEqual([row(), parts()], [[[handoff, false], [read, true]], shape], lang);
   peer = "c";
   await window.DotBridgeV2.refresh();
   await page.settle();
   peer = "b";
   await window.DotBridgeV2.refresh();
   await page.settle();
-  assert.ok(!card().querySelector(".msg-actions"), lang);          // shown again: read, nothing to press
+  assert.deepEqual(row(), [[handoff, false]], lang);                 // shown again: read, only to hand off
   assert.ok(card().querySelector(".device-delivery-pill--read"), lang);
 }
 """)

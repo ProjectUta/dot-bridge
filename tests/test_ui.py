@@ -1132,7 +1132,7 @@ class ReviewTests(unittest.TestCase):
                     "client_notices", "client_mark_notices_read", "client_notice_history", "client_pending_invites",
                     "client_devices_status", "client_devices_discover", "client_devices_start_preview", "client_devices_start_confirm",
                     "client_devices_messages", "client_devices_preview", "client_devices_confirm", "open_device_chat",
-                    "client_devices_send", "client_devices_dismiss_notice",
+                    "client_devices_send", "client_devices_mark_read", "client_devices_dismiss_notice",
                     "client_device_file_action", "client_device_files_list", "client_device_files_delete",
                     "client_device_pick_files", "client_devices_choose_folder", "client_device_choose_save_path",
                     "client_device_save_screenshot",
@@ -1331,8 +1331,9 @@ const assert = require("node:assert/strict");
       assert.deepEqual([row.handoffs.length, row.card_state, row.read], [records, "continued", false]);
     }
     // Marked as read: at once, with nothing waiting to go out, and the card can still be continued.
-    const readPlan = await api.devicesPreview("read", {id: pending.id});
-    assert.equal((await api.devicesConfirm("read", {id: pending.id}, readPlan.preview_hash, true)).queued, true);
+    assert.equal((await api.devicesMarkRead(pending.id)).queued, true);
+    assert.equal((await api.devicesMarkRead(pending.id)).ok, false);
+    assert.equal((await api.devicesPreview("read", {id: pending.id})).ok, false);
     const marked = (await api.devicesMessages(peer)).messages.find(m => m.id === pending.id);
     assert.deepEqual([marked.receipt, marked.outbox_id, marked.read, marked.handoff_ready], [undefined, undefined, true, true]);
     assert.equal((await api.cancelOutbox(["any"])).results[0].outcome, "gone");

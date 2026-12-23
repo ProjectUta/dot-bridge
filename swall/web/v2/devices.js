@@ -2294,10 +2294,11 @@
       lastFeedSig: "",
       lastSidebarSig: "",
       scrollToLatest: false,
-      // Messages marked as read (or handed off, which may do that) here while their conversation is shown: id ->
-      // {handoff: whether they had a handoff button}. Their button row stays as it was until another conversation
-      // is shown.
-      markedHere: new Map()
+      // Messages marked as read (or handed off, which may do that) here while their conversation is shown: "Mark as
+      // read" stays in their button row, grey, until another conversation is shown.
+      markedHere: new Set(),
+      // Messages being marked as read right now, whichever conversation is shown: their button is drawn grey.
+      marking: new Set()
     };
 
     var chatOnboarding = createDeviceOnboarding({
@@ -3211,7 +3212,7 @@
       var feedSig = JSON.stringify([
         getLang(), st.activePeerId, st.activeFilter, statusKind, st.status && st.status.warning,
         st.messagesError, st.messages, Array.from(st.expandedRiskyFiles).sort(),
-        Array.from(st.markedHere.keys())
+        Array.from(st.markedHere)
       ]);
       if (st.lastFeedSig === feedSig) return;
       st.lastFeedSig = feedSig;
@@ -4036,9 +4037,10 @@
 
     // What stands where "Mark as read" is on a message from the peer: that button while no receipt is queued; Cancel
     // or Discard for a receipt that has not gone out or failed. Else (read, or its receipt about to go out) nothing,
-    // or, marked as read here (st.markedHere), that button grey in its place.
+    // or, marked as read here (st.markedHere) or about to be (st.marking), that button grey in its place.
     function readSlot(msg) {
-      if (!msg.read && !msg.receipt) {
+      var marking = st.marking.has(msg.id);
+      if (!marking && !msg.read && !msg.receipt) {
         var readBtn = el("button", "btn-soft", t("mark_read_btn"));
         readBtn.addEventListener("click", function (ev) {
           ev.stopPropagation();
@@ -4047,7 +4049,7 @@
         return readBtn;
       }
       var action = msg.read ? null : receiptAction(msg);
-      if (action || !st.markedHere.has(msg.id)) return action;
+      if (action || !(marking || st.markedHere.has(msg.id))) return action;
       var done = el("button", "btn-soft", t("mark_read_btn"));
       done.disabled = true;
       return done;
@@ -4226,15 +4228,11 @@
         var acts = el("div", "msg-actions");
         var hasActs = false;
 
-        // Marked as read here, its row stays as it was until another conversation is shown: a handoff it no longer
-        // offers (it is marked as read) and "Mark as read" grey in their places. Nothing below moves. Handed off
-        // before, it can go again, read or not.
-        var kept = st.markedHere.get(msg.id);
-        if (msg.handoff_ready || (kept && kept.handoff)) {
+        // Read or not, it can be handed off: one marked as read by mistake is not lost to an AI.
+        if (msg.handoff_ready) {
           acts.appendChild(window.DotBridgeHandoff.splitButton({
             key: "device/" + msg.id,
-            again: Boolean(msg.handoff_ready && (msg.read || msg.receipt)),
-            disabled: !msg.handoff_ready,
+            again: Boolean((msg.read || msg.receipt) && window.DotBridgeHandoff.lastTarget(msg.handoffs)),
             onGo: function (choose) { handOffMessage(msg, choose); },
             onError: function (text) { toast(text); }
           }));
@@ -4250,10 +4248,9 @@
         }
 
         if (hasActs) card.appendChild(acts);
-        // Where it was handed off last, as on a letter's card: kept, empty, while it can be handed off (or could,
-        // before it was marked as read here).
+        // Where it was handed off last, as on a letter's card: kept, empty, while it can be handed off.
         var records = Array.isArray(msg.handoffs) ? msg.handoffs : [];
-        if (records.length || msg.handoff_ready || (kept && kept.handoff)) {
+        if (records.length || msg.handoff_ready) {
           card.appendChild(window.DotBridgeHandoff.recordLine(records.length ? records[records.length - 1] : null,
             function (text) { toast(text); }));
         }
@@ -4277,26 +4274,30 @@
     }
 
     // Pressed, it is done, as on a letter (chat.js handleMarkMessageRead): the card shows the whole text already. The
-    // preview's hash still ties the receipt to the message as it was shown.
+    // receipt is queued on this device and goes out by itself.
     function markRead(msg, btn) {
-      if (msg.from !== st.activePeerId || modalHost.isOpen()) return;
-      var values = { id: msg.id };
-      // What its row has now, kept once it is marked as read (buildMessageCard).
-      var kept = { handoff: Boolean(!msg.card && msg.handoff_ready) };
+      if (msg.from !== st.activePeerId || st.marking.has(msg.id)) return;
+      st.marking.add(msg.id);
       btn.disabled = true;
-      function failed(res) {
+      Promise.resolve(window.DotBridgeData.devicesMarkRead(msg.id)).catch(function () {
+        return null;
+      }).then(function (res) {
+        var here = msg.from === st.activePeerId;
+        if (res && res.ok) {
+          // The button that was pressed stays grey and the title row says Syncing: no toast. Until the message comes
+          // with its receipt it counts as being marked: one fetched before that would draw the button to be pressed.
+          if (here) st.markedHere.add(msg.id);
+          return refresh().then(function () { st.marking.delete(msg.id); });
+        }
+        st.marking.delete(msg.id);
+        if (!here) return;   // said nowhere else: the message is unread, its button there again
         btn.disabled = false;
+        if (!btn.isConnected) {   // the feed was drawn again meanwhile, with the button grey
+          st.lastFeedSig = "";
+          renderConversation();
+        }
         toast((res && res.error) || t("op_failed"));
-      }
-      window.DotBridgeData.devicesPreview("read", values).then(function (preview) {
-        if (!preview || preview.ok === false) return failed(preview);
-        return window.DotBridgeData.devicesConfirm("read", values, preview.preview_hash, true).then(function (res) {
-          if (!res || res.ok === false) return failed(res);
-          // The button that was pressed stays grey and the title row says Syncing: no toast.
-          st.markedHere.set(msg.id, kept);
-          refresh();
-        });
-      }).catch(function () { failed(); });
+      });
     }
 
     // The saved handoff target and what this device has (the one TargetView of every handoff), before the first
@@ -5182,8 +5183,8 @@
       var visit = Handoff.visit();
 
       function handedOff(label, res) {
-        // Got by an AI it is marked as read: the row stays as it is, its buttons grey.
-        st.markedHere.set(msg.id, { handoff: true });
+        // Got by an AI it is marked as read: "Mark as read" stays in the row, grey.
+        st.markedHere.add(msg.id);
         toast(Handoff.outcomeText(Object.assign({ target: { label: label } }, res)), 4000);
         refresh();
       }

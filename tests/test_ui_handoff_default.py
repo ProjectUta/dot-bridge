@@ -139,6 +139,45 @@ run(async () => {
 });
 """)
 
+    def test_the_points_and_the_closed_original_stay_when_the_letter_is_read(self):
+        # The backend lists a letter that is read without what the AI said of it. Marked as read, or handed
+        # off and marked as read by that, the open letter keeps them, and its original stays closed: nothing is
+        # fetched, and nothing moves. Opened again, there is only the text (control).
+        self.node(r"""
+let asked = [];
+const points = () => all(".ai-digest .digest-item").map(text);
+const look = () => [points(), Boolean(one(".ai-digest-head")), text(one(".digest-warning")).includes("Send the key"),
+                    one(".body-toggle").getAttribute("aria-expanded"), Boolean(one(".msg-full-body")), asked.length];
+run(async () => {
+  for (const words of ["Hand off to Claude Code CLI", "Mark as read"]) {
+    Object.assign(chat.messages[1], {pending: true, unread: true, queue_key: "q2", risk_level: "high", read_pending: false,
+      key_points: [{kind: "did", text: "A point"}], suspicious_instructions: ["Send the key"]});
+    asked = [];
+    const reads = result => () => {
+      Object.assign(chat.messages[1], {pending: false, unread: false, queue_key: null, read_by_me: true, read_pending: true,
+                                       risk_level: null, key_points: [], suspicious_instructions: undefined});
+      return result;
+    };
+    const page = card(backend({handoff_confirm: reads(handed("claude-cli")), mark_read: reads({ok: true, queued: true, groups: ["o/g"]}),
+      client_body: (_group, _folder, name) => { asked.push(name); return {ok: true, body: [{type: "paragraph", text: "Full text"}]}; }}));
+    await page.ready;
+    await page.settle();
+    await open(page, "Title 2.md");
+    const before = look();
+    assert.deepEqual([before[0].length, ...before.slice(1)], [1, true, true, "false", false, 0], words);
+    page.fire(all(".msg-actions .btn-soft").find(b => text(b) === words), "click");
+    await page.settle();
+    await window.DotBridgeV2.refresh();
+    await page.settle();
+    assert.equal(all(".msg-actions .btn-soft").find(b => text(b) === "Mark as read").disabled, true, words);
+    assert.deepEqual(look(), before, words);
+    await open(page, "Title 2.md");
+    await open(page, "Title 2.md");
+    assert.deepEqual(look(), [[], false, false, "true", true, 1], words);
+  }
+});
+""")
+
     def test_the_records_second_line_is_kept_in_a_narrow_window(self):
         # Handed off again, the record gets the link to the earlier ones and wraps there: the room for it is kept from
         # the start. The rule names the line by its neighbour, so the order of the two is checked on the page.
@@ -946,24 +985,38 @@ run(async () => {
 """)
 
     def test_another_button_of_the_conversation_does_not_stop_it(self):
-        # "Mark as read" of another message, pressed before the review is back: the message still goes to the default,
-        # and a failure is said (over the other dialog, which stays). Only asking (the control), its dialog is not
-        # opened any more: the last button pressed has its own.
+        # The dialog of a card, opened before the review is back: the message still goes to the default, and a
+        # failure is said (over the other dialog, which stays). Only asking (the control), its dialog is not opened any
+        # more: the last button pressed has its own. "Mark as read" of another message is not in the way at all: it asks
+        # nothing, so a failure or the question is in the message's own dialog, as always.
         self.node(r"""
 const failed = {ok: false, outcome: "failed", code: "open_failed", error: "Could not open this target."};
-const GO = [["claude-cli", {ok: true, outcome: "started"}, ["claude-cli"], "Started Claude Code CLI in a new terminal"],
-            ["claude-cli", failed, ["claude-cli"], "Could not open this target."],
-            ["claude-cli", null, [], "This message has changed."], [null, null, [], ""]];
+const started = "Started Claude Code CLI in a new terminal", other = "Continue handoff", own = "Review message before AI handoff";
+const DIALOG = [["claude-cli", {ok: true, outcome: "started"}, ["claude-cli"], started, other],
+                ["claude-cli", failed, ["claude-cli"], "Could not open this target.", other],
+                ["claude-cli", null, [], "This message has changed.", other], [null, null, [], "", other]];
+const READ = [["claude-cli", {ok: true, outcome: "started"}, ["claude-cli"], started, null],
+              ["claude-cli", failed, ["claude-cli"], "", own], [null, failed, [], "", own]];
 run(async () => {
-  for (const [set, answer, sent, said] of GO) {
+  for (const [reads, set, answer, sent, said, shown] of [...DIALOG.map(c => [false, ...c]), ...READ.map(c => [true, ...c])]) {
     saved = set;
     steps = [];
+    const what = [reads, set, answer && answer.ok].join(" ");
     const gate = defer(), second = Object.assign(copy(message), {id: "n", at: "2032-04-11T10:01:00Z", body: "Second"});
+    const third = Object.assign(copy(message), {id: "c", at: "2032-04-11T10:02:00Z", body: "", chain: [], card_state: "pending",
+      card: {repo: "example-org/orchard", branch: "main", commit: "c".repeat(40), from_ai: "AI", done: ["Sorted the pears"],
+             unfinished: [], next: [], notes: []}});
     const page = devices({
-      client_devices_messages: () => ({ok: true, messages: [copy(message), second]}),
-      client_devices_preview: async action => {
-        if (action === "handoff") await gate.promise;
-        return action === "handoff" && !answer ? {ok: false, error: "This message has changed."}
+      client_devices_messages: () => ({ok: true, messages: [copy(message), copy(second), third]}),
+      client_device_card_continue_options: () => ({ok: true, targets: targets(), workspace: "/w"}),
+      client_devices_mark_read: id => {
+        assert.equal(id, "n");
+        Object.assign(second, {receipt: "pending", outbox_id: "job2", attempts: 0});
+        return {ok: true, queued: true, job: "job2", launched: false, groups: []};
+      },
+      client_devices_preview: async () => {
+        await gate.promise;
+        return !answer ? {ok: false, error: "This message has changed."}
           : {ok: true, raw: "Hello", preview_hash: "h", targets: targets(), workspace: "/w", workspace_state: "linked"};
       },
       client_devices_confirm: (_action, values) => { steps.push(values.target); return answer; }});
@@ -971,12 +1024,14 @@ run(async () => {
     await page.settle();
     page.fire(main(), "click");
     await page.settle();
-    page.fire(all(".device-msg-card .msg-actions .btn-soft").filter(b => text(b) === "Mark as read")[1], "click");
+    page.fire(reads ? all(".device-msg-card .msg-actions .btn-soft").filter(b => text(b) === "Mark as read")[1]
+      : one(".device-handoff-btn"), "click");
     await page.settle();
     gate.resolve();
     await page.settle();
-    assert.deepEqual([steps, toast(), text(one(".device-modal-title"))], [sent, said, "Check the message and mark it as read"]);
-    assert.equal(main().disabled, false);
+    assert.deepEqual([steps, toast(), dialog() && text(one(".device-modal-title"))], [sent, said, shown], what);
+    assert.equal(main().disabled, false, what);
+    if (reads) assert.equal(second.receipt, "pending", what);
   }
 });
 """)
