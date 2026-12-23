@@ -3,6 +3,7 @@ import hashlib
 import os
 import json
 from pathlib import Path
+import stat
 import subprocess
 import tempfile
 import sys
@@ -39,6 +40,222 @@ class LifecycleTests(unittest.TestCase):
         files.pop(replace.RECEIPT, None)
         files[replace.RECEIPT] = json.dumps({k: hashlib.sha256(v).hexdigest() for k, v in files.items()}).encode()
         return {k: hashlib.sha256(v).hexdigest() for k, v in files.items()}
+
+    @staticmethod
+    def readonly_clone(folder):
+        obj = folder / ".git/objects/05/fixture"
+        obj.parent.mkdir(parents=True)
+        obj.write_bytes(b"object")
+        os.chmod(obj, stat.S_IREAD)
+        return obj
+
+    @staticmethod
+    def everything(folder):
+        """Each file and folder there: its bytes, and what a program that changed or touched it would change."""
+        rows = {}
+        for path in sorted([folder, *folder.rglob("*")]):
+            info = path.stat()
+            rows[str(path)] = (path.read_bytes() if path.is_file() else None, info.st_mode, info.st_mtime_ns,
+                               getattr(info, "st_file_attributes", 0), info.st_nlink)
+        return rows
+
+    def test_remove_readonly_tree_and_file_without_following_links(self):
+        self.readonly_clone(self.data / "groups/example/repo")
+        os.chmod(self.root / "config.json", stat.S_IREAD)
+        outside = self.base / "outside"
+        sentinel = self.readonly_clone(outside)
+        plain = outside / "notes.txt"
+        plain.write_bytes(b"mine")
+        (outside / ".git/config").write_bytes(b"mine")   # not read-only: only rmtree's own check keeps it
+        before = self.everything(outside)
+        link = self.data / "nested"
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(outside), str(link))
+            with self.assertRaises(OSError):
+                replace.rmtree(link / ".git")
+            with self.assertRaises(OSError):
+                replace.rmtree(link)
+            for path in (sentinel, plain):
+                with self.assertRaises(OSError):
+                    replace.unlink(link / path.relative_to(outside))
+            replace.rmtree(link / ".git", ignore_errors=True)
+        else:
+            link.symlink_to(outside, target_is_directory=True)
+        self.assertTrue(replace.remove(self.root, ["data/nested/.git"]))
+        self.assertEqual(self.everything(outside), before)
+        self.assertEqual(replace.remove(self.root, ["data", "config.json"]), [])
+        self.assertFalse(self.data.exists())
+        self.assertFalse((self.root / "config.json").exists())
+        self.assertEqual(self.everything(outside), before)
+        # Positive control: a file whose read-only bit alone was cleared would show.
+        os.chmod(sentinel, stat.S_IWRITE)
+        self.assertNotEqual(self.everything(outside), before)
+
+    @unittest.skipUnless(os.name == "nt", "Windows read-only attributes")
+    def test_readonly_hard_link_does_not_change_outside_file(self):
+        outside = self.readonly_clone(self.base / "outside")
+        alias = self.data / "alias"
+        alias.hardlink_to(outside)
+        self.assertTrue(replace.remove(self.root, ["data"]))
+        self.assertFalse(outside.stat().st_mode & stat.S_IWRITE)
+        self.assertEqual(outside.read_bytes(), b"object")
+
+    @unittest.skipUnless(os.name == "nt", "Windows read-only attributes")
+    def test_remove_readonly_folders_but_not_one_outside(self):
+        import _winapi
+        outside = self.base / "outside"
+        outside.mkdir()
+        (outside / "notes.txt").write_bytes(b"mine")
+        inner = self.data / "groups/example"
+        inner.mkdir(parents=True)
+        _winapi.CreateJunction(str(outside), str(inner / "link"))
+        for folder in (outside, inner, inner.parent, self.data, self.root):
+            os.chmod(folder, stat.S_IREAD)
+            self.assertTrue(folder.stat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY)
+        with self.assertRaises(PermissionError):   # Positive control: Windows refuses to delete one, empty or not.
+            inner.rmdir()
+        before = self.everything(outside)
+        self.assertEqual(replace.remove(self.root, maintenance.plan(self.root)[0]), [])
+        self.assertFalse(self.root.exists())
+        self.assertEqual(self.everything(outside), before)
+        os.chmod(outside, stat.S_IWRITE)
+        self.assertNotEqual(self.everything(outside), before)
+
+    def test_readonly_staging_and_change_cache(self):
+        from swall import changes, private_dir
+        with private_dir.staging(self.root, "stage-") as stage:
+            self.readonly_clone(stage)
+        self.assertFalse(stage.exists())
+        store = state.Store(self.data)
+        directory = changes._directory(store, "example")
+        self.readonly_clone(directory)
+        changes.clear_cache(store, "example")
+        self.assertFalse(directory.exists())
+
+    @unittest.skipUnless(os.name == "nt", "Windows file sharing")
+    def test_uninstall_again_after_busy_clone(self):
+        import install_snapshot
+        folder = self.base / "workspace"
+        hook = folder / ".claude/settings.local.json"
+        entry = dict(type="command", command=install_snapshot.hook_command(self.root, folder))
+        state.write_json(hook, dict(hooks=dict(SessionStart=[dict(hooks=[entry])])))
+        state.write_json(self.root / "config.json", dict(repos=[dict(workdir=str(folder))]))
+        registry = self.registry(dict(InstallLocation=str(self.root)))
+        obj = self.readonly_clone(self.data / "groups/example/repo")
+        (self.root / "cache").mkdir()
+        results = []
+
+        def worker(root, lang, *, lines, names):
+            results.append(replace.remove(root, names))
+
+        with (patch.object(maintenance, "stop"), patch.object(maintenance, "worker", worker),
+              patch.object(maintenance, "clean_vault"), patch.object(startup, "special", return_value=self.base),
+              patch.dict(sys.modules, winreg=registry)):
+            with obj.open("rb"):
+                self.assertEqual(maintenance.execute(self.root, "en", False, confirmed=True), [])
+            self.assertIn(repr(str(obj)), results[0][0])
+            self.assertFalse(hook.exists())
+            registry.DeleteKey.assert_called_once()
+            self.assertFalse((self.root / "cache").exists())
+            for name in ("Uninstall.exe", "main.py", "runtime/cpython/pythonw.exe", replace.RECEIPT, "config.json"):
+                self.assertTrue((self.root / name).is_file(), name)
+            registry.OpenKey.side_effect = FileNotFoundError
+            self.assertEqual(maintenance.execute(self.root, "en", False, confirmed=True), [])
+        self.assertEqual(results[1], [])
+        self.assertFalse(self.root.exists())
+
+    @unittest.skipUnless(os.name == "nt", "Windows file sharing")
+    def test_kept_folders_are_still_known_after_a_busy_file(self):
+        # A folder the user chose in the settings, in data/: the settings that say so go after all else in data/, so
+        # that an uninstall that stopped keeps it the next time too. Deleting the files the user ticked comes first.
+        kept = self.data / "received"
+        kept.mkdir()
+        (kept / "letter.txt").write_bytes(b"mine")
+        (self.root / "文件").mkdir()
+        settings = state.read_json(self.data / "settings.json", {})
+        state.write_json(self.data / "settings.json", dict(settings, device_save_dir=str(kept)))
+        for name in ("state.json", "zz.json"):
+            (self.data / name).write_bytes(b"{}")
+        names, keep, _ = maintenance.plan(self.root)
+        self.assertEqual(sorted(keep), sorted([str(Path("data/received")), "文件"]))
+        with (self.data / "zz.json").open("rb"):
+            self.assertEqual(len(replace.remove(self.root, names)), 1)
+        self.assertFalse((self.data / "state.json").exists())
+        self.assertTrue((self.root / "Uninstall.exe").exists())
+        self.assertEqual(maintenance.plan(self.root)[1], keep)
+        self.assertEqual(replace.remove(self.root, maintenance.plan(self.root)[0]), [])
+        self.assertEqual((kept / "letter.txt").read_bytes(), b"mine")
+        self.assertEqual({p.name for p in self.root.iterdir()}, {"data", "文件"})
+
+        self.data.joinpath("settings.json").write_bytes(b"{}")
+        with (patch.object(maintenance, "stop"), patch.object(maintenance, "clean_rules"),
+              patch.object(maintenance, "clean_entries", return_value=[]),
+              patch.object(maintenance, "worker") as worker,
+              patch.object(maintenance, "plan", return_value=(["cache", "main.py"], ["文件"], []))):
+            maintenance.execute(self.root, "en", True, confirmed=True)
+        self.assertEqual(worker.call_args.kwargs["names"], ["文件", "cache", "main.py"])
+
+    @unittest.skipUnless(os.name == "nt", "Windows file sharing")
+    def test_the_users_folders_among_the_programs_are_kept_the_next_time_too(self):
+        # Nothing to keep in data/, which goes whole: what names these folders (the settings, the projects) must still
+        # be there after any file that stops the deleting while Uninstall.exe is: one in data/ that sorts after them,
+        # or one of the program.
+        for busy in ("data/tray.lock", "Dot Bridge.exe"):
+            with self.subTest(busy=busy):
+                self.setUp()
+                kept = [self.root / "cache/project", self.root / "tools/received"]
+                for folder in kept:
+                    folder.mkdir(parents=True)
+                    (folder / "letter.txt").write_bytes(b"mine")
+                state.write_json(self.data / "projects.json", dict(created=dict(demo=str(kept[0]))))
+                state.write_json(self.data / "settings.json", dict(device_save_dir=str(kept[1])))
+                (self.data / "tray.lock").write_bytes(b"x")
+                names, keep, _ = maintenance.plan(self.root)
+                self.assertEqual(keep, [str(folder.relative_to(self.root)) for folder in kept])
+                with (self.root / busy).open("rb"):
+                    self.assertEqual(len(replace.remove(self.root, names)), 1)
+                self.assertTrue((self.root / "Uninstall.exe").exists())
+                names, again, _ = maintenance.plan(self.root)
+                self.assertEqual(again, keep)
+                self.assertEqual(replace.remove(self.root, names), [])
+                self.assertEqual([(folder / "letter.txt").read_bytes() for folder in kept], [b"mine", b"mine"])
+                self.assertEqual({p.name for p in self.root.iterdir()}, {"cache", "tools"})
+
+    def test_what_uninstalling_did_outside_its_folder_is_said_in_the_windows_language(self):
+        # install_snapshot's own lines and swall.hooks' (they share its words), and why one is left to do by hand.
+        # Everyone else who calls it as a library still gets Chinese (groupadmin compares what it returns).
+        import install_snapshot
+        folder = self.base / "workspace"
+        path = folder / ".claude/settings.local.json"
+        path.parent.mkdir(parents=True)
+        command = install_snapshot.hook_command(self.root, folder)
+        entry = dict(type="command", command=command)
+        state.write_json(self.root / "config.json", dict(repos=[dict(workdir=str(folder))]))
+        backup = path.with_name("settings.local.json.bak")
+        said = {"zh": ("从 ", "保留 "), "en": ("Removing ", "Keeping "), "ja": (f"{path} から", f"{backup} を残します")}
+        remains = {"zh": "本安装的钩子仍在", "en": "This installation's hooks remain", "ja": "このインストールのフックが残っています"}
+        with (patch.object(maintenance, "stop"), patch.object(maintenance, "clean_entries", return_value=[]),
+              patch.object(maintenance, "worker") as worker):
+            for lang in ("en", "ja", "zh"):
+                with self.subTest(lang=lang):
+                    state.write_json(path, dict(hooks=dict(SessionStart=[dict(hooks=[entry])]), permissions={}))
+                    backup.write_text('{"permissions": {"allow": []}}', "utf-8")
+                    self.assertEqual(maintenance.execute(self.root, lang, False, confirmed=True), [])
+                    text = "\n".join(worker.call_args.kwargs["lines"])
+                    for start in said[lang]:
+                        self.assertIn(start, text)
+                    self.assertEqual(any(word in text for word in said["zh"]), lang == "zh")
+                    worker.reset_mock()
+                    # Settings that name the hook but do not parse: left as they are, the uninstall stops there.
+                    path.write_text("{" + json.dumps(command), "utf-8")
+                    lines = maintenance.execute(self.root, lang, False, confirmed=True)
+                    worker.assert_not_called()
+                    self.assertIn(remains[lang], "\n".join(lines))
+                    self.assertEqual(install_snapshot._installer_text("中", "en", "ja"), "中")
+        with self.assertRaises(RuntimeError), install_snapshot.speaking("en"):
+            raise RuntimeError
+        self.assertEqual(install_snapshot._installer_text("中", "en", "ja"), "中")
 
     def test_uninstall(self):
         for name in ("文件", "项目", "workspace/.git", "tools"):
@@ -712,6 +929,7 @@ class LifecycleTests(unittest.TestCase):
             (stage / name).parent.mkdir(parents=True, exist_ok=True)
             (stage / name).write_bytes(content)
         values = dict(InstallLocation=str(self.root), DisplayVersion="1.0.0")
+        os.chmod(self.root / "main.py", stat.S_IREAD)   # the update moves it aside, then deletes it
         with (patch("subprocess.Popen", side_effect=popen), patch("subprocess.run"),
               patch.object(_winapi, "OpenProcess", side_effect=OSError(0, "ended", None, 87)),
               patch.object(ctypes.windll.user32, "MessageBoxW",
@@ -719,8 +937,11 @@ class LifecycleTests(unittest.TestCase):
               patch.dict(sys.modules, winreg=self.registry(values))):
             maintenance.worker(self.root, "en", lines=[], stage=str(stage), success="updated")
             self.assertEqual(boxes, ["updated"])
+            self.assertFalse(stage.parent.exists())
             self.assertEqual(((self.root / "main.py").read_bytes(), values["DisplayVersion"]), (b"new", "1.1.0"))
             names, _, _ = maintenance.plan(self.root)
+            self.readonly_clone(self.data / "groups/example/repo")
+            os.chmod(self.root / "config.json", stat.S_IREAD)
             maintenance.worker(self.root, "en", lines=[], names=names)
         self.assertEqual(boxes, ["updated", "✓ " + str(self.root)])
         self.assertFalse(self.root.exists())
@@ -729,7 +950,8 @@ class LifecycleTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "win32", "the worker runs on Windows")
     def test_a_worker_that_fails_says_what_is_left_of_the_program(self):
         # Before it deletes anything: closed, and how to open it again. Once a part is deleted, opening it is no way
-        # on: install it again.
+        # on: install it again; or finish the uninstall, while Uninstall.exe and all it runs are still there. The line
+        # with the error names its step.
         import _winapi
         import ctypes
         import runpy
@@ -740,7 +962,9 @@ class LifecycleTests(unittest.TestCase):
                 runpy.run_path(str(args[-1]), run_name="worker")["main"]()
             return MagicMock(**{"poll.return_value": None})
 
-        cleanup, partly = i18n.t("remove_cleanup", "en"), i18n.t("remove_partly", "en")
+        cleanup = i18n.t("remove_app", "en") + " — " + i18n.t("remove_cleanup", "en")
+        partly = i18n.t("remove_partly", "en")
+        again = i18n.t("remove_again_here", "en", path=self.root / "Uninstall.exe")
         closed = "\n".join(maintenance.closed_lines(self.root, "en"))
         self.assertIn(str(self.root / "Dot Bridge.exe"), closed)
         outside = self.root / "../x"
@@ -748,6 +972,7 @@ class LifecycleTests(unittest.TestCase):
             self.root / None   # a name that breaks off the deleting itself
         for refused, names, said, kept in (
                 (OSError(0, "refused", None, 5), ["main.py"], f"{cleanup} [WinError 5] refused\n{closed}", True),
+                (OSError(0, "ended", None, 87), ["../x", "main.py"], f"{cleanup} {outside}\n{partly}\n{again}", True),
                 (OSError(0, "ended", None, 87), ["main.py", "../x"], f"{cleanup} {outside}\n{partly}", False),
                 (OSError(0, "ended", None, 87), ["main.py", None], f"{cleanup} {broken.exception}\n{partly}", False)):
             (self.root / "main.py").write_bytes(b"old")

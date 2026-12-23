@@ -120,6 +120,10 @@ ALLOWED = {
     ("swall/remove_portable.py", "data", 'home = root / "data/update" if "stage" in job else root.parent'):
         "the uninstall worker runs copied out of the installation, without the swall package (maintenance.worker); "
         "tests.test_install_portable runs it for real where maintenance.worker_home puts it",
+    ("swall/remove_portable.py", "runtime",
+     'whole = all((root / name).exists() for name in ("Uninstall.exe", "runtime", "main.py", "config.json", RECEIPT))'):
+        "the uninstall worker (as above): whether all that Uninstall.exe runs is still there; "
+        "tests.test_install_portable runs it for real",
     ("swall/scan.py", "root", "folder = settings_file.parent.parent.resolve()"):
         "not ours: the working folder a group's .claude/settings.json is in (hooks.settings_path)",
     ("swall/session_inbox.py", "handoff", 'return os.path.join(os.fspath(data), "handoff", "inbox")'):

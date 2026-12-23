@@ -9,11 +9,13 @@ once its installation is gone. The readers of BRIDGE_ME read the file it is writ
 """
 from contextlib import redirect_stdout
 from io import StringIO
+import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
@@ -58,6 +60,102 @@ class HookFixture(WorkdirFixture):
     def written(folder):
         """Whether anything of the settings is in folder (an empty .claude folder left behind is not)."""
         return any((folder / name).exists() for name in hooks.FILES)
+
+
+class LegacySwitchTests(HookFixture):
+    def setUp(self):
+        super().setUp()
+        self.wd = self.work.repo.resolve()
+        config = read_json(self.config)
+        config["repos"] = [dict(key=KEY, github=KEY, name="chat", scope="repo", path=str(self.wd),
+                                me="bob", branch="main")]
+        write_json(self.config, config)
+        self.original = self.config.read_bytes()
+        # Restoring the installation brought back the registry but not the working folder's settings.
+        self.settings.parent.mkdir()
+        write_json(self.settings, {})
+        hooks.install(self.root, self.wd, "bob", group=KEY)
+        self.settings.unlink()
+        self.settings.with_suffix(".json.bak").unlink(missing_ok=True)
+        self.assertIn(OURS[0], self.rows()[0]["existed"])
+        self.client = self.api()
+
+    def switch(self, on):
+        group = self.client.drawer_data()["groups"][0]
+        self.assertNotIn("workdir", group)
+        self.assertEqual(group["legacy_hook_folder"], str(self.wd))
+        return self.client.client_link_workdir(KEY, group["legacy_hook_folder"], True, on, None, True)
+
+    def test_only_explicit_on_restores_missing_file_or_entry(self):
+        hooks.startup(self.root, read_json(self.config), self.store.data)
+        self.assertFalse(self.settings.exists())
+        self.assertFalse(self.client.client_workdir_candidates(KEY)["session_hooks"])
+        self.assertTrue(self.switch(True)["session_hooks"])
+        self.assertEqual(self.commands(self.wd), [self.ours(self.wd)])
+        row, = self.rows()
+        self.assertTrue(row["on"] and row["merged"])
+        self.assertNotIn(OURS[0], row.get("existed", []))
+        write_json(self.settings, {"permissions": {"allow": ["Read"]}})
+        hooks.startup(self.root, read_json(self.config), self.store.data)
+        self.assertFalse(self.commands(self.wd))
+        self.assertTrue(self.switch(True)["session_hooks"])
+        self.assertEqual(self.commands(self.wd), [self.ours(self.wd)])
+        self.assertEqual(read_json(self.settings)["permissions"], {"allow": ["Read"]})
+        self.assertEqual(self.config.read_bytes(), self.original)
+
+    def test_off_with_no_file_clears_record_and_can_be_turned_back_on(self):
+        self.assertIs(self.switch(False)["session_hooks"], False)
+        self.assertFalse(self.settings.exists())
+        self.assertFalse(any(row.get("on") or row.get("merged") for row in self.rows()))
+        self.assertTrue(self.switch(True)["session_hooks"])
+        self.assertTrue(self.client.client_workdir_candidates(KEY)["session_hooks"])
+        self.assertEqual(self.config.read_bytes(), self.original)
+
+    def test_the_wizard_offers_the_tick_of_a_folder_to_link_not_the_clones(self):
+        # The card is about the clone, which has no hook now; the wizard's row, about another folder to link: on, as
+        # the analysis backend is Claude.
+        self.assertFalse(self.client.client_workdir_candidates(KEY)["session_hooks"])
+        row, = self.client.client_group_project_folders()
+        self.assertEqual((row["linked"], row["session_hooks"]), (False, True))
+
+    def test_write_failure_returns_message_and_rolls_back(self):
+        self.language("en")
+        before = self.rows()
+        write = installer.write_settings_file
+
+        def fail(path, content):
+            if path == self.settings:
+                raise PermissionError("private detail")
+            return write(path, content)
+
+        with patch.object(installer, "write_settings_file", fail):
+            result = self.switch(True)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["code"], "workdir_settings")
+        self.assertIn("write permissions", result["error"])
+        self.assertNotIn("private detail", result["error"])
+        self.assertFalse(self.settings.exists())
+        self.assertEqual(self.rows(), before)
+
+    def test_unreadable_registry_cannot_silently_lose_a_switch_change(self):
+        hooks.registry(self.root).write_bytes(b"{")
+        for on in (True, False):
+            result = self.switch(on)
+            self.assertFalse(result["ok"])
+            self.assertIn("hook_folders.json", result["error"])
+        self.assertFalse(self.settings.exists())
+
+    def test_legacy_switch_cannot_link_a_folder_or_override_explicit_unlink(self):
+        self.assertFalse(self.client.client_link_workdir(KEY, str(self.wd), True, True)["ok"])
+        other = self.clone("other")
+        self.assertFalse(self.client.client_link_workdir(KEY, str(other), True, True, None, True)["ok"])
+        config = read_json(self.config)
+        config["repos"][0]["workdir"] = None
+        write_json(self.config, config)
+        self.assertFalse(self.client.client_link_workdir(KEY, str(self.wd), True, True, None, True)["ok"])
+        self.assertNotIn("legacy_hook_folder", self.api().drawer_data()["groups"][0])
+        self.assertFalse(self.settings.exists())
+        self.assertFalse(self.written(other))
 
 
 class LifecycleTests(HookFixture):
@@ -1367,6 +1465,125 @@ class FormFollowsShellTests(HookFixture):
             core._reform_hooks(self.store.data)
             self.assertEqual(ours(), {sub: installer.hook_entry(self.root, work, sub, "powershell")
                                       for sub in installer.HOOK_SUBCOMMANDS})
+
+
+class InstalledVersionTests(unittest.TestCase):
+    def setUp(self):
+        base = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.root = base / "install"
+        self.data = self.root / "data"
+        self.version = self.root / "swall/VERSION"
+        self.version.parent.mkdir(parents=True)
+        self.groups = []
+        self.globals = {name: base / "home" / name for name in hooks.GLOBAL_NAMES}
+        (base / "home").mkdir()
+        self.enterContext(patch.object(hooks, "targets", return_value=self.globals))
+
+    def link(self, name, *, legacy=False):
+        folder = self.root.parent / name
+        folder.mkdir()
+        Git(folder, create_hooks=False).run("init", "-q")
+        key = "Acme/" + name
+        entry = dict(key=key, github=key, me="bob", path=str(folder), scope="repo")
+        if not legacy:
+            entry.update(path=str(self.root / name), workdir=str(folder))
+        self.groups.append(entry)
+        write_json(self.root / "config.json", dict(repos=self.groups, ai_backend="none"))
+        hooks.install(self.root, folder, "bob", group=key)
+        return folder / hooks.FILES[0]
+
+    def start(self, version):
+        from swall.tray import core
+        if version:
+            self.version.write_text(version, "ascii")
+        core._reform_hooks(self.data)
+
+    def events(self):
+        return [row for path in sorted((self.data / "logs").glob("*.log"))
+                for row in map(json.loads, path.read_text("utf-8").splitlines())
+                if row["event"].startswith("hook_restore")]
+
+    def test_upgrade_restores_only_enabled_reminder_once_and_respects_removed_sections(self):
+        enabled = self.link("enabled")
+        disabled = self.link("disabled")
+        self.start("1.0.0")
+        hooks.take_back(self.root, disabled.parent.parent, "bob", None)
+        enabled.unlink()
+        for path in self.globals.values():
+            self.assertIn(hooks.BEGIN, path.read_text("utf-8"))
+            path.write_text("Personal instructions", "utf-8")
+        self.start("1.1.0")
+        self.assertTrue(hooks.current(self.root, enabled.parent.parent))
+        self.assertFalse(hooks.view_running(self.root, self.groups[0]))
+        self.assertFalse(disabled.exists())
+        for path in self.globals.values():
+            self.assertEqual(path.read_text("utf-8"), "Personal instructions")
+        event, = self.events()
+        self.assertEqual((event["event"], event["folder"], event["version"]),
+                         ("hook_restored", str(enabled.parent.parent), "1.1.0"))
+        enabled.unlink()
+        self.start("1.1.0")
+        self.assertFalse(enabled.exists())
+        self.assertEqual(self.events(), [event])
+
+    def test_first_version_merges_legacy_reminder_after_a_failed_folder(self):
+        broken = self.link("broken")
+        legacy = self.link("legacy", legacy=True)
+        broken.write_text("{", "utf-8")
+        write_json(legacy, {"permissions": {"allow": ["Read"]}})
+        self.start(None)
+        self.assertNotIn("hooks", read_json(legacy))
+        self.start("2.0.0")
+        self.assertEqual(broken.read_text("utf-8"), "{")
+        self.assertTrue(hooks.current(self.root, legacy.parent.parent))
+        self.assertEqual(read_json(legacy)["permissions"], {"allow": ["Read"]})
+        self.assertEqual([(e["event"], e["repo"]) for e in self.events()],
+                         [("hook_restore_failed", "Acme/broken"), ("hook_restored", "Acme/legacy")])
+        broken.unlink()
+        self.start("2.0.0")
+        self.assertFalse(broken.exists())
+        self.assertEqual(len(self.events()), 2)
+
+    def test_upgrade_keeps_what_the_user_made_theirs(self):
+        theirs, named, plain = (self.link(name) for name in ("theirs", "named", "plain"))
+        self.start("1.0.0")
+        rules = plain.parent.parent / hooks.RULES
+        self.assertIn(hooks.BEGIN, rules.read_text("utf-8"))
+        rules.unlink()
+        # The report with a command of the user's after it: one more beside it would say the report twice.
+        settings = read_json(theirs)
+        settings["hooks"]["SessionStart"][0]["hooks"][0]["command"] += "; echo mine"
+        write_json(theirs, settings)
+        extended = theirs.read_bytes()
+        # The hook gone, and a name the user set since.
+        settings = read_json(named)
+        del settings["hooks"]
+        settings["env"]["BRIDGE_ME"] = "robert"
+        write_json(named, settings)
+        plain.unlink()
+        self.start("1.1.0")
+        self.assertEqual(theirs.read_bytes(), extended)
+        self.assertEqual(read_json(named)["env"]["BRIDGE_ME"], "robert")
+        self.assertEqual(read_json(plain)["env"]["BRIDGE_ME"], "bob")
+        for path in (named, plain):
+            self.assertTrue(hooks.current(self.root, path.parent.parent))
+        self.assertFalse(rules.exists())
+        self.assertEqual([(e["event"], e["repo"]) for e in self.events()],
+                         [("hook_restored", "Acme/named"), ("hook_restored", "Acme/plain")])
+
+    def test_upgrade_leaves_a_reminder_switched_off_over_settings_nobody_can_read(self):
+        # Switching off finds no hook of ours and cannot take BRIDGE_ME back: the record stays, as switched off.
+        path = self.link("legacy", legacy=True)
+        folder = path.parent.parent
+        self.start("1.0.0")
+        path.write_text("{", "utf-8")
+        hooks.take_back(self.root, folder, "bob", None)
+        rec, = hooks.load(self.root)
+        self.assertIs(rec["on"], False)
+        write_json(path, {"permissions": {}})
+        self.start("1.1.0")
+        self.assertEqual(read_json(path), {"permissions": {}})
+        self.assertEqual(self.events(), [])
 
 
 class StartTests(HookFixture):

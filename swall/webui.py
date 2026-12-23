@@ -9,7 +9,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 from string import Formatter
 import struct
 import sys
@@ -22,6 +21,7 @@ from . import backends, changes, desktop, gitio, health, history, i18n, notices,
 from . import device_attachments, device_files, device_staging, hooks, private_dir
 from .dock import PAGE_HOLDS, DockState
 from .groups import analysis_allowed, group_github, group_key, group_label
+from .remove_portable import rmtree, unlink
 from .migration import migrate
 from .gitio import checked_sha
 from .desktop import dark_mode
@@ -353,7 +353,7 @@ class Api(ClientApi):
             with path.open("xb") as stream:
                 stream.write(image)
         except OSError:
-            shutil.rmtree(directory, ignore_errors=True)
+            rmtree(directory, ignore_errors=True)
             raise
         return {"ok": True, "path": str(path)}
 
@@ -892,7 +892,8 @@ class Api(ClientApi):
             on = folder is not None and hooks.takes_handoffs(root, folder)
             groups.append(dict(group=group, label=labels[group], workspace=None if folder is None else str(folder),
                                workspace_state=status, reviewed_copy=str(reviewed_copy(repo)), running_hooks=on,
-                               session_hooks=hooks.view(root, repo, self._config, self._store.data)))
+                               session_hooks=hooks.view(root, repo, self._config, self._store.data,
+                                                        link=folder is None)))
         return letters, blocked, groups, self._target_view(fresh=True, settings=settings)
 
     @staticmethod
@@ -2135,9 +2136,9 @@ def _webview_storage(data, folder="webview"):
                 except OSError:
                     os.rmdir(entry)  # Windows directory symlinks and junctions
             elif entry.is_dir():
-                shutil.rmtree(entry, ignore_errors=True)
+                rmtree(entry, ignore_errors=True)
             else:
-                entry.unlink()
+                unlink(entry)
         except OSError:
             pass  # Still held by a closing window; removed next time.
     return root / f"s-{uuid.uuid4().hex[:12]}"
