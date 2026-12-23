@@ -244,9 +244,13 @@ def _api_option(row):
                 detail=row.get("error", row["model"]))
 
 
-def analysis_options(config, data, *, status=None):
-    """All supported analysis engines, including unavailable ones. Handoff targets have their own list."""
+def analysis_options(config, data, *, status=None, apps=None, include_all=False):
+    """List installed tools, configured APIs and the current choice, even if broken.
+    Settings can reuse its detected desktop apps. The setup wizard needs all options
+    so it can enable an API choice as soon as its key is saved."""
+    from . import i18n, tools
     backend, _ = selection(config, data)
+    lang = i18n.current(data)
     if status is None:
         from .setupapi import cli_status
         providers = [apibackends.status(config, name) for name in apibackends.LABELS]
@@ -257,19 +261,25 @@ def analysis_options(config, data, *, status=None):
     for cli in clients:
         available, why = cli_usable(cli)
         if not cli["installed"]:
-            why = "未安装"
+            # A desktop app adds the AI, but analysis still requires its CLI.
+            name = cli["id"]
+            desktop = not include_all and (name in apps if apps is not None else tools.app_installed(name))
+            if not include_all and not desktop and name != backend:
+                continue
+            why = i18n.t("health_cli_missing", lang, label=cli["label"]) if desktop else "未安装"
         elif cli["logged_in"] is False:
             why = "未登录"
         elif not cli["version"]:
             why = "无法运行"
         options.append(dict(id=cli["id"], label=cli["label"], available=available, detail=why or cli["version"]))
     for row in providers:
+        if not include_all and not row["configured"] and row["id"] != backend:
+            continue
         entry = _api_option(row)
         if not row["configured"] and row.get("error") in (None, "请先保存 API 密钥", "请先配置 API 模型和地址"):
             entry["detail"] = "未设置"
         options.append(entry)
-    from . import i18n
-    options.append(option(config, "none", lang=i18n.current(data)))
+    options.append(option(config, "none", lang=lang))
     return dict(backend=backend, providers=providers, options=options)
 
 

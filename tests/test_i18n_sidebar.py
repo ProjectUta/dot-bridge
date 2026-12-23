@@ -179,8 +179,16 @@ function api(state) {
     set_language: next => { state.language = next; return {ok: true, message: "ok"}; }
   };
 }
-const card = () => [visibleTexts().filter(t => byId("settings-card").textContent.includes(t)),
-                    byId("settings-card").querySelectorAll("[aria-label]").map(el => el.getAttribute("aria-label"))];
+let page;
+const card = () => {
+  const labels = [];
+  for (const id of ["settings-back", "settings-open-general", "settings-back", "settings-open-signin"]) {
+    page.fire(byId(id), "click");
+    labels.push(...visibleTexts().filter(t => byId("settings-card").textContent.includes(t)));
+  }
+  return [Array.from(new Set(labels)),
+          byId("settings-card").querySelectorAll("[aria-label]").map(el => el.getAttribute("aria-label"))];
+};
 async function opened(language, handoff) {
   const page = openPage("drawer.html", {api: api({language, handoff})});
   await page.ready;
@@ -188,13 +196,14 @@ async function opened(language, handoff) {
   await page.settle();
   assert.equal(byId("setting-ai-toggle").getAttribute("aria-expanded"), "false");
   assert.equal(byId("open-setup-wizard-btn"), null);
+  page.fire(byId("settings-open-signin"), "click");
   page.fire(byId("setting-ai-toggle"), "click");
   await page.settle();
   return page;
 }
 run(async () => {
   for (const handoff of [true, false]) {
-    let page = await opened("zh", handoff);
+    page = await opened("zh", handoff);
     const zh = card();
     assert.ok(zh[0].includes("转交去处") && zh[0].includes(handoff ? "按推荐（Claude Code）" : "按推荐（只打开交接单所在文件夹）"), zh[0].join(" | "));
     await switchTo(page, "en");
@@ -435,6 +444,17 @@ class ShellRangeTests(unittest.TestCase):
             self.assertLess(first, last, spec)
             found += [f"{name}:{line}: {text}" for line, _kind, text in violations[name] if first <= line <= last]
         return found
+
+    def test_settings_labels_and_states_in_every_language(self):
+        catalogs, errors = static.read_catalogs()
+        self.assertEqual(errors, [])
+        keys = {"settings_signin", "settings_general", "settings_about", "settings_back", "settings_accounts",
+                "settings_update_available", "settings_open_setup", "gh_title", "gh_checking", "gh_signed_in",
+                "gh_signed_out", "gh_invalid", "gh_missing", "gh_insecure", "gh_offline", "gh_failed", "gh_relogin",
+                "gh_shared", "gh_wait", "gh_code", "gh_logout", "gh_logout_confirm"}
+        for lang in static.LANGS:
+            self.assertTrue(keys <= catalogs["shell"][lang].keys(), lang)
+            self.assertTrue(catalogs["folders"][lang]["ai_add"])
 
     def test_the_frame_has_no_text_outside_the_catalog(self):
         self.assertEqual(self.hits(), [])

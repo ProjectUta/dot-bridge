@@ -481,12 +481,10 @@ run(async () => {
 });
 """)
 
-    def test_the_backend_list_shows_reasons_and_one_way_into_the_api_settings(self):
+    def test_the_backend_list_preserves_a_broken_selection_when_adding_ai(self):
         self.node(SIDEBAR + r"""
-const calls = [];
+const calls = [], wizard = [];
 const opts = [{id: "claude", label: "Claude", available: false, detail: "Not signed in"},
-              {id: "api-openai", label: "OpenAI-compatible API", available: false, detail: "Not set up"},
-              {id: "api-gemini", label: "Gemini API", available: false, detail: "Not set up"},
               {id: "api-anthropic", label: "Anthropic API", available: true, detail: "m"},
               {id: "none", label: "No AI analysis", available: true}];
 Object.assign(settings, {backend: "claude", options: opts});
@@ -494,29 +492,30 @@ const api = {ok: true, backend: "claude", options: opts, providers: [
   {id: "api-openai", label: "OpenAI-compatible API", configured: false, model: "m", base_url: ""},
   {id: "api-anthropic", label: "Anthropic API", configured: true, model: "m", base_url: ""},
   {id: "api-gemini", label: "Gemini API", configured: false, model: "m", base_url: ""}]};
-const page = sidebar({client_api_providers: () => copy(api),
+const page = sidebar({open_setup_wizard: step => { wizard.push(step); return {ok: true}; },
+  client_api_providers: () => copy(api),
   client_set_backend: (...args) => { calls.push(args); return {ok: true}; }});
 const select = () => $("setting-backend");
 run(async () => {
   await page.ready;
   page.fire($("open-settings-btn"), "click");
   await page.settle();
+  page.fire($("settings-open-signin"), "click");
+  page.fire($("setting-ai-toggle"), "click");
   assert.deepEqual(select().children.map(o => [o.value, text(o), o.disabled]), [
     ["claude", "Claude (Not signed in)", true],
-    ["api-openai", "OpenAI-compatible API (Not set up)", true], ["api-gemini", "Gemini API (Not set up)", true],
     ["api-anthropic", "Anthropic API", false],
-    ["none", "No AI analysis", false], ["set-up-api", "Set up an API…", false]]);
+    ["none", "No AI analysis", false], ["add-ai", "Add AI…", false]]);
   assert.equal(select().value, "claude");
   assert.deepEqual([text($("setting-backend-why")), $("setting-backend-why").classList.contains("is-hidden-el")],
                    ["Not signed in", false]);
   assert.ok($("setting-api-panel").classList.contains("is-hidden-el"));
-  select().value = "set-up-api";
+  select().value = "add-ai";
   page.fire(select(), "change");
   await page.settle();
-  assert.ok(!$("setting-api-panel").classList.contains("is-hidden-el"));   // the API settings, all three kinds
-  assert.equal($("setting-api-protocol").children.length, 3);
-  assert.equal(select().value, "set-up-api");
-  assert.deepEqual(calls, []);                                              // nothing chosen yet
+  assert.deepEqual(wizard, ["ai"]);
+  assert.equal(select().value, "claude");
+  assert.deepEqual(calls, []);
   opts[0].available = true;
   opts[0].detail = "2.1";
   page.fire($("open-settings-btn"), "click");
@@ -532,8 +531,98 @@ run(async () => {
   $("setting-api-protocol").value = "api-gemini";
   page.fire($("setting-api-protocol"), "change");
   await page.settle();
-  assert.equal(select().value, "set-up-api");    // editing an unconfigured protocol never selects a disabled row
+  assert.equal(select().value, "api-anthropic");   // a draft protocol does not select another backend
+  assert.equal($("setting-api-protocol").children.length, 3);
   assert.deepEqual(calls, [["api-anthropic", false]]);
+});
+""")
+
+    def test_settings_navigation_health_and_summaries(self):
+        self.node(SIDEBAR + r"""
+const wizard = [];
+const page = sidebar({
+  client_setup_health: () => [{step:"github", message:"Sign in"}, {step:"ai", message:"Check CLI"},
+                              {step:"tools", code:"git_missing", message:"Git missing"}],
+  open_setup_wizard: step => { wizard.push(step); return {ok:true}; },
+  client_settings_gh_status: () => ({ok:true, state:"signed_in", login:"sample", can_logout:false})
+}, "?open=settings");
+const shown = id => !$(id).classList.contains("is-hidden-el");
+run(async () => {
+  await page.ready;
+  await page.settle();
+  assert.equal(text($("settings-summary-signin")), "GitHub: sample · AI: Claude");
+  assert.equal(text($("settings-summary-general")), "English");
+  assert.equal(text($("settings-summary-about")), "v1.0.0 · Update available");
+  for (const id of ["general", "about", "signin"]) {
+    page.fire($("settings-open-" + id), "click");
+    assert.ok(shown("settings-" + id) && !shown("settings-home"));
+    assert.equal(document.activeElement.id, "settings-heading");
+    page.fire(document, "keydown", {key: id === "general" ? "Backspace" : "Escape"});
+    assert.ok(shown("settings-home"));
+    assert.equal(document.activeElement.id, "settings-open-" + id);
+  }
+  const issues = $("setting-health-list").children;
+  page.fire(issues[0], "click");
+  assert.ok(shown("settings-signin") && !shown("setting-gh-logout"));
+  page.fire($("settings-back"), "click");
+  page.fire(issues[1], "click");
+  assert.ok(shown("settings-signin") && shown("setting-ai-body"));
+  assert.deepEqual(wizard, []);
+  page.fire($("close-settings-btn"), "click");
+  page.fire($("open-settings-btn"), "click");
+  await page.settle();
+  assert.ok(shown("settings-home"));
+  page.fire($("setting-health-list").children[2], "click");
+  await page.settle();
+  assert.deepEqual(wizard, ["tools"]);
+});
+""")
+
+    def test_settings_github_async_check_inline_confirmation_and_device_login(self):
+        self.node(SIDEBAR + r"""
+const first = defer(), calls = [];
+let current = first.promise, polls = 0;
+const page = sidebar({
+  client_settings_gh_status: () => current,
+  client_settings_gh_logout: confirmed => {
+    calls.push(["logout", confirmed]);
+    current = {ok:true, state:"signed_out", can_logout:true};
+    return {ok:true};
+  },
+  client_setup_gh_login: (...args) => { calls.push(["login", ...args]); return {ok:true, job:"sample"}; },
+  client_setup_gh_poll: job => {
+    assert.equal(job, "sample");
+    if (!polls++) return {ok:true, phase:"device", code:"ABCD-1234"};
+    current = {ok:true, state:"signed_in", login:"sample", can_logout:true};
+    return {ok:true, done:true};
+  }
+}, "?open=settings");
+run(async () => {
+  await page.ready;
+  await page.settle();
+  page.fire($("settings-open-signin"), "click");
+  const status = () => text($("setting-gh-status"));
+  assert.equal(status(), "Checking…");
+  first.resolve({ok:true, state:"invalid", login:"sample", can_logout:true});
+  await page.settle();
+  assert.equal(status(), "sample · Invalid or expired token");
+  page.fire($("setting-gh-logout"), "click");
+  assert.equal(document.activeElement.id, "setting-gh-keep");
+  page.fire($("setting-gh-keep"), "click");
+  assert.deepEqual(calls, []);
+  page.fire($("setting-gh-logout"), "click");
+  page.fire($("setting-gh-signout"), "click");
+  await page.settle();
+  assert.equal(status(), "Signed out");
+  assert.ok($("setting-gh-logout").classList.contains("is-hidden-el"));
+  page.fire($("setting-gh-login"), "click");
+  await page.settle();
+  assert.equal(text($("setting-gh-code")), "ABCD-1234");
+  page.runTimers();
+  await page.settle();
+  assert.equal(text($("setting-gh-code")), "");
+  assert.equal(status(), "sample · Signed in");
+  assert.deepEqual(calls, [["logout", true], ["login", true, true]]);
 });
 """)
 

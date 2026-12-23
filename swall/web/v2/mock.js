@@ -1431,6 +1431,7 @@
 
     var st = {
       preset: preset,
+      portable: getQueryParam("portable") === "1" || (preset === "mixed" && getQueryParam("portable") !== "0"),
       language: lang,
       project_instructions: true,
       global_instructions: true,
@@ -1646,6 +1647,10 @@
     }
 
     if (preset === "offline") st.github = { offline: true, logged_in: false, plaintext: false };
+    if (preset === "mixed" && getQueryParam("gh") === "invalid") {
+      st.github.logged_in = false;
+      st.github.invalid = true;
+    }
     if (preset === "old-gh" || preset === "missing-git") {
       if (preset === "old-gh") localized(Object.assign(st.gh, {available: false, found: true}), "error", "preview.gh_too_old");
       else st.git.available = false;
@@ -1857,11 +1862,13 @@
     });
   }
 
-  function buildSetupBackendOptions(st) {
+  function buildSetupBackendOptions(st, includeAll) {
     var lang = st.language;
     var providers = localizeSetupProviders(st);
     var opts = [];
     st.cli.forEach(function (c) {
+      var desktop = st.handoff_options.some(function (o) { return o.id === c.id; });
+      if (!includeAll && !c.installed && !desktop && c.id !== st.backend) return;
       var avail = Boolean(c.installed && c.version && c.logged_in !== false);   // backends.cli_usable
       var reason = !c.installed ? "not_installed" : c.logged_in === false ? "signed_out" : "cannot_run";
       opts.push({
@@ -1872,6 +1879,7 @@
       });
     });
     providers.forEach(function (p) {
+      if (!includeAll && !p.configured && p.id !== st.backend) return;
       opts.push({
         id: p.id,
         label: p.label,
@@ -1886,7 +1894,7 @@
       detail: setupMockMsg(lang, "skip_notice")
     });
     return {
-      backend: st.backend || "claude",
+      backend: st.backend,
       options: opts,
       providers: providers
     };
@@ -3657,7 +3665,7 @@
         options: buildSetupBackendOptions(setupMock).options,
         language: mockState.language,
         tray_enabled: mockState.tray_enabled,
-        portable: getQueryParam("portable") === "1",
+        portable: setupMock.portable,
         close_action: mockState.close_action,
         hotkey: mockState.hotkey,
         remarks: mockState.remarks[group || mockState.active_group] || {},
@@ -4883,10 +4891,13 @@
 
     setupHealth: function () {
       if (isPywebviewPresent()) return callApi("client_setup_health", []);
-      return Promise.resolve(getQueryParam("health") === "2" ? [
-        { step: "github", code: "gh_login", message: previewText("transfer.login") },
-        { step: "ai", code: "cli_missing", message: previewText("transfer.cli") }
-      ] : []);
+      var both = getQueryParam("health") === "2";
+      var issues = [];
+      if (both || (setupMock.gh.available && !setupMock.github.logged_in && !setupMock.github.offline)) {
+        issues.push({ step: "github", code: "gh_login", message: previewText("transfer.login") });
+      }
+      if (both) issues.push({ step: "ai", code: "cli_missing", message: previewText("transfer.cli") });
+      return Promise.resolve(issues);
     },
 
     groupProjectFolders: function () {
@@ -4906,6 +4917,12 @@
     openSetupWizard: function (step) {
       if (isPywebviewPresent()) {
         return callApi("open_setup_wizard", step == null ? [] : [step]);
+      }
+      if (step === "ai" && !nativeCard && typeof window.location.assign === "function") {
+        var query = new URLSearchParams({preview: "1", step: step, lang: setupMock.language,
+          state: setupMock.preset, portable: setupMock.portable ? "1" : "0"});
+        window.location.assign("setup.html?" + query);
+        return Promise.resolve({ok: true});
       }
       return Promise.resolve({
         ok: false,
@@ -5133,12 +5150,12 @@
         python: setupMock.python,
         git: setupMock.git,
         gh: setupMock.gh,
-        portable: getQueryParam("portable") === "1",
+        portable: setupMock.portable,
         github: ghCopy,
         identity: setupMock.identity,
         cli: setupMock.cli.map(function (c) { return Object.assign({}, c, {ready: Boolean(c.installed && c.version && c.logged_in !== false)}); }),
         api: localizeSetupProviders(setupMock),
-        options: buildSetupBackendOptions(setupMock).options
+        options: buildSetupBackendOptions(setupMock, true).options
       }));
     },
 
@@ -5241,10 +5258,31 @@
       });
     },
 
-    setupGhLogin: function (confirmed) {
+    settingsGhStatus: function () {
+      if (isPywebviewPresent()) return callApi("client_settings_gh_status", []);
+      var gh = setupMock.github;
+      var state = !setupMock.gh.available ? "missing" : gh.plaintext ? "insecure" : gh.offline ? "offline" :
+        gh.invalid ? "invalid" : gh.logged_in ? "signed_in" : "signed_out";
+      return Promise.resolve({ok: true, state: state, login: gh.login || null,
+        can_logout: setupMock.portable, detail: gh.error});
+    },
+
+    settingsGhLogout: function (confirmed) {
+      if (isPywebviewPresent()) return callApi("client_settings_gh_logout", [confirmed === true]);
+      if (confirmed !== true || !setupMock.portable) {
+        return Promise.resolve({ok: false, error: previewText("preview.invalid_args")});
+      }
+      if (setupMock.activeJob && !setupMock.activeJob.done) {
+        return Promise.resolve({ok: false, error: setupMockMsg(setupMock.language, "job_busy")});
+      }
+      setupMock.github = {logged_in: false, login: null, plaintext: false};
+      return Promise.resolve({ok: true});
+    },
+
+    setupGhLogin: function (confirmed, reauthenticate) {
       var flag = confirmed === true;
       if (isPywebviewPresent()) {
-        return callApi("client_setup_gh_login", [flag]);
+        return callApi("client_setup_gh_login", reauthenticate === true ? [flag, true] : [flag]);
       }
       if (!flag) {
         return Promise.resolve({ ok: false, error: setupMockMsg(setupMock.language, "need_confirm") });

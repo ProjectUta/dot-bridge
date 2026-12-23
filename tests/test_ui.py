@@ -517,7 +517,7 @@ class ReviewTests(unittest.TestCase):
             self.assertEqual({call.args[1] for call in resolve.call_args_list}, set(webui.backends.LABELS))
         self.assertEqual(settings["backend"], "codex")
         self.assertEqual([o["id"] for o in settings["options"]],
-                         [*webui.backends.LABELS, *webui.backends.apibackends.LABELS, "none"])
+                         [*webui.backends.LABELS, "none"])
         self.assertEqual([o["id"] for o in settings["options"] if o["available"]], ["codex", "none"])
         targets = settings["handoff_targets"]
         self.assertEqual(targets["suggested"], "codex")
@@ -1113,6 +1113,7 @@ class ReviewTests(unittest.TestCase):
                     "client_mark_unread", "client_unignore", "client_mark_unseen", "client_mark_notices_unread",
                     "close", "get_change", "get_settings", "set_backend", "set_language",
                     "client_handshake", "client_preferences", "client_set_preferences", "client_set_backend", "open_setup_wizard",
+                    "client_settings_gh_status", "client_settings_gh_logout",
                     "client_setup_health", "client_group_project_folders", "client_open_project_folder", "client_link_workdir",
                     "client_add_group_check", "client_add_group", "client_write_request", "client_leave_group_preview", "client_leave_group_confirm",
                     "client_setup_status", "client_setup_install", "client_setup_install_poll",
@@ -4419,6 +4420,20 @@ class Page(HTMLParser):
 
 
 class StaticPageTests(unittest.TestCase):
+    def test_settings_pages_keep_their_controls_in_order(self):
+        html = (Path(__file__).resolve().parents[1] / "swall/web/v2/drawer.html").read_text("utf8")
+        card = html.split('id="settings-card"')[1].split('id="leave-group-card"')[0]
+        self.assertIn('id="settings-heading" tabindex="-1"', card)
+        self.assertIn('aria-label:shell.settings_back', card)
+        for page in ("signin", "general", "about"):
+            self.assertRegex(card, f'<button [^>]*id="settings-open-{page}"[^>]*aria-controls="settings-{page}"')
+        ids = ["settings-home", "setting-health-list", "settings-open-signin", "settings-open-general",
+               "settings-open-about", "settings-signin", "setting-gh-status", "setting-backend", "setting-handoff",
+               "setting-proj-rules-box", "settings-general", "setting-language", "open-hotkey-btn", "setting-close",
+               "setting-tray-btn", "settings-about", "setting-update-box", "setting-uninstall"]
+        positions = [card.index(f'id="{name}"') for name in ids]
+        self.assertEqual(positions, sorted(positions))
+
     @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
     def test_the_shortcut_in_the_page_leaves_the_toggle_to_the_backend(self):
         # macOS has no global shortcut. The page handles the key there.

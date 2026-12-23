@@ -478,6 +478,58 @@ def wait_for_job(poll):
 
 
 class SetupTests(unittest.TestCase):
+    def test_settings_github_states_and_no_shared_logout(self):
+        api = setupapi.SetupApi()
+        api._config = {}
+        api._lang = lambda: "en"
+        with (TemporaryDirectory() as tmp, patch.object(toolrun.Tools, "path") as path,
+              patch.object(toolrun.Tools, "run") as run, patch.object(ghauth, "plaintext", return_value=False),
+              patch.object(ghauth.credstore, "_access") as access):
+            api._group_config_path = lambda: Path(tmp) / "config.json"
+            self.assertFalse(api.client_settings_gh_logout(True)["ok"])
+            run.assert_not_called()
+            access.assert_not_called()
+            for raw, expected, account in [
+                (status(), "signed_in", "sample-account"),
+                (b'{"hosts":{}}', "signed_out", None),
+                (status(state="error", error="The token is invalid."), "invalid", "sample-account"),
+                (status(state="error", error="Expired token", login="ghp_dummy"), "invalid", None),
+                (status(state="error", error="connection refused"), "offline", None),
+            ]:
+                run.return_value = subprocess.CompletedProcess([], 0, raw, b"")
+                self.assertEqual(api.client_settings_gh_status(),
+                                 dict(ok=True, state=expected, login=account, can_logout=False))
+                self.assertEqual(run.call_args.args, ("gh", ghauth.STATUS))
+                self.assertEqual(run.call_args.kwargs["timeout"], 2)
+            run.return_value = subprocess.CompletedProcess([], 0, status(tokenSource="hosts.yml"), b"")
+            result = api.client_settings_gh_status()
+            self.assertEqual(result["state"], "insecure")
+            self.assertIn("hosts.yml", result["detail"])
+            path.side_effect = FileNotFoundError
+            run.reset_mock()
+            self.assertEqual(api.client_settings_gh_status()["state"], "missing")
+            run.assert_not_called()
+
+    def test_settings_reauthenticate_starts_device_login_despite_valid_account(self):
+        api = setupapi.SetupApi()
+        api._config = {}
+        with (TemporaryDirectory() as tmp, patch.object(runtime, "detect", return_value={"available": True}),
+              patch.object(ghauth, "plaintext", return_value=False), patch.object(identity, "ensure"),
+              patch.object(toolrun.Tools, "login") as launch,
+              patch.object(toolrun.Tools, "run", return_value=subprocess.CompletedProcess([], 0, status(), b""))):
+            api._group_config_path = lambda: Path(tmp) / "config.json"
+            job = api.client_setup_gh_login(True)["job"]
+            self.assertTrue(wait_for_job(lambda: api.client_setup_gh_poll(job))["ok"])
+            launch.assert_not_called()
+            child = launch.return_value.__enter__.return_value
+            child.stdout = io.BytesIO()
+            child.wait.return_value = 0
+            api._health_cache = object()
+            job = api.client_setup_gh_login(True, True)["job"]
+            self.assertTrue(wait_for_job(lambda: api.client_setup_gh_poll(job))["ok"])
+            launch.assert_called_once()
+            self.assertIsNone(api._health_cache)
+
     def test_required_checks_are_read_only_and_skip_optional_backends(self):
         with TemporaryDirectory() as tmp, patch.object(runtime, "detect") as detect, \
                 patch.object(runtime, "python_status", return_value={"available": True}) as python, \

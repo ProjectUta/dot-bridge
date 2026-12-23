@@ -1,10 +1,10 @@
-"""Analysis lists every supported backend, including those unavailable here."""
+"""Settings list added AIs and explain a broken current choice."""
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from swall import backends
+from swall import backends, i18n
 
 
 def row(name, installed=True, version="2.1.3", logged_in=True):
@@ -23,33 +23,43 @@ class OptionsTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.data = Path(temp.name) / "data"
         self.data.mkdir()
-        self.enterContext(patch.object(backends, "_sync_hooks"))
+        self.apps = set()
+        self.enterContext(patch("swall.tools.app_installed", side_effect=self.apps.__contains__))
 
     def options(self, clis, apis):
         status = dict(cli=clis, api=apis)
         return [(o["id"], o["available"], o["detail"])
                 for o in backends.analysis_options({}, self.data, status=status)["options"]]
 
-    def test_every_backend_is_listed_with_the_reason_when_unavailable(self):
+    def test_only_installed_tools_and_configured_providers_are_listed(self):
         clis = [row("claude"), row("codex", installed=False), row("agy", logged_in=None)]
         apis = [api("api-anthropic"), api("api-openai", configured=True), api("api-gemini")]
         self.assertEqual(self.options(clis, apis)[:-1], [
-            ("claude", True, "2.1.3"), ("codex", False, "未安装"), ("agy", True, backends.LOGIN_UNKNOWN),
-            ("api-anthropic", False, "未设置"), ("api-openai", True, "model"), ("api-gemini", False, "未设置")])
+            ("claude", True, "2.1.3"), ("agy", True, backends.LOGIN_UNKNOWN), ("api-openai", True, "model")])
 
-    def test_no_api_settings_yet(self):
-        apis = [backends.apibackends.status({}, name) for name in backends.apibackends.LABELS]
-        self.assertEqual(self.options([], apis)[:-1], [(p["id"], False, "未设置") for p in apis])
+    def test_desktop_only_and_signed_out_tools_explain_why_they_cannot_analyse(self):
+        self.apps.update(("claude", "codex"))
+        backends.update_settings(self.data, {"language": "en"})
+        clis = [row("claude", logged_in=False), row("codex", installed=False)]
+        self.assertEqual(self.options(clis, [])[:-1], [
+            ("claude", False, "未登录"), ("codex", False, i18n.t("health_cli_missing", "en", label="Codex"))])
 
-    def test_signed_out_and_missing_backends_stay_disabled_even_when_selected(self):
-        clis = [row("claude", logged_in=False), row("codex", installed=False), row("agy", installed=False)]
+    def test_missing_current_choice_is_kept_until_the_user_switches(self):
+        clis = [row(name, installed=False) for name in backends.LABELS]
         apis = [api(name) for name in backends.apibackends.LABELS]
-        for selected in ("claude", "codex", "api-gemini"):
-            backends.update_settings(self.data, {"ai_backend": selected})
-            listed = self.options(clis, apis)
-            self.assertEqual([o[0] for o in listed], [*backends.LABELS, *backends.apibackends.LABELS, "none"])
-            self.assertEqual([o[0] for o in listed if o[1]], ["none"])
-            self.assertEqual(listed[0][2], "未登录")
+        for selected, detail in (("codex", "未安装"), ("api-gemini", "未设置")):
+            backends.update_settings(self.data, {"ai_backend": selected, "ai_config_backend": None})
+            self.assertEqual(self.options(clis, apis)[:-1], [(selected, False, detail)])
+        backends.update_settings(self.data, {"ai_backend": "none"})
+        self.assertEqual([o[:2] for o in self.options(clis, apis)], [("none", True)])
+
+    def test_provider_editor_and_setup_wizard_can_still_add_a_new_backend(self):
+        status = dict(cli=[row("agy", installed=False)], api=[api("api-gemini")])
+        result = backends.analysis_options({}, self.data, status=status)
+        self.assertEqual(result["providers"], status["api"])
+        self.assertEqual([o["id"] for o in result["options"]], ["none"])
+        wizard = backends.analysis_options({}, self.data, status=status, include_all=True)
+        self.assertEqual([o["id"] for o in wizard["options"]], ["agy", "api-gemini", "none"])
 
 
 if __name__ == "__main__":

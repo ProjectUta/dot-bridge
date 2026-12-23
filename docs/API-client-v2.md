@@ -48,7 +48,7 @@
 问题数组每行带 `code`，取值为 `git_missing`、`gh_missing`、`gh_login`、`cli_missing`、`cli_login` 或 `key_missing`。
 
 
-抽屉通过 `DotBridgeData.setupHealth()` 读取问题列表。正常返回 `[]`，此时隐藏工具和登录提示。每行用当前语言的 `message` 显示问题，点击时将 `step` 传给 `open_setup_wizard`。缺 Git 或 gh 对应 `tools`，gh 未登录对应 `github`，已选 CLI 缺失、未登录或所选 API 缺密钥对应 `ai`。离线或无法判定登录状态时不推断已登出。只检查已选择的 AI 后端。工具和 CLI 探测结果缓存 30 秒，gh 沿用引导的登录检查，可能联网。预览用 `?preview=1&health=2` 显示两项问题，省略 `health` 或设为 0 显示正常状态。
+抽屉通过 `DotBridgeData.setupHealth()` 读取问题列表。正常返回 `[]`，此时隐藏工具和登录提示。每行用当前语言的 `message` 显示问题，点击 GitHub 或 AI 问题打开登录设置，缺 Git 时仍打开引导。缺 Git 或 gh 对应 `tools`，gh 未登录对应 `github`，已选 CLI 缺失、未登录或所选 API 缺密钥对应 `ai`。离线或无法判定登录状态时不推断已登出。只检查已选择的 AI 后端。工具和 CLI 探测结果缓存 30 秒，gh 沿用引导的登录检查，可能联网。预览用 `?preview=1&health=2` 显示两项问题，省略 `health` 时根据模拟账号显示登录提示。
 
 ```json
 {"args":[],"result":[{"step":"github","code":"gh_login","message":"请在 gh 中登录 GitHub。"},{"step":"ai","code":"cli_missing","message":"找不到 Codex CLI。"}]}
@@ -56,7 +56,7 @@
 
 ### `open_setup_wizard(step=null)`
 
-问题行调用 `DotBridgeData.openSetupWizard(step)` 启动或聚焦已有引导，定位到指定步骤。可选值为 `prefs`、`tools`、`github`、`ai`、`finish`。省略或传 null 时沿用默认行为。成功表示启动请求已发出。
+侧边栏调用 `DotBridgeData.openSetupWizard(step)` 启动或聚焦已有引导，定位到指定步骤。可选值为 `prefs`、`tools`、`github`、`ai`、`finish`。省略或传 null 时沿用默认行为。成功表示启动请求已发出。
 
 ```json
 {"args":["github"],"result":{"ok":true}}
@@ -198,9 +198,25 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 {"args":["sample-install"],"result":{"ok":true,"job":"sample-install","done":false,"phase":"download","received":262144,"total":0}}
 ```
 
-### `client_setup_gh_login(confirmed=false)`
+### `client_settings_gh_status()`
 
-先告知用户会与本机其他 gh 共享登录，GitHub 的协议设置可能受影响，卸载保留登录。用户确认后传 true。复用可用账号，未登录时启动浏览器设备授权。
+设置页异步检查 GitHub 账号。`state` 为 `signed_in`、`signed_out`、`invalid`（令牌失效）、`missing`（未找到 gh）、`offline` 或 `insecure`（凭据存储异常，见 `detail`）。无法读取账号名时 `login` 为 null。
+
+```json
+{"args":[],"result":{"ok":true,"state":"signed_in","login":"sample-account","can_logout":true}}
+```
+
+### `client_settings_gh_logout(confirmed=false)`
+
+只在 Windows 便携版提供退出操作。用户在页内确认后传 true，仅清除本安装的 `data/github.enc` 和 `data/gh/hosts.yml` 临时登录结果。共享登录返回 `can_logout: false`，接口拒绝退出。
+
+```json
+{"args":[true],"result":{"ok":true}}
+```
+
+### `client_setup_gh_login(confirmed=false, reauthenticate=false)`
+
+共享安装先告知用户会与本机其他 gh 共享登录，GitHub 的协议设置可能受影响，卸载保留登录。用户确认后传 true。默认复用可用账号，未登录或设置页传入 `reauthenticate=true` 时启动浏览器设备授权。
 
 ```json
 {"args":[true],"result":{"ok":true,"job":"sample-login","done":false,"phase":"starting"}}
@@ -1636,7 +1652,7 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 
 「更多设置」折叠区与引导共用 `client_preferences`、`client_setup_status`、`client_set_backend`、`client_api_providers`、`client_api_save`、`client_api_test`、`client_api_delete`。对应的 JS 方法为 `preferences`、`setupStatus`、`setSetupBackend`、`apiProviders`、`apiSave`、`apiTest`、`apiDelete`。用 `configured` 判断凭据状态。兼容旧引导的 `masked_tail` 仅为固定占位符或 null，不含密钥字符。
 
-返回当前分析后端和三种 API 协议的状态。引导和设置页的 `options` 列出全部适配的 CLI、API 和 `none`（引导中单独显示为跳过）。不可用的选项（`available: false`）置灰、禁止选择，`detail` 写明未安装、未登录、未设置等原因，不弹窗、不推荐安装。登录状态探测不到的 CLI（Antigravity）可以选，`detail` 为“登录状态未知”。侧边栏「更多设置」的后端下拉框同样列出 `options`，末尾另有一项不点名任何一家的“设置 API…”，选了打开下面的 API 配置（协议、地址、模型、密钥），保存之前不换后端；当前后端不可用时，下拉框下面写出它的 `detail`，与引导括号里的原因是同一句。用 `providers` 中的 `id` 作为其他接口的 `provider`。仅当配置有效且能读取匹配的系统凭据时，`configured` 为 true。未配置时提供可编辑的默认值和原因。此查询不发网络请求。API 只用于分析，不作为交接去处；设备交接卡片可以另请已配置的 API 给建议（见 `client_device_card_continue`），不检出、不在本机打开。
+返回当前分析后端和三种 API 协议的状态。设置页的 `options` 只列已安装 CLI 或桌面应用的 AI、有已保存密钥的 API 和 `none`。当前后端即使不可用也保留，下拉框下方显示 `detail` 中的原因。仅安装桌面应用时仍需 CLI 才能用于分析。“添加 AI…”打开引导的 `ai` 步骤，保留原选择。引导的 `client_setup_status` 仍列出全部选项。用 `providers` 中的 `id` 作为其他接口的 `provider`。仅当配置有效且能读取匹配的系统凭据时，`configured` 为 true。未配置时提供可编辑的默认值和原因。此查询不发网络请求。API 只用于分析，不作为交接去处；设备交接卡片可以另请已配置的 API 给建议（见 `client_device_card_continue`），不检出、不在本机打开。
 
 ```json
 {
@@ -1646,10 +1662,7 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
     "options": [
       {"id":"claude","label":"Claude","available":true,"detail":"2.1.3"},
       {"id":"codex","label":"Codex","available":false,"detail":"未登录"},
-      {"id":"agy","label":"Antigravity","available":false,"detail":"未安装"},
-      {"id":"api-anthropic","label":"Anthropic API","available":false,"detail":"未设置"},
       {"id":"api-openai","label":"OpenAI 兼容 API","available":true,"detail":"gpt-5.4-mini"},
-      {"id":"api-gemini","label":"Gemini API","available":false,"detail":"未设置"},
       {"id":"none","label":"不使用 AI 分析","available":true,"detail":"跳过后仍会执行本地检查，但不会进行 AI 分析或弹出分析结果。请确认是否跳过。"}
     ],
     "providers": [

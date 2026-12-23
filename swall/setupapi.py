@@ -217,7 +217,7 @@ class SetupApi:
 
     def client_setup_status(self):
         status = summary(locations.root_of_config(self._group_config_path()), self._config)
-        options = backends.analysis_options(self._config, self._store.data, status=status)
+        options = backends.analysis_options(self._config, self._store.data, status=status, include_all=True)
         lang = self._lang()
         status["options"] = [dict(o, detail=i18n.diagnostic(o["detail"], lang)) for o in options["options"]]
         status["project_folders"] = self.client_group_project_folders()
@@ -267,7 +267,41 @@ class SetupApi:
     def client_setup_install_poll(self, job, cancel=False):
         return self._poll_setup("install", job, cancel)
 
-    def client_setup_gh_login(self, confirmed=False):
+    def client_settings_gh_status(self):
+        """Probe just the selected gh, without setup's installer, identity or AI checks."""
+        root = locations.root_of_config(self._group_config_path())
+        tools = toolrun.Tools(self._config, root=root)
+        result = dict(ok=True, login=None, can_logout=ghauth.can_logout(tools))
+        try:
+            tools.path("gh")
+        except (OSError, ValueError, runtime.SetupError):
+            return dict(result, state="missing")
+        account = ghauth.status(tools, timeout=2)
+        result["login"] = account["login"]
+        if account["plaintext"] is not False:
+            return dict(result, state="insecure", detail=i18n.diagnostic(account["error"], self._lang()))
+        if account["offline"]:
+            return dict(result, state="offline")
+        if account.get("invalid"):
+            return dict(result, state="invalid")
+        return dict(result, state="signed_in" if account["logged_in"] else "signed_out")
+
+    def client_settings_gh_logout(self, confirmed=False):
+        root = locations.root_of_config(self._group_config_path())
+        tools = toolrun.Tools(self._config, root=root)
+        if confirmed is not True or not ghauth.can_logout(tools):
+            return dict(ok=False, error=i18n.t("bad_args", self._lang()))
+        with self._setup_lock:
+            if self._setup_job and not self._setup_job.poll()["done"]:
+                return dict(ok=False, error=i18n.t("已有引导操作正在进行", self._lang()))
+            try:
+                ghauth.logout(tools)
+            except (OSError, ValueError, runtime.SetupError):
+                return dict(ok=False, error=i18n.t("操作失败，请检查网络、磁盘或权限", self._lang()))
+            self._health_cache = None
+            return dict(ok=True)
+
+    def client_setup_gh_login(self, confirmed=False, reauthenticate=False):
         if confirmed is not True:
             return dict(ok=False, error="请确认使用共享的 GitHub 登录")
 
@@ -276,7 +310,11 @@ class SetupApi:
             if not all(runtime.detect(root, self._config, tool)["available"] for tool in ("git", "gh")):
                 raise runtime.SetupError("请先准备 Git 和 gh")
             tools = toolrun.Tools(self._config, root=root)
-            login = ghauth.login(tools, job.report, job.sign_in)
+            job.sign_in.reauthenticate = reauthenticate is True
+            try:
+                login = ghauth.login(tools, job.report, job.sign_in)
+            finally:
+                self._health_cache = None
             if login.get("error"):
                 return dict(github=login, ok=False, error=login["error"])
             author = identity.ensure(tools, login["login"])

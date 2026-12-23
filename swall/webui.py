@@ -584,10 +584,12 @@ class Api(ClientApi):
 
     def get_settings(self, group=None):
         lang = self._lang()
-        options = backends.analysis_options(self._config, self._store.data)["options"]
+        saved_settings = self._settings()
+        targets = self._target_view(fresh=True, settings=saved_settings)
+        apps = {row["id"] for row in targets["options"] if row["kind"] == "app"}
+        options = backends.analysis_options(self._config, self._store.data, apps=apps)["options"]
         for option in options:
             option["detail"] = i18n.diagnostic(option["detail"], lang)
-        saved_settings = self._settings()
         from . import running
         tray_enabled = running.autostart(self._store.data, prefs.value(saved_settings, "tray_enabled"))
         close_action = self._close_action(saved_settings)
@@ -610,7 +612,7 @@ class Api(ClientApi):
                 "skip_notice": t("no_ai_confirm", lang), "options": options, "language": lang, "tray_enabled": tray_enabled,
                 "portable": locations.bundled(locations.root_of_data(self._store.data)),
                 "close_action": close_action, "hotkey": hotkey, "remarks": remarks, "reminder_mode": reminder_mode, **group_settings,
-                "handoff_targets": self._target_view(fresh=True, settings=saved_settings),
+                "handoff_targets": targets,
                 "languages": [{"id": k, "label": v} for k, v in i18n.LANGS.items()]}
 
     @_persist

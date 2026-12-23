@@ -1147,7 +1147,7 @@ for (const [lang, unset, tray] of [["zh", "未选择", "托盘图标不在"], ["
   chosen = "claude";
   page.fire($("open-settings-btn"), "click");
   await page.settle();
-  assert.deepEqual([$("setting-backend").children.length, $("setting-backend").value], [2, "claude"]);   // and "Set up an API…"
+  assert.deepEqual([$("setting-backend").children.length, $("setting-backend").value], [2, "claude"]);   // and "Add AI…"
   assert.ok($("hotkey-setting-val").textContent.startsWith("Alt+Z") && $("hotkey-setting-val").textContent !== "Alt+Z");
   assert.ok(!$("hotkey-tray-note").classList.contains("is-hidden-el") && $("hotkey-tray-note").textContent.includes(tray));
 }

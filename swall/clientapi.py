@@ -30,6 +30,7 @@ SETUP_METHODS = ("client_handshake", "client_preferences", "client_set_preferenc
                   "client_group_project_folders", "client_open_project_folder", "client_link_workdir",
                   "client_api_providers", "client_api_save", "client_api_delete", "client_api_test")
 CLIENT_METHODS = SETUP_METHODS + ("open_setup_wizard", "client_setup_health", "client_devices_preview", "client_devices_confirm",
+                  "client_settings_gh_status", "client_settings_gh_logout",
                   "client_device_pick_files", "client_devices_choose_folder", "client_device_choose_save_path",
                   "client_device_save_screenshot",
                   "client_device_stage_begin", "client_device_stage_chunk",
