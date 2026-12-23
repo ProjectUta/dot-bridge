@@ -117,7 +117,7 @@ Gemini CLI 已弃用：个人 Google 账号登录被拒（"client is no longer s
 - `get_state()` 顶层新增 `"backend": {"id": "codex", "label": "Codex"}`，表示当前设置的后端。
 - `get_state()`、`get_settings()`、`client_preferences()` 都给同一个 `handoff_targets`（TargetView）。不认识的去处显示“未知去处”，不再当成 Claude。
 - `letter` 新增 `analysis_backend_label`，表示这份分析由哪个后端生成；旧缓存没有这项时填 `"Claude"`。
-- 选 Claude Code CLI 时方式还可以是“交给正在运行的会话”（2026-12）：不起新终端，交接单放进 `data/handoff/inbox/`，工作目录里有带进交接单的钩子（用户在对话框里勾上才写）时，那里下一次发话的会话（或用户指定的那一个）由 UserPromptSubmit 钩子领取（`swall/session_inbox.py`，只用标准库、任何情况都以 0 退出）。Claude 桌面版没有供外部程序投递的入口，Codex、Antigravity 的钩子还没在真机核实，它们正在运行的会话用“复制交接提示”。
+- 选 Claude 桌面版或 Claude Code CLI 时方式还可以是“交给正在运行的会话”（2026-12）：不起新终端，交接单放进 `data/handoff/inbox/`，工作目录里有带进交接单的钩子（用户在对话框里勾上才写）时，那里下一次发话的会话（或用户指定的那一个）由 UserPromptSubmit 钩子领取（`swall/session_inbox.py`，只用标准库、任何情况都以 0 退出）；指定的那一个还会被 FileChanged 钩子当场叫醒（写明给它的投递才叫，见 `API-client-v2.md` 的 `handoff_confirm`）。桌面版、编辑器、终端里开的 Claude Code 跑的是工作目录里的同一份钩子。Codex、Antigravity 的钩子还没在真机核实，它们正在运行的会话用“复制交接提示”。
 - 转到 AI 后按结果如实提示（桌面应用只预填，要用户切过去按发送；CLI 在新终端里启动；只打开文件夹；复制了提示；交给了正在运行的会话）。哪些结果会标为已读见第 2.5 节。
 - 新增方法，并加入 `_METHODS`：
   - `get_settings()`：只读，完整示例见 `docs/API-client-v2.md`。`backend` 和 `options` 给出分析后端及选项，`available` 表示能否解析出可执行文件。`handoff_targets` 是转交去处（TargetView）。

@@ -234,7 +234,8 @@ class AgreementTests(Fixture):
     def test_the_session_hooks_handoff_folders(self):
         data = self.root / "data"
         for spelled, name in ((session_inbox.inbox_dir, "inbox"), (session_inbox.claimed_dir, "claimed"),
-                              (session_inbox.expired_dir, "expired")):
+                              (session_inbox.expired_dir, "expired"), (session_inbox.rung_dir, "rung"),
+                              (session_inbox.bells_dir, "bells")):
             self.assertEqual(Path(spelled(data)), locations.handoff_dir(data) / name)
 
     def test_the_update_worker(self):

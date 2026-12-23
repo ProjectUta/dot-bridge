@@ -7,7 +7,7 @@ from .. import desktop, health, locations, verdict
 from ..state import FileLock, _mutex, read_json
 
 NORMAL, FOCUS, QUIT_GRACE = 60, 10, 5
-EPOCH = 11644473600   # seconds from 1601 (Windows FILETIME, health.created) to 1970
+EPOCH = health.EPOCH
 SLACK = 3             # seconds: coarse file times, and the clocks of the two readings
 
 

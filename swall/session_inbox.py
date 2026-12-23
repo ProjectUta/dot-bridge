@@ -1,16 +1,26 @@
-"""Letters handed to a running Claude Code session, and the three hook commands of a working folder that take them in
-(the hooks swall.hooks writes; install_snapshot.hook_entries). Standard library only, and nothing slow: Claude Code runs
+"""Letters handed to a running Claude Code session, and the four hook commands of a working folder that take them in
+(the hooks swall.hooks writes; install_snapshot.hook_groups). Standard library only, and nothing slow: Claude Code runs
 handoff-inbox on every prompt, before Claude sees it.
 
 - session-start (SessionStart): records the session in data/sessions/<session key>.json: its folder (the hook's
   --repo, never the working directory the input reports, which may be a subfolder and is read in the console's code
-  page), when it started and how (startup, resume, ...; compacting keeps what it said).
-- handoff-inbox (UserPromptSubmit): marks the session active (the file's time), then claims the deliveries waiting in
+  page), when it started and how (startup, resume, ...; compacting keeps what it said, and its last activity), its
+  process (CLAUDE_PID, which Claude Code gives its hooks since 2.1.214) and whether it can be woken (can_wake: the
+  folder's settings have the wake hook of this installation at that moment; Claude Code watches only what they name
+  when a session opens).
+- handoff-inbox (UserPromptSubmit): marks the session active (the file's time; not on a turn the wake hook started:
+  _spoken), then claims the deliveries waiting in
   data/handoff/inbox for this folder, for any session or for this one, by renaming each out of the inbox: one rename
   wins, so one session gets each delivery. For each it prints the line Dot Bridge wrote for it, which Claude Code adds
   to that prompt's context (naming the handoff file where it is now, should a portable install folder have moved
   since: _line). It prints nothing else, ever.
 - session-end (SessionEnd): forgets the session.
+- handoff-wake (FileChanged, in the background: asyncRewake): the app rings the folder's bell (ring) once it has left a
+  delivery for one session; every session open there runs this, and the one a delivery names is woken: a receipt for
+  each (data/handoff/rung/<its name>: the bell was heard, which tells a busy session from one that hears nothing), what
+  to say on stderr, and exit code RUNG, which the hook command alone turns into the 2 that wakes a session. It takes
+  nothing in: the turn it starts runs handoff-inbox, as any prompt does. A delivery for any session wakes none: all
+  would wake, and one would get it.
 
 The app takes a delivery back the same way, before a session takes it (withdraw: the letter went elsewhere, or is no
 longer waiting; withdraw_folder: the folder no longer takes handoffs in), or once none took it in a day.
@@ -21,7 +31,8 @@ one of those (the card says so).
 
 None of them fails: no data folder, input that is not what Claude Code sends, a layout this version does not know,
 anything at all, and it does nothing and exits 0. An exit code 2 of a UserPromptSubmit hook would block what the user
-is sending; the hook command exits 0 too whatever this does (install_snapshot.hook_command)."""
+is sending, and one of the FileChanged hook would wake the session for nothing; the hook commands see to it too,
+whatever this does (install_snapshot.hook_command)."""
 import hashlib
 import json
 import os
@@ -30,7 +41,10 @@ import sys
 import time
 import unicodedata
 
-HOOKS = ("session-start", "handoff-inbox", "session-end")
+WAKE = "handoff-wake"
+HOOKS = ("session-start", "handoff-inbox", "session-end", WAKE)
+RUNG = 75   # what WAKE exits with to wake the session. Not 2: Python and argparse exit 2 on their own errors.
+BELL = "dot-bridge.bell"
 TOOL = "claude-code"
 INPUT_MAX = 64 * 1024 * 1024
 # One delivery: <folder key>-<session key, or any>-<milliseconds>-<random>.json; the name says whom it is for, so a
@@ -39,8 +53,9 @@ NAME = re.compile(r"([0-9a-f]{16})-(any|[0-9a-f]{24})-([0-9]{13})-([0-9a-f]{8})\
 # One that left the inbox with no session taking it: expired/<its name>.<why>.json, why late (a day with none taking
 # it), ended (the chosen session ended), withdrawn (the letter went elsewhere, or is no longer waiting) or off (its
 # folder no longer takes handoffs in: unlinked, changed, its hooks turned off, the group left, Dot Bridge uninstalled).
-WHY = ("late", "ended", "withdrawn", "off")
+WHY = ("late", "ended", "withdrawn", "off", "held")   # held: for a moment, handoff.hold
 EXPIRED = re.compile(NAME.pattern.removesuffix(r"\.json") + r"\.(" + "|".join(WHY) + r")\.json")
+FOLDER = re.compile(r"[0-9a-f]{16}")
 SESSION = re.compile(r"[0-9a-f]{24}")
 SESSION_FILE = re.compile(r"[0-9a-f]{24}\.json")
 SOURCES = ("startup", "resume", "clear", "compact", "fork")
@@ -69,6 +84,19 @@ def claimed_dir(data):
 
 def expired_dir(data):
     return os.path.join(os.fspath(data), "handoff", "expired")
+
+
+def rung_dir(data):
+    return os.path.join(os.fspath(data), "handoff", "rung")
+
+
+def bells_dir(data):
+    return os.path.join(os.fspath(data), "handoff", "bells")
+
+
+def bell_path(data, folder):
+    """The bell of a working folder, which its sessions' FileChanged hook watches: a folder of its own for each."""
+    return os.path.join(bells_dir(data), folder_key(folder), BELL)
 
 
 def sessions_dir(data):
@@ -113,6 +141,91 @@ def deliver(data, folder, line, *, session=None, tag=None, **fields):
     return name
 
 
+def ring(data, folder):
+    """Ring folder's bell: a new file renamed into its place, which every session open there is told of. The delivery
+    comes first. Returns whether it rang (a file another program holds open this moment is tried again): one that did
+    not waits for the next prompt there, as before there was a bell."""
+    for pause in (0, 0.05, 0.2):
+        time.sleep(pause)
+        try:
+            write(bell_path(data, folder), {"at": time.time()})
+            return True
+        except OSError:
+            pass
+    return False
+
+
+def wake(data, folder, session_id):
+    """The deliveries waiting for this very session (not those for any: all would wake, and one would get them), each
+    given its receipt (rung_at; the first stays). Returns what to say, oldest first, each sentence once."""
+    folder, session = folder_key(folder), session_key(session_id)
+    said = []
+    for name in sorted(os.listdir(inbox_dir(data))):
+        match = NAME.fullmatch(name)
+        if not match or (match[1], match[2]) != (folder, session):
+            continue
+        text = (read(os.path.join(inbox_dir(data), name)) or {}).get("wake")
+        if not (isinstance(text, str) and text.strip()):
+            continue   # taken this moment
+        try:
+            os.makedirs(rung_dir(data), exist_ok=True)
+            with open(os.path.join(rung_dir(data), name), "x"):
+                pass
+        except OSError:
+            pass   # rung before; or the receipt cannot be written: the session wakes all the same
+        if text not in said:
+            said.append(text)
+    return said
+
+
+def rung_at(data, name):
+    """When the wake hook ran for this delivery (its receipt's time), or None."""
+    try:
+        return os.stat(os.path.join(rung_dir(data), name)).st_mtime if NAME.fullmatch(name) else None
+    except OSError:
+        return None
+
+
+def drop_receipt(data, name):
+    try:
+        os.unlink(os.path.join(rung_dir(data), name))
+    except OSError:
+        pass
+
+
+def bell_made(data, folder):
+    """When folder got its bell (its folder is made as the hooks are written), or None: none, or the system does not
+    say. A session open since before watches none, whatever its record says: after /clear it is recorded anew."""
+    try:
+        info = os.stat(os.path.dirname(bell_path(data, folder)))
+    except OSError:
+        return None
+    return getattr(info, "st_birthtime", info.st_ctime if os.name == "nt" else None)
+
+
+def drop_bells(data, gone):
+    """The bells and the receipts of the folders that no longer take handoffs in (gone: whether, given a folder's key)
+    go. Never raises: what stays is swept later (handoff.sweep)."""
+    def listed(path):
+        try:
+            return os.listdir(path)
+        except OSError:
+            return []
+
+    for name in listed(rung_dir(data)):
+        if NAME.fullmatch(name) and gone(NAME.fullmatch(name)[1]):
+            drop_receipt(data, name)
+    for name in listed(bells_dir(data)):
+        if FOLDER.fullmatch(name) and gone(name):
+            place = os.path.join(bells_dir(data), name)
+            try:
+                for inside in listed(place):
+                    os.unlink(os.path.join(place, inside))
+                os.rmdir(place)
+            except OSError:
+                pass
+
+
 def claim(data, folder, session_id):
     """Take the deliveries for folder that this session may take, oldest first. Each is renamed out of the inbox
     (claimed/<stem>.taking: whoever renames it first has it), then written to claimed/<name> with when and by whom.
@@ -147,29 +260,60 @@ def claim(data, folder, session_id):
 
 def withdraw(data, name, why="withdrawn"):
     """Take a delivery out of the inbox before a session takes it (to expired/<name>.<why>.json: EXPIRED), in one
-    rename against claim's: whichever comes first has it. Returns whether this did (False: a session took it, or it
-    is gone already)."""
+    rename against claim's: whichever comes first has it. One held is out of the inbox already. Returns whether this
+    did (False: a session took it, or it is gone already)."""
     if not NAME.fullmatch(name) or why not in WHY:
         raise ValueError(name)
+    waiting, target = os.path.join(inbox_dir(data), name), left(data, name, why)
     try:
         os.makedirs(expired_dir(data), exist_ok=True)
-        os.replace(os.path.join(inbox_dir(data), name), os.path.join(expired_dir(data), f"{name[:-5]}.{why}.json"))
+        if why == "held":
+            os.utime(waiting)   # held since (handoff.settle_sessions)
     except OSError:
         return False
+    for path in (waiting, left(data, name, "held")):
+        try:
+            os.replace(path, target)
+            return True
+        except OSError:
+            continue
+    return False
+
+
+def left(data, name, why="withdrawn"):
+    """Where withdraw puts a delivery."""
+    return os.path.join(expired_dir(data), f"{name[:-5]}.{why}.json")
+
+
+def restore(data, name):
+    """A delivery held (withdraw) waits again: the letter did not get to where it was to go instead. Its bell rings
+    again, as its session may have looked meanwhile. Returns whether it waits."""
+    path = left(data, name, "held")
+    folder = (read(path) or {}).get("folder")
+    try:
+        os.replace(path, os.path.join(inbox_dir(data), name))
+    except OSError:
+        return False
+    if isinstance(folder, str) and NAME.fullmatch(name)[2] != "any":
+        ring(data, folder)
     return True
 
 
 def withdraw_folder(data, folder=None, *, notes=None):
     """Take back at once whatever waits in the inbox for a session in folder (any folder when None: uninstalling), as
-    withdraw does ("off"): the folder no longer takes handoffs in. notes: only with a handoff file in this folder of
-    the data folder (a group's: the folder goes on taking in those of the others). Returns the names this took back."""
+    withdraw does ("off"): the folder no longer takes handoffs in, and its bell goes too (drop_bells). notes: only with
+    a handoff file in this folder of the data folder (a group's: the folder goes on taking in those of the others, its
+    bell stays). Returns the names this took back."""
     key = None if folder is None else folder_key(folder)
     try:
         names = sorted(os.listdir(inbox_dir(data)))
     except OSError:
-        return set()
-    return {name for name in names if NAME.fullmatch(name) and (key is None or NAME.fullmatch(name)[1] == key)
+        names = ()
+    gone = {name for name in names if NAME.fullmatch(name) and (key is None or NAME.fullmatch(name)[1] == key)
             and (notes is None or _with_note(data, name, notes)) and withdraw(data, name, "off")}
+    if notes is None:
+        drop_bells(data, lambda own: key in (None, own))
+    return gone
 
 
 def _with_note(data, name, notes):
@@ -181,25 +325,67 @@ def _row(data, session_id):
     return os.path.join(sessions_dir(data), session_key(session_id) + ".json")
 
 
-def register(data, folder, session_id, *, source=None, title=None, started=None):
-    write(_row(data, session_id), dict(tool=TOOL, session_id=session_id, folder=os.fspath(folder),
-                                       folder_key=folder_key(folder), started_at=started,
-                                       source=source if source in SOURCES else None,
-                                       title=title if isinstance(title, str) and title.strip() else None))
+def register(data, folder, session_id, *, source=None, title=None, started=None, pid=None, can_wake=False,
+             quiet=False):
+    """pid: the session's process, seen running now (pid_at: a process that started later is another one). quiet: it
+    is recorded already, and nobody has spoken in it now: its last activity (the record's time) stays."""
+    path = _row(data, session_id)
+    active = os.stat(path).st_mtime_ns if quiet else None
+    write(path, dict(tool=TOOL, session_id=session_id, folder=os.fspath(folder), folder_key=folder_key(folder),
+                     started_at=started, source=source if source in SOURCES else None,
+                     title=title if isinstance(title, str) and title.strip() else None,
+                     pid=pid, pid_at=None if pid is None else time.time(), can_wake=bool(can_wake)))
+    if quiet:
+        os.utime(path, ns=(active, active))
 
 
-def touch(data, folder, session_id, *, title=None):
-    """A prompt in the session: its record's time is its last activity. A session that started before the hook was
-    there is recorded now, without a start."""
+def touch(data, folder, session_id, *, title=None, pid=None, spoken=True):
+    """A prompt in the session: its record's time is its last activity, unless nobody spoke (_spoken): then only what
+    the record lacks is written, its time left as it was. A session that started before the hook was there is recorded
+    now, without a start, as one that cannot be woken."""
     path = _row(data, session_id)
     row = read(path)
     title = title if isinstance(title, str) and title.strip() else None
-    if row is None or row.get("folder_key") != folder_key(folder) or (title and row.get("title") != title):
+    there = row is not None and row.get("folder_key") == folder_key(folder)
+    if not there or (title and row.get("title") != title) or (pid is not None and row.get("pid") != pid):
         row = row or {}
         register(data, folder, session_id, source=row.get("source"), title=title or row.get("title"),
-                 started=row.get("started_at") if row.get("folder_key") == folder_key(folder) else None)
-    else:
+                 started=row.get("started_at") if there else None, pid=row.get("pid") if pid is None else pid,
+                 can_wake=there and row.get("can_wake"), quiet=there and not spoken)
+    elif spoken:
         os.utime(path)
+
+
+def _pid():
+    """The Claude Code process this hook runs for (CLAUDE_PID, since 2.1.214), or None."""
+    value = os.environ.get("CLAUDE_PID", "")
+    return int(value) if re.fullmatch(r"[1-9][0-9]{0,9}", value) else None
+
+
+def _spoken(event):
+    """Whether a prompt is the user speaking, as far as it tells: the turn a hook in the background started (the wake
+    hook, WAKE) comes with a prompt of Claude Code's own that starts with <task-notification>. Were it activity, the
+    session a letter was last sent to would be the one spoken in last, and the next letter's default."""
+    prompt = event.get("prompt")
+    return not (isinstance(prompt, str) and prompt.startswith("<task-notification>"))
+
+
+def _bell_watched(data, folder):
+    """Whether folder's settings now have this installation's wake hook, watching its bell: a session that opens now
+    can be woken. Settings that cannot be read have none."""
+    def place(path):
+        return folder_key(os.path.realpath(path))
+
+    try:
+        with open(os.path.join(os.fspath(folder), ".claude", "settings.local.json"), "rb") as handle:
+            groups = json.loads(handle.read().decode("utf-8-sig"))["hooks"]["FileChanged"]
+        watched = {part for group in groups for part in str(group.get("matcher") or "").split("|")
+                   if os.path.isabs(part)}
+        commands = [entry.get("command") for group in groups for entry in group["hooks"]]
+    except (OSError, ValueError, LookupError, TypeError, AttributeError, RecursionError):
+        return False
+    return (any(isinstance(command, str) and f" {WAKE} " in command for command in commands)
+            and place(bell_path(data, folder)) in {place(path) for path in watched})
 
 
 def forget(data, session_id):
@@ -211,7 +397,8 @@ def forget(data, session_id):
 
 def sessions(data, folder):
     """The sessions recorded in folder, the most recently active first: [{id: session key, short, started_at, source,
-    title, last_active}]. The session ID itself stays on this device's disk."""
+    title, last_active, can_wake, pid, pid_at}] (no process: a record of an older version, or of an older Claude Code).
+    The session ID itself stays on this device's disk."""
     key, rows = folder_key(folder), []
     try:
         names = os.listdir(sessions_dir(data))
@@ -229,7 +416,8 @@ def sessions(data, folder):
         if not row or row.get("tool") != TOOL or row.get("folder_key") != key or not isinstance(row.get("session_id"), str):
             continue
         rows.append(dict(id=name[:-5], short=row["session_id"][:8], started_at=row.get("started_at"),
-                         source=row.get("source"), title=row.get("title"), last_active=active))
+                         source=row.get("source"), title=row.get("title"), last_active=active,
+                         can_wake=row.get("can_wake") is True, pid=row.get("pid"), pid_at=row.get("pid_at")))
     rows.sort(key=lambda r: -r["last_active"])
     return rows
 
@@ -276,8 +464,9 @@ def _line(data, payload):
     return text.replace(note, there) if os.path.isfile(there) else text
 
 
-def run(args, data, stdin=None, stdout=None):
-    """One of HOOKS as Claude Code runs it. Always 0; prints only the lines of the deliveries this session took."""
+def run(args, data, stdin=None, stdout=None, stderr=None):
+    """One of HOOKS as Claude Code runs it. Prints only the lines of the deliveries this session took; WAKE prints on
+    stderr what to wake it with, and returns RUNG then. Every other return is 0."""
     try:
         command, folder = args[0], _repo(args[1:])
         stream = sys.stdin if stdin is None else stdin
@@ -291,14 +480,23 @@ def run(args, data, stdin=None, stdout=None):
         if command == "session-start":
             row = read(_row(data, session_id)) if event.get("source") == "compact" else None
             if row and row.get("folder_key") == folder_key(folder):
-                # The same session, compacted: when and how it started stay what the dialog lists.
+                # The same session, compacted: when and how it started stay what the dialog lists, and so does when the
+                # user last spoke in it (it may compact by itself, in a turn it was woken for: _spoken).
                 register(data, folder, session_id, source=row.get("source"),
-                         title=event.get("session_title") or row.get("title"), started=row.get("started_at"))
+                         title=event.get("session_title") or row.get("title"), started=row.get("started_at"),
+                         pid=_pid() or row.get("pid"), can_wake=row.get("can_wake"), quiet=True)
             else:
                 register(data, folder, session_id, source=event.get("source"), title=event.get("session_title"),
-                         started=time.time())
+                         started=time.time(), pid=_pid(), can_wake=_bell_watched(data, folder))
         elif command == "session-end":
             forget(data, session_id)
+        elif command == WAKE:
+            said = wake(data, folder, session_id)
+            if said:
+                out = sys.stderr if stderr is None else stderr
+                out.write("".join(text.replace("\r", " ").replace("\n", " ") + "\n" for text in said))
+                out.flush()
+                return RUNG
         else:
             out = sys.stdout if stdout is None else stdout
             for payload in claim(data, folder, session_id):
@@ -310,7 +508,7 @@ def run(args, data, stdin=None, stdout=None):
                     except (OSError, ValueError):
                         pass
             try:
-                touch(data, folder, session_id, title=event.get("session_title"))
+                touch(data, folder, session_id, title=event.get("session_title"), pid=_pid(), spoken=_spoken(event))
             except OSError:
                 pass
     except BaseException:   # a hook never fails: whatever went wrong, the prompt goes through as typed

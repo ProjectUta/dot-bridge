@@ -139,9 +139,9 @@ Enter 1 or 2: ' 'グループチャットを退出しますか。それとも再
         if [[ -x $python ]] && "$python" -ISB -c pass >/dev/null 2>&1; then has_python=1; fi
     fi
     if [[ $mode != no-notify ]] && (( ! has_python )); then
-        die_local "venv 的 Python 无法运行：${python}。请先恢复基础 Python，在原安装目录重建 venv，再重新运行卸载脚本。若手动清理，请在各关联工作目录的 .claude/settings.local.json 中删除 hooks.SessionStart、hooks.UserPromptSubmit、hooks.SessionEnd 下调用本安装 $install_dir/main.py session-report、session-start、handoff-inbox、session-end 的命令条目。" \
-            "The venv Python cannot run · ${python}. Restore the base Python, rebuild the venv in the installation folder, then run the uninstaller again. To clean up by hand, delete the command entries under hooks.SessionStart, hooks.UserPromptSubmit and hooks.SessionEnd that call this installation's $install_dir/main.py session-report, session-start, handoff-inbox and session-end from .claude/settings.local.json in each linked work folder." \
-            "venv の Python を実行できません · ${python}。基になる Python を復元し、インストール先で venv を作り直してから、アンインストールスクリプトを再実行してください。手動で片付ける場合は、関連付けた各作業フォルダーの .claude/settings.local.json で、hooks.SessionStart、hooks.UserPromptSubmit、hooks.SessionEnd の下にあるこのインストールの $install_dir/main.py session-report、session-start、handoff-inbox、session-end を呼ぶコマンド項目を削除してください。"
+        die_local "venv 的 Python 无法运行：${python}。请先恢复基础 Python，在原安装目录重建 venv，再重新运行卸载脚本。若手动清理，请在各关联工作目录的 .claude/settings.local.json 中删除 hooks.SessionStart、hooks.UserPromptSubmit、hooks.SessionEnd、hooks.FileChanged 下调用本安装 $install_dir/main.py session-report、session-start、handoff-inbox、session-end、handoff-wake 的命令条目。" \
+            "The venv Python cannot run · ${python}. Restore the base Python, rebuild the venv in the installation folder, then run the uninstaller again. To clean up by hand, delete the command entries under hooks.SessionStart, hooks.UserPromptSubmit, hooks.SessionEnd and hooks.FileChanged that call this installation's $install_dir/main.py session-report, session-start, handoff-inbox, session-end and handoff-wake from .claude/settings.local.json in each linked work folder." \
+            "venv の Python を実行できません · ${python}。基になる Python を復元し、インストール先で venv を作り直してから、アンインストールスクリプトを再実行してください。手動で片付ける場合は、関連付けた各作業フォルダーの .claude/settings.local.json で、hooks.SessionStart、hooks.UserPromptSubmit、hooks.SessionEnd、hooks.FileChanged の下にあるこのインストールの $install_dir/main.py session-report、session-start、handoff-inbox、session-end、handoff-wake を呼ぶコマンド項目を削除してください。"
     fi
     # 旧版安装没有卸载通知和设置清理。设置清理可借用本脚本旁边（同一仓库）的新版；通知必须先更新安装。
     # 还不会按记录收回 BRIDGE_ME 的旧版（没有 claude-identity.json）也借用旁边的新版。
@@ -257,9 +257,9 @@ Enter 1 or 2: ' 'グループチャットの退出をプッシュできません
                 printf '%s\n' "$(install_text '警告：Claude 设置清理失败，请手动核对。' 'Warning: Claude settings cleanup failed. Check them by hand.' '警告：Claude 設定の片付けに失敗しました。手動で確認してください。')" >&2
             fi
         else
-            printf "$(install_text '警告：venv 的 Python 无法运行：%s。请手动删掉各关联工作目录的 .claude/settings.local.json 中 hooks.SessionStart、hooks.UserPromptSubmit、hooks.SessionEnd 下调用本安装 %s/main.py session-report、session-start、handoff-inbox、session-end 的命令条目。\n' \
-                "Warning: The venv Python cannot run · %s. Delete by hand the command entries under hooks.SessionStart, hooks.UserPromptSubmit and hooks.SessionEnd that call this installation's %s/main.py session-report, session-start, handoff-inbox and session-end from .claude/settings.local.json in each linked work folder.\n" \
-                '警告：venv の Python を実行できません · %s。関連付けた各作業フォルダーの .claude/settings.local.json で、hooks.SessionStart、hooks.UserPromptSubmit、hooks.SessionEnd の下にあるこのインストールの %s/main.py session-report、session-start、handoff-inbox、session-end を呼ぶコマンド項目を手動で削除してください。\n')" "$python" "$install_dir" >&2
+            printf "$(install_text '警告：venv 的 Python 无法运行：%s。请手动删掉各关联工作目录的 .claude/settings.local.json 中 hooks.SessionStart、hooks.UserPromptSubmit、hooks.SessionEnd、hooks.FileChanged 下调用本安装 %s/main.py session-report、session-start、handoff-inbox、session-end、handoff-wake 的命令条目。\n' \
+                "Warning: The venv Python cannot run · %s. Delete by hand the command entries under hooks.SessionStart, hooks.UserPromptSubmit, hooks.SessionEnd and hooks.FileChanged that call this installation's %s/main.py session-report, session-start, handoff-inbox, session-end and handoff-wake from .claude/settings.local.json in each linked work folder.\n" \
+                '警告：venv の Python を実行できません · %s。関連付けた各作業フォルダーの .claude/settings.local.json で、hooks.SessionStart、hooks.UserPromptSubmit、hooks.SessionEnd、hooks.FileChanged の下にあるこのインストールの %s/main.py session-report、session-start、handoff-inbox、session-end、handoff-wake を呼ぶコマンド項目を手動で削除してください。\n')" "$python" "$install_dir" >&2
             # BRIDGE_ME 也没收回。记录在 data 里，--remove-files 会把它一起删掉，所以先把内容打出来。
             local identity_records="$install_dir/data/claude-identity.json"
             if [[ -f $identity_records ]]; then

@@ -399,7 +399,7 @@ async function handToSession(name) {
   const record = `(() => { const r = __h.card(${card}) && __h.card(${card}).querySelector(".msg-handoff-text"); return r ? r.textContent : ""; })()`;
   await until(`${record}.startsWith("已交给正在运行的会话，等它下一次发话")`, "the card waiting for the session");
   const took = await api("test_prompt");
-  check(took.ok && took.said.includes("[Dot Bridge] 新交接单：请读 "), "the session took it on its prompt", took);
+  check(took.ok && took.said.includes("把一封群友的信交给你。请读交接单 "), "the session took it on its prompt", took);
   await pushed();
   const claimed = await until(`${record}.startsWith("已被会话领取（不一定是你发的那一句）") && ${record}`, "the card: picked up by a session");
   await shot(name.replace(/\W/g, "_") + "-6-claimed");

@@ -798,7 +798,7 @@ class TwoGroupTests(_Flow):
 
     SECOND = "example-org/second-chat"
 
-    def hand_both(self, target, second=SECOND, repos=(None,)):
+    def hand_both(self, target, second=SECOND, repos=(None,), hooks_on=False):
         work = {GROUP: self.work, second: _clone(self.folder / "work-second")}
         # A group beside the default one of GROUP's repository, or the default group of another repository.
         inside = dict(github=GROUP, subgroup="chat") if second == GROUP + "/chat" else dict(github=second)
@@ -814,7 +814,7 @@ class TwoGroupTests(_Flow):
             letters.append(dict(ref={"group": group, "filename": A, "blob": None},
                                 key=self.store.key(group, A, digit * 64), source="note"))
             groups.append(dict(group=group, label=group, workspace=str(work[group].resolve()),
-                               workspace_state="linked", reviewed_copy=str(self.folder)))
+                               workspace_state="linked", reviewed_copy=str(self.folder), running_hooks=hooks_on))
         plan = (letters, [], groups, self.api._target_view())
         with patch.object(webui.Api, "_handoff_plan", return_value=plan), \
                 patch.object(webui.Api, "_handoff_file", lambda api, repo, entry: (notes[entry["ref"]["group"]], None)):
@@ -829,6 +829,17 @@ class TwoGroupTests(_Flow):
         cwds = [call.args[1] for call in self.calls["launcher"].call_args_list]
         self.assertEqual(cwds, [work[GROUP].resolve(), work[self.SECOND].resolve()])
         self.assertEqual([r["outcome"] for r in result["results"]], ["started", "started"])
+
+    def test_each_group_goes_to_the_session_open_in_its_folder_or_to_a_new_one(self):
+        there = str(self.work.resolve())
+        row = dict(id="0" * 24, short="open-ses", title=None, can_wake=True, default=True)
+        with patch.object(handoff, "open_sessions", side_effect=lambda store, folder, **_: (
+                [dict(row)] if str(folder) == there else [])):
+            result, work, _ = self.hand_both("claude-cli", hooks_on=True)
+        self.assertEqual((result["mode"], [(r["outcome"], r["mode"], r["session"]) for r in result["results"]]),
+                         (None, [("queued_for_session", "running", {"short": "open-ses", "title": None}),
+                                 ("started", "new", None)]))
+        self.assertEqual([call.args[1] for call in self.calls["launcher"].call_args_list], [work[self.SECOND].resolve()])
 
     def test_the_groups_of_one_repository_go_on_the_clipboard_in_one_prompt(self):
         # Control for the next test: the default group and another group of its repository. The words are as ever.

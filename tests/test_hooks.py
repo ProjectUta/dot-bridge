@@ -1065,17 +1065,17 @@ class RunningHooksTests(HookFixture):
         self.assertEqual((result["session_hooks"], result["running_hooks"]), (True, False))
         self.assertEqual((self.commands(work), self.events(work)), (self.all_ours(work), ["SessionStart"]))
         self.assertIs(api.client_workdir_candidates(KEY)["running_hooks"], False)
-        # Positive control: one switch for all of them (as an older build had it) writes the three as well.
+        # Positive control: one switch for all of them (as an older build had it) writes the others as well.
         with patch.object(installer, "RUNNING", ()):
             api.client_link_workdir(KEY, str(work), True, True)
         self.assertEqual(self.commands(work), self.all_ours(work, running=True))
         api.client_link_workdir(KEY, str(work), True, None, False)
         self.assertEqual(self.commands(work), self.all_ours(work))
-        # The dialog's tick: the three in too; the card's tick off: only they go, the reminder and BRIDGE_ME stay.
+        # The dialog's tick: the four in too; the card's tick off: only they go, the reminder and BRIDGE_ME stay.
         result = api.client_link_workdir(KEY, str(work), True, None, True)
         self.assertEqual((result["session_hooks"], result["running_hooks"]), (True, True))
         self.assertEqual(self.commands(work), self.all_ours(work, running=True))
-        self.assertEqual(self.events(work), ["SessionEnd", "SessionStart", "UserPromptSubmit"])
+        self.assertEqual(self.events(work), ["FileChanged", "SessionEnd", "SessionStart", "UserPromptSubmit"])
         self.assertIs(api.client_workdir_candidates(KEY)["running_hooks"], True)
         self.assertEqual(self.status(work), "")
         result = api.client_link_workdir(KEY, str(work), True, None, False)
@@ -1116,7 +1116,7 @@ class RunningHooksTests(HookFixture):
             self.finish()
         self.assertEqual(self.commands(work), self.all_ours(work, running=True))
         # Where they are, in an older form (the PowerShell form where Git Bash is now, the unguarded sh form): written
-        # again in the current one, all three (and only once).
+        # again in the current one, all four (and only once).
         path = work / ".claude/settings.local.json"
         settings = read_json(path)
         old = {sub: {"type": "command", "command": installer._unguarded_command(self.root, work, sub)}
@@ -1291,7 +1291,7 @@ class FormFollowsShellTests(HookFixture):
                 self.assertTrue(hooks.startup(self.root, read_json(self.config), self.store.data))
         before = read_json(path)
         ours = [h for event in before["hooks"].values() for g in event for h in g["hooks"] if h.get("shell")]
-        self.assertEqual(len(ours), 4)   # the PowerShell form, naming its shell
+        self.assertEqual(len(ours), 5)   # the PowerShell form, naming its shell
         with patch.object(installer, "git_bash", return_value=Path("C:/Program Files/Git/bin/bash.exe")):
             self.assertEqual(_outdated(self.root, read_json(self.config)), [work])
             core._reform_hooks(self.store.data)   # Dot Bridge starts
@@ -1453,11 +1453,11 @@ class StartTests(HookFixture):
         self.assertEqual(sorted(self.own()), sorted((event, sub, installer.hook_command(self.root, self.wd, sub))
                                                     for event, subs in installer.HOOK_EVENTS for sub in subs))
 
-    def test_without_the_report_the_three_count_as_off_and_the_tick_writes_them_again(self):
+    def test_without_the_report_the_others_count_as_off_and_the_tick_writes_them_again(self):
         # Review S1 (round 4): the report taken out by hand, then the portable folder moved. The start leaves the
-        # three calling the old place (as above), so the working folder card and the handoff dialog say they are off
+        # others calling the old place (as above), so the working folder card and the handoff dialog say they are off
         # (positive control: the one taking handoffs in is still known as this installation's, all they looked at
-        # before), and the dialog's tick writes all four for where the folder is now, in place, none doubled.
+        # before), and the dialog's tick writes them all for where the folder is now, in place, none doubled.
         (self.root / "main.py").write_text("", "utf-8")
         api = self.api()
         self.assertTrue(api.client_link_workdir(KEY, str(self.wd), True, False)["ok"])
@@ -1556,16 +1556,17 @@ class StartTests(HookFixture):
         self.assertEqual(self.own(), [("SessionStart", installer.REPORT, installer.hook_command(self.root, self.wd))])
         self.assertEqual(sorted(read_json(self.path)["hooks"]), ["SessionStart"])
 
-    def test_a_missing_one_of_the_three_is_written_back_where_the_one_taking_handoffs_in_is(self):
+    def test_a_missing_one_of_them_is_written_back_where_the_one_taking_handoffs_in_is(self):
         # The SessionEnd hook taken out by hand, the one taking handoffs in kept: not as merging writes them (it
-        # puts the three back together), so the start writes them again, as upgrading would.
+        # puts the four back together), so the start writes them again, as upgrading would.
         self.api().client_link_workdir(KEY, str(self.wd), True, None, True)
         settings = read_json(self.path)
         del settings["hooks"]["SessionEnd"]
         write_json(self.path, settings)
         self.assertEqual(self.outdated(), [self.wd])
         self.start()
-        self.assertEqual(sorted(read_json(self.path)["hooks"]), ["SessionEnd", "SessionStart", "UserPromptSubmit"])
+        self.assertEqual(sorted(read_json(self.path)["hooks"]),
+                         ["FileChanged", "SessionEnd", "SessionStart", "UserPromptSubmit"])
         self.assertEqual(self.outdated(), [])
 
     def test_a_stray_hook_for_running_sessions_does_not_make_the_folder_outdated(self):

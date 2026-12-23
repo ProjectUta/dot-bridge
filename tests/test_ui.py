@@ -1115,7 +1115,7 @@ class ReviewTests(unittest.TestCase):
         binding = Mock(screens=[])  # macOS 分支读 webview.screens，替身要像真的一样是列表
         platforms = Mock()
         platforms.winforms.renderer = "edgechromium"
-        expected = {"select", "get_state", "send", "mark_read", "handoff_preview", "handoff_confirm",
+        expected = {"select", "get_state", "send", "mark_read", "handoff_preview", "handoff_confirm", "handoff_sessions",
                     "client_open_handoff_note", "client_set_device_handoff_folder", "set_handoff_default", "ignore",
                     "open_letter", "ack",
                     "mark_read_many", "client_retry_outbox", "client_cancel_outbox", "client_outbox_draft",
