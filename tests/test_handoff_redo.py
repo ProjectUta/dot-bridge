@@ -397,16 +397,20 @@ class HandoffFlowTests(_Flow):
 
 
 class TwoGroupTests(_Flow):
-    """A batch over two groups: each group's AI works in that group's folder, and the clipboard gets one prompt."""
+    """A batch over two groups: each group's AI works in that group's folder, and the clipboard gets one prompt for
+    each repository (T43)."""
 
     SECOND = "example-org/second-chat"
 
-    def hand_both(self, target):
-        work = {GROUP: self.work, self.SECOND: _clone(self.folder / "work-second")}
-        self.api._repos[self.SECOND] = dict(github=self.SECOND, branch="main", me="Wren", workdir=str(work[self.SECOND]),
-                                            path=str(self.folder / "second"), scope="bridge")
+    def hand_both(self, target, second=SECOND, repos=(None,)):
+        work = {GROUP: self.work, second: _clone(self.folder / "work-second")}
+        # A group beside the default one of GROUP's repository, or the default group of another repository.
+        inside = dict(github=GROUP, subgroup="chat") if second == GROUP + "/chat" else dict(github=second)
+        self.api._repos[second] = dict(inside, branch="main", me="Wren", workdir=str(work[second]),
+                                       path=str(self.folder / "second"), scope="bridge")
+        self.api._repos[GROUP] = dict(self.api._repos[GROUP], github=GROUP)
         letters, groups, notes = [], [], {}
-        for digit, group in (("1", GROUP), ("2", self.SECOND)):
+        for digit, group in (("1", GROUP), ("2", second)):
             folder = self.store.handoff_dir(group)
             folder.mkdir(parents=True, exist_ok=True)
             notes[group] = folder / (digit * 24 + ".md")
@@ -418,24 +422,50 @@ class TwoGroupTests(_Flow):
         plan = (letters, [], groups, self.api._target_view())
         with patch.object(webui.Api, "_handoff_plan", return_value=plan), \
                 patch.object(webui.Api, "_handoff_file", lambda api, repo, entry: (notes[entry["ref"]["group"]], None)):
-            preview = self.api.handoff_preview([letter["ref"] for letter in letters])
-            result = self.api.handoff_confirm(preview["token"], target)
-        self.assertTrue(result["ok"], result)
-        return result, work, notes
+            self.preview = self.api.handoff_preview([letter["ref"] for letter in letters])
+            results = [self.api.handoff_confirm(self.preview["token"], target, *(() if repo is None else (None, None, repo)))
+                       for repo in repos]
+        return (results[0] if len(results) == 1 else results), work, notes
 
     def test_each_group_works_in_its_own_folder(self):
         result, work, _ = self.hand_both("claude-cli")
+        self.assertTrue(result["ok"], result)
         cwds = [call.args[1] for call in self.calls["launcher"].call_args_list]
         self.assertEqual(cwds, [work[GROUP].resolve(), work[self.SECOND].resolve()])
         self.assertEqual([r["outcome"] for r in result["results"]], ["started", "started"])
 
-    def test_the_clipboard_gets_one_prompt_naming_every_group(self):
-        result, _, notes = self.hand_both("clipboard")
+    def test_the_groups_of_one_repository_go_on_the_clipboard_in_one_prompt(self):
+        # Control for the next test: the default group and another group of its repository. The words are as ever.
+        second = GROUP + "/chat"
+        result, _, notes = self.hand_both("clipboard", second)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(self.preview["clipboard"], [dict(repo=GROUP, groups=[GROUP, second])])
         prompt, = [call.args[0] for call in self.calls["copier"].call_args_list]   # one copy: none replaced
-        for note in notes.values():
-            self.assertIn(str(note.resolve()), prompt)
+        self.assertEqual(prompt, i18n.t("handoff_prompt_many", "zh", n=2, paths="\n".join(
+            "- " + str(note.resolve()) for note in notes.values())))
         self.assertEqual([r["outcome"] for r in result["results"]], ["clipboard", "clipboard"])
         self.assertEqual({r["outcome"] for rows in self.store.read()["handoffs"].values() for r in rows}, {"clipboard"})
+        self.assertEqual(self.api.handoff_confirm(self.preview["token"], "clipboard")["code"], "preview_changed")
+
+    def test_two_repositories_go_on_the_clipboard_one_at_a_time(self):
+        results, _, notes = self.hand_both("clipboard", repos=(None, "example-org/none", self.SECOND, GROUP))
+        self.assertEqual(self.preview["clipboard"], [dict(repo=GROUP, groups=[GROUP]),
+                                                     dict(repo=self.SECOND, groups=[self.SECOND])])
+        # Which one has to be said: nothing is copied, or recorded, for both at once or for one that is not there.
+        for refused in results[:2]:
+            self.assertEqual((refused["ok"], refused["error"]), (False, i18n.t("arg_invalid", "zh")))
+        copied = [call.args[0] for call in self.calls["copier"].call_args_list]
+        self.assertEqual(copied, [i18n.t("handoff_prompt", "zh", path=notes[group].resolve())
+                                  for group in (self.SECOND, GROUP)])
+        for group, result in zip((self.SECOND, GROUP), results[2:]):
+            self.assertEqual((result["ok"], [r["group"] for r in result["results"]], result["groups"]),
+                             (True, [group], [group]))
+        self.assertEqual([len(rows) for rows in self.store.read()["handoffs"].values()], [1, 1])
+
+    def test_a_repository_is_named_for_the_clipboard_only(self):
+        result, _, _ = self.hand_both("claude-cli", repos=(GROUP,))
+        self.assertEqual((result["ok"], result["error"]), (False, i18n.t("arg_invalid", "zh")))
+        self.calls["launcher"].assert_not_called()
 
 
 def shape(value):

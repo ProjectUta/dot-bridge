@@ -221,9 +221,8 @@ def resolve_config_value(value, root=None, *, strict=False):
     return (_root(root) / Path(os.path.expandvars(value)).expanduser()).resolve(strict=strict)
 
 
-def _folders(row, root):
-    return [resolve_config_value(row[field], root)
-            for field in ("path", "workdir") if isinstance(row.get(field), str) and row[field]]
+def _folders(row, root, fields=("path", "workdir")):
+    return [resolve_config_value(row[field], root) for field in fields if isinstance(row.get(field), str) and row[field]]
 
 
 def group_folders(config, root=None):
@@ -233,16 +232,38 @@ def group_folders(config, root=None):
     return tuple(folder for row in config.get("repos", ()) if isinstance(row, dict) for folder in _folders(row, root))
 
 
-def group_for_folder(config, folder, root=None):
-    """(group entry, None) for the one group a folder is (its clone or its working folder, resolved first: the
-    session report, run by the hooks with the folder they are written in, and send without --group); else
-    (None, "missing") or (None, "ambiguous"). A letter's group is found inside a clone: groups_holding."""
+def linked_groups(config, folder, root=None):
+    """The groups that work in folder (resolved first), a repository's default group before its others, those by name:
+    the groups it is linked to (workdir) and an old whole-repository group whose clone it is (path), as that clone is
+    the user's own. More than one only when they are groups of one repository (groupadmin.check_workdir). What a
+    folder may be linked to, the session report there and taking the hooks back (hooks.take_back) all go by this."""
     target = Path(folder).expanduser().resolve()
-    matches = [row for row in config["repos"] if isinstance(row, dict) and row.get("path")
-               and any(target == own for own in _folders(row, root))]
-    if len(matches) == 1:
-        return matches[0], None
-    return None, "ambiguous" if matches else "missing"
+    rows = [row for row in config["repos"] if isinstance(row, dict) and target in _folders(
+        row, root, ("workdir",) if row.get("scope", "repo") == "bridge" or row.get("subgroup") else ("path", "workdir"))]
+    return sorted(rows, key=lambda row: str(row.get("subgroup") or ""))
+
+
+def groups_for_folder(config, folder, root=None):
+    """(group entries, None) for the groups a folder is: those that work in it (linked_groups), or the one whose own
+    clone it is (the session report, run by the hooks with the folder they are written in, and send without --group);
+    else (None, "missing"), or (None, "ambiguous") when they are not different groups of one repository (config.json
+    written by hand): two repositories' groups are never in one report. A letter's group is found inside a clone:
+    groups_holding."""
+    target = Path(folder).expanduser().resolve()
+    rows = linked_groups(config, folder, root)
+    rows += [row for row in config["repos"] if isinstance(row, dict) and not any(row is other for other in rows)
+             and target in _folders(row, root, ("path",))]
+    rows = [row for row in rows if row.get("path")]
+    if len(rows) > 1:
+        from .groups import group_github
+        try:
+            different = {(group_github(row).casefold(), row.get("subgroup")) for row in rows}
+        except (AttributeError, TypeError, ValueError):
+            return None, "ambiguous"
+        repositories = {github for github, _ in different}
+        if len(different) != len(rows) or len(repositories) != 1 or "" in repositories:
+            return None, "ambiguous"
+    return (rows, None) if rows else (None, "missing")
 
 
 def groups_holding(repos, folder):

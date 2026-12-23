@@ -13,7 +13,8 @@
 
   // The codes that say it is the folder that was refused (groupadmin.WORKDIR_REFUSED; a test holds the two
   // together). Any other failure is not about the field, so it is said and the field is not marked.
-  var REFUSED = ["workdir_invalid", "workdir_overlap", "workdir_mismatch"];
+  var REFUSED = ["workdir_invalid", "workdir_overlap", "workdir_mismatch", "workdir_too_broad",
+    "workdir_repo_conflict", "workdir_me_conflict"];
 
   // Where a folder found on this device was found: the tip of its row.
   var FOUND_FROM = {

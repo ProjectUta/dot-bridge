@@ -131,14 +131,16 @@ class TwoMembersTests(BridgeAdminTests):
         row, = Api(read_json(self.b_config), self.b_store, config_path=self.b_config).drawer_data()["groups"]
         self.assertEqual((row["group_name"], row["renamed"]), ("讨论室", True))
         self.assertEqual(self.joined_notices(self.b_store)["zh"], ["carol 已加入群 讨论室", "dave 已加入群 我的叫法"])
-        # What an AI reads names the group by its key alone (control: the key is there), in each language.
+        # What an AI reads names the group by its key (control: the key is there), in each language, and never by a
+        # name of its GROUP.md; the name bob gave it himself is in the sections of the AI files.
         reports = self.reports(self.b_config, self.b_store)
         body, global_body, _ = hooks._bodies(self.b_config.parent, read_json(self.b_config), self.b_store.data, "zh")
         for text in (*reports.values(), body):
             self.assertIn(KEY, text)
         for name in NAMES:
             self.assertFalse([lang for lang, text in reports.items() if name in text], name)
-            self.assertNotIn(name, body + global_body)
+            for section in (body, global_body):
+                self.assertIs(name in section, name == "我的叫法", name)
         # 7. bob clears the rename: the group's own name is back, and nothing of it is left in config.json.
         self.assertEqual(api.set_group_label(KEY, ""), dict(ok=True, group=KEY, label="讨论室"))
         self.assertEqual(self.shown(self.b_config, self.b_store), (("讨论室",) * 3, "闲聊"))

@@ -159,16 +159,22 @@ def withdraw(data, name, why="withdrawn"):
     return True
 
 
-def withdraw_folder(data, folder=None):
+def withdraw_folder(data, folder=None, *, notes=None):
     """Take back at once whatever waits in the inbox for a session in folder (any folder when None: uninstalling), as
-    withdraw does ("off"): the folder no longer takes handoffs in. Returns the names this took back."""
+    withdraw does ("off"): the folder no longer takes handoffs in. notes: only with a handoff file in this folder of
+    the data folder (a group's: the folder goes on taking in those of the others). Returns the names this took back."""
     key = None if folder is None else folder_key(folder)
     try:
         names = sorted(os.listdir(inbox_dir(data)))
     except OSError:
         return set()
     return {name for name in names if NAME.fullmatch(name) and (key is None or NAME.fullmatch(name)[1] == key)
-            and withdraw(data, name, "off")}
+            and (notes is None or _with_note(data, name, notes)) and withdraw(data, name, "off")}
+
+
+def _with_note(data, name, notes):
+    inside = (read(os.path.join(inbox_dir(data), name)) or {}).get("note_in_data")
+    return isinstance(inside, str) and inside.startswith(notes + "/")
 
 
 def _row(data, session_id):

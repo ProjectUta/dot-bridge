@@ -191,7 +191,7 @@ def _command(name, token):
     return _invocation(name, "--id", token)
 
 
-def send_steps(repo, lang, filename=None):
+def send_steps(repo, lang, filename=None, *, card=True):
     from .parser import valid_filename
     group = group_key(repo)
     target = filename if filename and valid_filename(filename) else "FILENAME"
@@ -203,7 +203,7 @@ def send_steps(repo, lang, filename=None):
                   _invocation("send-status", "TASK_ID")])
     if filename:
         return lines[0] + "\n\n    " + "\n    ".join(lines[1:])
-    return "\n".join(lines + [card_instructions(lang)])
+    return "\n".join(lines + ([card_instructions(lang)] if card else []))
 
 
 def verification_steps(repo, lang, token="HANDOFF_ID"):
@@ -462,14 +462,15 @@ def save_default(config, data, target, *, available=None):
         backends.remove_setting(data, "handoff_target")
 
 
-def _usable_folder(value, data):
+def _usable_folder(value, data, repo=None):
     """The folder config.json or the settings name, when a session may work there: what groupadmin.check_workdir
-    takes without Git, so what may be linked may be handed over in; nothing in or around Dot Bridge's data."""
+    takes without Git (for the group repo), so what may be linked may be handed over in; nothing in or around Dot
+    Bridge's data."""
     if not isinstance(value, str) or not value.strip() or not value.isprintable():
         return None
     from .groupadmin import check_workdir
     try:
-        path = check_workdir(resolve_config_value(value, ROOT, strict=True), offline=True)
+        path = check_workdir(resolve_config_value(value, ROOT, strict=True), offline=True, entry=repo)
     except (OSError, RuntimeError, ValueError):
         return None
     own = Path(data).resolve()
@@ -491,9 +492,10 @@ def workspace_view(repo, data, settings=None):
         value = None
     if not value:
         return None, "missing"
-    folder = _usable_folder(value, data)
-    if folder is not None and repo.get("kind") != "devices" and not (folder / ".git").exists():
-        folder = None   # a working folder is a Git clone of the group's repository (groupadmin.check_workdir)
+    folder = _usable_folder(value, data, repo)
+    if (folder is not None and repo.get("kind") != "devices" and not repo.get("subgroup")
+            and not (folder / ".git").exists()):
+        folder = None   # a default group's working folder is a Git clone of its repository (groupadmin.check_workdir)
     return (folder, "linked") if folder is not None else (None, "invalid")
 
 
@@ -685,8 +687,8 @@ def open_handoff(repo, path, target, *, config=None, data, workspace=None, avail
 
 
 def copy_prompt(paths, *, data, copier=None):
-    """Put one handoff prompt on the clipboard for these handoff files (several groups: one prompt names them all,
-    as a second copy would replace the first). Returns an outcome like open_handoff."""
+    """Put one handoff prompt on the clipboard for these handoff files (several groups, of one repository: one prompt
+    names them all, as a second copy would replace the first). Returns an outcome like open_handoff."""
     data = Path(data)
     lang = i18n.current(data)
     try:
@@ -750,16 +752,18 @@ def withdraw(data, state, keys, now=None):
     return bool(gone)
 
 
-def withdraw_folder(store, folder, now=None):
+def withdraw_folder(store, folder, now=None, *, group=None):
     """What waits for a running session in a working folder, taken back at once once the folder no longer takes it in
     (unlinked, changed, its hooks turned off, the group left or removed; uninstalling does the same: install_snapshot):
     no session there takes it in after that, nor later should the hooks come back. Its records are unclaimed, code
     withdrawn_folder, with no notice (the user's own doing): the letters wait to go again, the card says why, and
     they are put back (state.put_back), as the others of a handoff file withdraw takes back: the user handed them off
     and knows of them, so they make the tray blink no more than they did, nor come up as new. Never raises (a record
-    not written now is settled by settle_sessions, as the uninstaller's are). Returns how many it took back."""
+    not written now is settled by settle_sessions, as the uninstaller's are). group: only this group no longer works
+    there, others do, so only what waits with its handoff files (Store.handoff_dir). Returns how many it took back."""
     try:
-        gone = session_inbox.withdraw_folder(store.data, folder)
+        notes = None if group is None else f"{HANDOFF}/{store.handoff_dir(group).name}"
+        gone = session_inbox.withdraw_folder(store.data, folder, notes=notes)
         if gone:
             now = time.time() if now is None else now
             with store.edit() as state:

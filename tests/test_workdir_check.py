@@ -17,7 +17,8 @@ from tests.test_workdir_link import WorkdirFixture
 
 ROOT = Path(__file__).resolve().parents[1]
 LANGS = ("zh", "en", "ja")
-FOLDER_CODES = {"workdir_invalid", "workdir_overlap", "workdir_mismatch"}
+FOLDER_CODES = {"workdir_invalid", "workdir_overlap", "workdir_mismatch", "workdir_too_broad",
+                "workdir_repo_conflict", "workdir_me_conflict"}
 SENTENCES = [words for _, words in groupadmin.WORKDIR_REFUSED.values()]
 
 

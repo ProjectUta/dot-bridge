@@ -345,14 +345,15 @@ def _repo_arg(args):
 
 
 def _report_project(path, config):
-    """返回唯一匹配的登记项或固定错误文案。只用标准库（swall.locations 也只用标准库），首行输出前就能确定范围。"""
+    """返回这个文件夹的全部登记项（同一个仓库的群，默认群在前）或固定错误文案。首行输出前就能确定范围：只用标准库
+    （swall.locations 也是；一个文件夹有几个群时加上 swall.groups）。"""
     try:
         if path is not None:
             from swall import locations
             # 托管克隆和关联工作目录都可以启动会话，同一登记项只算一次。
-            repo, why = locations.group_for_folder(config, path, ROOT)
-            if repo is not None:
-                return repo, None
+            repos, why = locations.groups_for_folder(config, path, ROOT)
+            if repos is not None:
+                return repos, None
             if why == "ambiguous":
                 return None, "该仓库路径对应多个登记项目"
     except REPORT_ERRORS:
@@ -433,9 +434,31 @@ def _unchecked_line(repo, data):
         return None
 
 
+def _folder_report(config, repos, path, store, gh_runner):
+    """一个文件夹挂着几个群、或挂着子群时的会话报告：每个群一段（scan.group_report），一个群出错不影响别的群；
+    各群都一样的设备交接步骤只在最后写一次。"""
+    from swall import i18n
+    from swall.groupadmin import borrowed
+    from swall.groups import group_github
+    from swall.handoff import card_instructions
+    from swall.scan import group_head, group_report
+    # 默认群关联的只能是本仓的克隆：它也在这里时就不是别的项目的文件夹。
+    elsewhere = bool(repos[0].get("subgroup")) and borrowed(path, group_github(repos[0]))
+    for repo in repos:
+        try:
+            _say(group_report(config, repo, store, borrowed=elsewhere, gh_runner=gh_runner))
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:   # 同 main() 的 except
+            _say(f"{group_head(repo)} 会话报告出错：{_report_error(e)}")
+            if elsewhere:
+                _say("[bridge] " + i18n.t("session_borrowed", i18n.current(store.data)))
+            if getattr(e, "warning_banner", None):
+                _say("[bridge] " + e.warning_banner)
+    _say("[bridge] " + card_instructions(i18n.current(store.data)))
+
+
 def session_report_command(args, *, data, config=None, store=None, gh_runner=None):
-    """会话开头的报告：先认出 --repo 是哪个项目，只用 swall.health、swall.verdict 和 data/ 算出并打印安全墙那一行
-    （以及托盘、暂停那几行；只说这个项目和本体），再跑原来的报告，最后补充拉取失败提示。
+    """会话开头的报告：先认出 --repo 是哪个项目（一个文件夹可以挂同一个仓库的几个群），只用 swall.health、swall.verdict
+    和 data/ 算出并打印安全墙那一行（以及托盘、暂停那几行；只说这个项目和本体），再跑原来的报告，最后补充拉取失败提示。
 
     所有输出都在 stdout，一律以 0 退出：Claude Code 只在钩子以 0 退出时把 stdout 交给 AI，正是本体坏了的
     时候 AI 最需要看到这些。安全墙那几行一行一行先出去（首行最先：后面的行编码不了、整个进程被杀，它也已经在了）。
@@ -449,19 +472,21 @@ def session_report_command(args, *, data, config=None, store=None, gh_runner=Non
         except REPORT_ERRORS as e:
             config_error = _report_error(e)
     project = _report_project(_repo_arg(args), config)
-    repo, _ = project
-    scope = ""
-    if repo:
+    repos = project[0] or []
+    scope = []
+    if repos:
         try:
             from swall.groups import group_key, normalize
-            if from_disk:
-                normalize(repo)   # 和 validate_config 一样从 github 或旧 name 推导群键
-            scope = group_key(repo)
+            for repo in repos:
+                if from_disk:
+                    normalize(repo)   # 和 validate_config 一样从 github 或旧 name 推导群键
+                scope.append(group_key(repo))
         except REPORT_ERRORS as e:
+            scope = []
             config_error = _report_error(e)
     try:
         from swall import health, verdict
-        lines = verdict.report_lines(data, health.now(), repo=scope, display_repo=_display_name(scope))
+        lines = verdict.report_lines(data, health.now(), repo=scope, display_repo=[_display_name(k) for k in scope])
         if not (isinstance(lines, list) and lines and isinstance(lines[0], str)
                 and lines[0].startswith("[bridge] 安全墙")):
             raise ValueError("状态行无效")
@@ -495,7 +520,7 @@ def session_report_command(args, *, data, config=None, store=None, gh_runner=Non
             rest.extend(help_text.getvalue().splitlines())
     except REPORT_ERRORS as e:
         rest.append(f"[bridge] 会话报告出错：{_report_error(e)}")
-    checked_repo = None
+    checked_repos = []
     if parsed and config_error:
         rest.append(f"[bridge] 会话报告出错：{config_error}")
     elif parsed:
@@ -504,23 +529,23 @@ def session_report_command(args, *, data, config=None, store=None, gh_runner=Non
             with contextlib.redirect_stdout(out):   # 收下来，按行进预算
                 if from_disk:
                     validate_config(config)
-                checked_repo = repo
+                checked_repos = repos
                 main(args, config=config, store=store, gh_runner=gh_runner, report_project=project)
         except REPORT_ERRORS as e:   # main() 处理不了的（例如 swall/scan.py 坏了，或者导入时就退出）
             failed = f"[bridge] 会话报告出错：{_report_error(e)}"
         rest += out.getvalue().splitlines()
         if failed:
             rest.append(failed)
-    line = None
+    last = {}   # 每个群最多一行，几个群说的是同一句时只说一次
     try:
-        if checked_repo is not None:
-            line = _unchecked_line(checked_repo, data)
+        for repo in checked_repos:
+            line = _unchecked_line(repo, data)
             if line:
-                line = _diagnostic(line)
+                last[_diagnostic(line)] = True
     except REPORT_ERRORS:
         pass
     costs = [len(_as_printed(row)) + len(os.linesep) for row in rest]
-    room = REPORT_MAX - used - (len(_as_printed(line)) + len(os.linesep) if line else 0)
+    room = REPORT_MAX - used - sum(len(_as_printed(line)) + len(os.linesep) for line in last)
     if sum(costs) > room:
         room -= len(_as_printed(REPORT_CUT.format(n=sum(costs)))) + len(os.linesep)
         kept = 0
@@ -528,10 +553,8 @@ def session_report_command(args, *, data, config=None, store=None, gh_runner=Non
             room -= costs[kept]
             kept += 1
         rest = rest[:kept] + [REPORT_CUT.format(n=len("\n".join(rest[kept:])))]
-    for row in rest:
+    for row in [*rest, *last]:
         _say(row)
-    if line:
-        _say(line)
     return 0
 
 
@@ -713,7 +736,8 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
             from swall import sendcli
             cwd_repo = None
             if args.command == "send" and args.group is None and args.confirm is None and args.device is None:
-                cwd_repo, _ = _report_project(Path.cwd(), config)
+                here, _ = _report_project(Path.cwd(), config)
+                cwd_repo = here[0] if here and len(here) == 1 else None   # 挂着几个群时由 --group 选
             return sendcli.run(args, config, store, config_path, cwd_repo, gh_runner)
         if args.command == "set-backend":
             from swall import backends, i18n
@@ -864,12 +888,15 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
                     _say(i18n.t("scan_closed", i18n.current(store.data), n=len(pending_keys(store.read()))))
             return int(bool(errors))
         elif args.command == "session-report":
-            repo, error = report_project or _report_project(args.repo, config)
+            repos, error = report_project or _report_project(args.repo, config)
             if error:
                 _say(f"[bridge] 会话报告出错：{error}")
                 return 0
             try:
-                _say(session_report(config, repo, store, gh_runner=gh_runner))
+                if len(repos) == 1 and not repos[0].get("subgroup"):
+                    _say(session_report(config, repos[0], store, gh_runner=gh_runner))
+                else:
+                    _folder_report(config, repos, args.repo, store, gh_runner)
             finally:
                 hint = _setup_hint(store.data, config)
                 if hint:

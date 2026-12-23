@@ -826,7 +826,7 @@ class GroupAdminTests(GroupAdminFixture):
         self.assertFalse(unlinked["project_folder"]["linked"])
         self.assertFalse(path.exists())
         self.assertNotIn(b"/CLAUDE.local.md", exclude.read_bytes())
-        self.assertIn(json.dumps({KEY: None}).encode(), global_file.read_bytes())
+        self.assertIn(json.dumps({KEY: dict(workdir=None)}).encode(), global_file.read_bytes())
         for args in ((KEY, str(self.work.repo), 1), ("unknown", str(self.work.repo), True), (KEY, None, True),
                      (KEY, str(self.work.repo), True, "on")):
             self.assertFalse(api.client_link_workdir(*args)["ok"])

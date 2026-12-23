@@ -5,7 +5,8 @@
  * is preselected for a saved target this device no longer has. Handing off is not marking as read: the letter
  * stays where it is and can go again, elsewhere. A group letter can also go to a Claude Code session already
  * running in its working folder (the next one to speak there, or one chosen): only where the user ticked the hooks
- * that take it in. Linking a folder from here offers the working folder card's reminder tick.
+ * that take it in. Linking a folder from here offers the working folder card's reminder tick. Copied for letters
+ * of several repositories, each repository's prompt has its own button: they never go into one session together.
  * Every text from the backend (titles, labels, folders, errors) is put on the page with textContent only. */
 (function () {
   "use strict";
@@ -316,6 +317,11 @@
     var modeSelect = null;
     var sessionSelect = null;
     var modeRow = null;
+    var copied = {};
+    var copyRows = {};
+    var copiesEl = el("div", "device-dialog-field handoff-copies is-hidden-el");
+    var copyErrEl = el("div", "device-dialog-error is-hidden-el");
+    copyErrEl.setAttribute("role", "alert");
     var runningEl = el("div", "device-dialog-field handoff-running is-hidden-el");
     var lettersEl = el("div", "device-dialog-hint");
     var blockedEl = el("div", "device-dialog-hint");
@@ -323,9 +329,12 @@
     var errEl = el("div", "device-dialog-error is-hidden-el");
     errEl.setAttribute("role", "alert");
 
-    function showError(text) {
-      errEl.textContent = text || "";
-      errEl.classList.toggle("is-hidden-el", !text);
+    // copying: said right under the copy rows, as the dialog's own line may be below what is in sight.
+    function showError(text, copying) {
+      [[errEl, copying ? "" : text], [copyErrEl, copying ? text : ""]].forEach(function (line) {
+        line[0].textContent = line[1] || "";
+        line[0].classList.toggle("is-hidden-el", !line[1]);
+      });
     }
 
     // "running" when the chosen target can go to a running session and that is chosen; else the target's own mode.
@@ -333,9 +342,15 @@
       return modeSelect && canRun(picker && picker.option()) && modeSelect.value === "running" ? "running" : null;
     }
 
+    // The clipboard holds one repository's prompt at a time: with several, each is copied with its own button.
+    function copiesByRepo() {
+      var chosen = picker && picker.option();
+      return Boolean(chosen && chosen.kind === "clipboard" && (preview.clipboard || []).length > 1);
+    }
+
     function canConfirm() {
       var chosen = picker && picker.option();
-      if (!chosen || !preview.letters.length) return false;
+      if (!chosen || !preview.letters.length || copiesByRepo()) return false;
       if (chosenMode() === "running") {
         return preview.groups.every(function (g) { return g.workspace_state === "linked" && g.running_hooks; });
       }
@@ -424,6 +439,72 @@
 
     var modal = null;
 
+    // The rows are there from the start where there are several repositories (unseen until the clipboard is chosen),
+    // each with room for "copied": choosing and copying move nothing.
+    function paintCopies() {
+      var parts = (preview.clipboard || []).length > 1 ? preview.clipboard : [];
+      copiesEl.classList.toggle("is-hidden-el", !parts.length);
+      copiesEl.classList.toggle("is-unseen", !copiesByRepo());
+      if (Object.keys(copyRows).join() !== parts.map(function (part) { return part.repo; }).join()) {
+        while (copiesEl.firstChild) copiesEl.removeChild(copiesEl.firstChild);
+        copyRows = {};
+        copiesEl.appendChild(el("div", "device-dialog-hint", T("handoff.copy_hint")));
+        parts.forEach(function (part) {
+          var row = el("div", "device-handoff-row handoff-copy-row");
+          row.title = part.repo;
+          var mark = el("span", "device-dialog-hint handoff-copied", T("handoff.copy_done"));
+          var btn = el("button", "btn-soft", T("handoff.copy_btn"));
+          btn.type = "button";
+          btn.addEventListener("click", function () { copyOne(part.repo); });
+          row.appendChild(el("span", "device-dialog-label", preview.groups.filter(function (g) {
+            return part.groups.indexOf(g.group) !== -1;
+          }).map(function (g) { return g.label; }).join(" · ")));
+          row.appendChild(mark);
+          row.appendChild(btn);
+          copiesEl.appendChild(row);
+          copyRows[part.repo] = { mark: mark, btn: btn };
+        });
+        copiesEl.appendChild(copyErrEl);
+      }
+      Object.keys(copyRows).forEach(function (repo) {
+        copyRows[repo].mark.classList.toggle("is-unseen", !copied[repo]);
+      });
+    }
+
+    // One repository's prompt on the clipboard. The dialog stays for the others and closes after the last one (whose
+    // toast tells of that one alone: what did not go of the one before it is said here).
+    function copyOne(repo) {
+      if (!modal || modal.isBusy() || !copiesByRepo()) return;
+      showError("");
+      copied[repo] = false;
+      paintCopies();
+      picker.select.disabled = true;
+      modal.setBusy(true);
+      Promise.resolve(window.DotBridgeData.handoffConfirm(preview.token, picker.value(), null, null, repo)).catch(function () {
+        return null;
+      }).then(function (res) {
+        attempted = true;
+        if (!modal.isOpen()) {
+          if (typeof opts.onSettled === "function") opts.onSettled();
+          return;
+        }
+        picker.select.disabled = false;
+        modal.setBusy(false);
+        if (modal.confirmBtn) modal.confirmBtn.disabled = !canConfirm();
+        copied[repo] = Boolean(res && res.ok);
+        paintCopies();
+        if (copied[repo] && preview.clipboard.every(function (part) { return copied[part.repo]; })) {
+          modal.close();
+          if (typeof opts.onDone === "function") opts.onDone(res);
+          return;
+        }
+        var whole = copied[repo] && !(res.results || []).some(function (row) { return row.outcome === "failed"; });
+        if (!whole) showError(outcomeText(res), true);
+        // The letters previewed again: a handoff file made anew for this copy changed what the token stands for.
+        if (copied[repo] || res && res.code === "preview_changed") reload(!whole);
+      });
+    }
+
     function paint() {
       var letters = preview.letters || [];
       lettersEl.textContent = letters.length === 1 ? letters[0].title
@@ -468,6 +549,7 @@
         }));
       });
       paintMode();
+      paintCopies();
       if (modal && modal.confirmBtn) modal.confirmBtn.disabled = !canConfirm();
     }
 
@@ -481,7 +563,7 @@
         if (!modal.isOpen()) return;
         modal.setBusy(false, T("handoff.confirm_btn"));
         if (!next || next.ok === false) {
-          showError((next && next.error) || T("handoff.failed"));
+          showError((next && next.error) || T("handoff.failed"), copiesByRepo());
           if (modal.confirmBtn) modal.confirmBtn.disabled = !canConfirm();
           return;
         }
@@ -492,7 +574,7 @@
       }).catch(function () {
         if (!modal.isOpen()) return;
         modal.setBusy(false, T("handoff.confirm_btn"));
-        showError(T("handoff.failed"));
+        showError(T("handoff.failed"), copiesByRepo());
         if (modal.confirmBtn) modal.confirmBtn.disabled = !canConfirm();
       });
     }
@@ -507,6 +589,7 @@
         picker.select.addEventListener("change", function () {
           showError("");
           paintMode();
+          paintCopies();
           if (api.confirmBtn) api.confirmBtn.disabled = !canConfirm();
         });
         if ((preview.targets.options || []).some(canRun)) {
@@ -532,7 +615,11 @@
         body.appendChild(picker.hint);
         body.appendChild(picker.missing);
         if (modeRow) body.appendChild(modeRow);
-        body.appendChild(runningEl);
+        // With several repositories, the copy rows and what a running session needs, never seen together, share a place.
+        var ways = (preview.clipboard || []).length > 1 ? el("div", "handoff-ways") : body;
+        if (ways !== body) body.appendChild(ways);
+        ways.appendChild(copiesEl);
+        ways.appendChild(runningEl);
         body.appendChild(foldersEl);
         body.appendChild(errEl);
         api.dialog.addEventListener("keydown", function (ev) {

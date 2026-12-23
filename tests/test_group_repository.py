@@ -93,7 +93,13 @@ class RepositoryIsNotAGroupTests(unittest.TestCase):
             linked = {"repos": [dict(SIDE, workdir=str(folder / "one")), dict(old, workdir=str(folder / "two"))]}
             with patch.object(projects, "origin", return_value=OTHER):
                 projects.groups(store, linked)
-            self.assertEqual({row["name"]: row["repo"] for row in projects.listing(store)}, {"one": KEY, "two": OTHER})
+            # The folder of a group beside a repository's default one may be any project's: its own origin names it.
+            self.assertEqual({row["name"]: row["repo"] for row in projects.listing(store)}, {"one": OTHER, "two": OTHER})
+            linked["repos"].append(dict(key=KEY, github=KEY, scope="bridge", workdir=str(folder / "three")))
+            with patch.object(projects, "origin", return_value=OTHER):
+                projects.groups(store, linked)
+            self.assertEqual({row["name"]: row["repo"] for row in projects.listing(store)},
+                             {"one": OTHER, "two": OTHER, "three": KEY})
 
     def test_what_is_asked_of_github_names_the_repository(self):
         self.assertRaises(ValueError, groupadmin.parse_link, group_key(SIDE))   # a key taken for a link is refused

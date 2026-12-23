@@ -184,15 +184,15 @@ class ConfigTests(Fixture):
                             dict(key="o/d", path="d", workdir="shared")]}
         for folder, key in (("a", "o/a"), ("a-work", "o/a"), ("b", "o/b"), ("a-work/..", None)):
             with self.subTest(folder=folder):
-                repo, why = locations.group_for_folder(config, self.root / folder, self.root)
-                self.assertEqual((repo or {}).get("key"), key)
+                repos, why = locations.groups_for_folder(config, self.root / folder, self.root)
+                self.assertEqual([repo["key"] for repo in repos or ()], [key] if key else [])
                 self.assertEqual(why, None if key else "missing")
-        self.assertEqual(locations.group_for_folder(config, self.root / "shared", self.root), (None, "ambiguous"))
+        self.assertEqual(locations.groups_for_folder(config, self.root / "shared", self.root), (None, "ambiguous"))
         self.assertEqual(set(locations.group_folders(config, self.root)),
                          {self.root / n for n in ("a", "a-work", "b", "c", "d", "shared")})
         # The session report finds it the same way, and says what it cannot.
         with patch.object(main, "ROOT", self.root):
-            self.assertEqual(main._report_project(str(self.root / "a-work"), config)[0]["key"], "o/a")
+            self.assertEqual([r["key"] for r in main._report_project(str(self.root / "a-work"), config)[0]], ["o/a"])
             self.assertEqual(main._report_project(str(self.root / "shared"), config),
                              (None, "该仓库路径对应多个登记项目"))
             self.assertEqual(main._report_project(str(self.root), config), (None, "该仓库路径未在 config.json 中配置"))

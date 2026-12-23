@@ -129,9 +129,10 @@ def create_bridge(path, store, link, *, platform=None, agents_line=None, branch=
     dest, reuse = admin.clone_destination(store, key, clone_dir, github=github)
     if workdir is None:
         workdir = saved.get("workdir")
-    folder = admin.check_folders(store, config["repos"], github, dest, workdir)
+    folder = admin.check_folders(store, config["repos"], dict(key=key, github=github, me=me), dest, workdir)
     if folder:   # what register_clone writes into it, checked first (a settings file that cannot be merged)
-        admin._link_hooks(locations.root_of_config(path), folder, me, key, admin.hooks.wanted(config, store.data), None,
+        install = locations.root_of_config(path)
+        admin._link_hooks(install, folder, me, key, admin.hooks.wanted_in(install, config, store.data, folder), None,
                           preview=True)
     with admin.clone_stage(store, key, dest, not saved or reuse) as tmp:
         git = admin._clone(tmp, github, branch)
@@ -214,9 +215,10 @@ def create_subgroup(path, store, link, group, *, platform=None, branch=None, wor
     dest, reuse = admin.clone_destination(store, key, clone_dir, github=github)
     if workdir is None:
         workdir = saved.get("workdir")
-    folder = admin.check_folders(store, config["repos"], github, dest, workdir)
+    folder = admin.check_folders(store, config["repos"], dict(entry, me=me), dest, workdir)
     if folder:
-        admin._link_hooks(locations.root_of_config(path), folder, me, key, admin.hooks.wanted(config, store.data), None,
+        install = locations.root_of_config(path)
+        admin._link_hooks(install, folder, me, key, admin.hooks.wanted_in(install, config, store.data, folder), None,
                           preview=True)
     with admin.clone_stage(store, key, dest, not saved or reuse) as tmp:
         git = admin._clone_group(tmp, github, branch, root)

@@ -982,11 +982,11 @@ class ScopeTests(RepositoryFixture):
                 checked = json.loads(json.dumps(config))
                 tool.validate_config(checked)   # main() 按展开后的路径选项目
                 self.assertEqual([r["name"] for r in checked["repos"] if Path(r["path"]).resolve() == real], [ALPHA])
-                self.assertEqual(tool._report_project(str(real), config), (config["repos"][0], None))
+                self.assertEqual(tool._report_project(str(real), config), ([config["repos"][0]], None))
         # --repo 也先 resolve 再比：绕一圈的写法照样认出
         detour = str(self.writer.repo / ".." / self.reader.repo.name)
         self.assertNotEqual(detour, str(real))   # 正对照
-        self.assertEqual(tool._report_project(detour, self.config), (self.alpha, None))
+        self.assertEqual(tool._report_project(detour, self.config), ([self.alpha], None))
 
     def test_sc19_the_repo_option_is_read_the_way_main_reads_it(self):
         self.put(two_projects(health.now(), alpha=dict(cls="auth", count=health.K_REPO, seen=200, text="denied")))
