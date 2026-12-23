@@ -503,7 +503,7 @@ def _hand_off(config, store, repo, plan, item):
         projects.follow(store, item["from"], folder=folder)
         with store.edit() as state:
             state.setdefault("card_workspaces", {})[project["repo"].casefold()] = folder
-        from . import hooks   # its CLAUDE.local.md, when the user has turned it on
+        from . import hooks   # its CLAUDE.local.md, unless the user turned it off
         hooks.reconcile(locations.root_of_data(store.data), config, store.data, add=[folder])
     if "host" in plan:
         outcome = handoff.ask_api(config, store, item, target, handoff.api_payload(store, item, plan))

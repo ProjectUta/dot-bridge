@@ -15,7 +15,9 @@ class ClientApiTests(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.store = Store(Path(temp.name))
+        # As an installation has it: what is written beside the data folder stays in this test's folder.
+        self.store = Store(Path(temp.name) / "data")
+        self.store.data.mkdir()
         self.config = {"repos": [{"name": "chat", "me": "Me", "path": temp.name}]}
         self.api = webui.Api(self.config, self.store)
 

@@ -1,5 +1,6 @@
 """Windows upgrade simulations. Redirect every external integration to fixtures."""
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -185,14 +186,24 @@ class UpgradeTests(unittest.TestCase):
         from swall import hooks
         old = self.root / "venv/Scripts/python.exe"
         current = self.root / "runtime/cpython/python.exe"
-        block = "user\n" + hooks.BEGIN + "\n& '" + str(old) + "' -I 'main.py'\n" + hooks.END + "\n"
+
+        def block(root):
+            # A section as the older version wrote it, its commands with the venv's Python of the installation at root.
+            text = hooks.render({}, "en")
+            python, script = re.search(r"& '([^']+)' -I '([^']+)' ", text).groups()
+            return "user\n" + text.replace(script, str(root / "main.py")).replace(python, str(root / "venv/Scripts/python.exe"))
+
         targets = hooks.targets()
         for path in targets.values():
             path.parent.mkdir(exist_ok=True)
-            path.write_bytes(block.encode())
-        # Another installation's section (not in this one's records) is left alone.
+            path.write_bytes(block(self.root).encode())
+        # The section of another installation, still there, is left alone.
+        (self.root / "config.json").write_text(json.dumps({"repos": [GROUP]}))   # something to say
+        elsewhere = self.home / "Other Install"
+        elsewhere.mkdir()
+        (elsewhere / "main.py").touch()
         foreign = targets["Codex CLI"]
-        other = block.replace(str(self.root), str(self.home))
+        other = block(elsewhere)
         foreign.write_bytes(other.encode())
         # The sections an older version of this installation wrote, as it recorded them.
         (self.root / "data/global_rules.json").write_text(json.dumps(
@@ -204,10 +215,13 @@ class UpgradeTests(unittest.TestCase):
         result = migration.upgrade(self.root)
         self.assertFalse(result["pending"], result)
         self.assertEqual(foreign.read_bytes(), other.encode())
-        # The global files are written only once the user turns them on in this version: the older version's
-        # sections come out, the user's own text stays, and its records are folded into this one's.
+        # The older version's own sections are written again to run the bundled Python, the user's own text stays,
+        # and its records are folded into this one's.
         for tool in ("Claude Code", "Antigravity"):
-            self.assertEqual(targets[tool].read_bytes(), b"user\n")
+            text = targets[tool].read_bytes().decode()
+            self.assertTrue(text.startswith("user\n" + hooks.BEGIN), text)
+            self.assertEqual(text.count(hooks.BEGIN), 1)
+            self.assertNotIn(str(old), text)
         self.assertFalse((self.root / "data/global_rules.json").exists())
         entries = json.loads(settings.read_bytes())["hooks"]["SessionStart"][0]["hooks"]
         self.assertEqual(entries[0]["command"], installer.hook_command(self.root, self.home))

@@ -344,9 +344,9 @@ class ClientApi(SetupApi):
         shown = self._global_preview()
         return dict(ok=True, language=lang, languages=[dict(id=k, label=v) for k, v in i18n.LANGS.items()],
                     handoff_targets=self._target_view(fresh=True, settings=settings),
-                    # Both off unless the user turned them on: CLAUDE.local.md in the linked working folders, and
-                    # the section in the global AI files (turned on only with global_confirm, after the window showed
-                    # global_instructions_preview: which files get what).
+                    # Both on unless the user turned them off: CLAUDE.local.md in the linked working folders, and the
+                    # section in the global AI files (turned on again only with global_confirm, after the window
+                    # showed global_instructions_preview: which files get what).
                     project_instructions=prefs.value(settings, "project_instructions"),
                     global_instructions=prefs.value(settings, "global_instructions"),
                     global_instructions_preview=shown,
@@ -392,9 +392,8 @@ class ClientApi(SetupApi):
         backends.update_settings(self._store.data, values)
         if "project_instructions" in values or "global_instructions" in values:
             from . import groupadmin
-            groupadmin.apply_project_settings(self._group_config_path(), self._config, self._store,
-                                              folders=values.get("project_instructions") is True,
-                                              globals_=values.get("global_instructions") is True)
+            groupadmin.apply_project_settings(self._group_config_path(), self._config, self._store, turned_on=[
+                key for key in ("project_instructions", "global_instructions") if values.get(key) is True])
         elif "language" in values:
             hooks.reconcile(locations.root_of_config(self._group_config_path()), self._config, self._store.data)
         if "language" in values:

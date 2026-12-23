@@ -2469,17 +2469,17 @@
   }
 
   // What the preview has written: the session hook of the sample folder; CLAUDE.local.md and the global files only
-  // while their settings are on (both off until turned on, as the backend has them).
+  // while their settings are on (both on until turned off, as the backend has them).
   var MOCK_GLOBAL_FILES = ["/demo/.claude/CLAUDE.md", "/demo/.codex/AGENTS.md", "/demo/.gemini/GEMINI.md"];
   function instructionFiles() {
     var paths = ["/demo/project/.claude/settings.local.json"];
-    if (setupMock.project_instructions === true) paths.push("/demo/project/CLAUDE.local.md");
-    if (setupMock.global_instructions === true) paths = paths.concat(MOCK_GLOBAL_FILES);
+    if (setupMock.project_instructions !== false) paths.push("/demo/project/CLAUDE.local.md");
+    if (setupMock.global_instructions !== false) paths = paths.concat(MOCK_GLOBAL_FILES);
     return paths.sort();
   }
 
   function mockGlobalPreview() {
-    return { files: MOCK_GLOBAL_FILES.slice(), missing: [], confirm: "mock-confirm",
+    return { files: MOCK_GLOBAL_FILES.slice(), in_git: [], linked: [], missing: [], confirm: "mock-confirm",
       body: "<!-- BEGIN Dot Bridge -->\n" + previewText("preview.global_rules_sample") + "\n<!-- END Dot Bridge -->\n" };
   }
 
@@ -5523,8 +5523,8 @@
         handoff_targets: handoffPreset in HANDOFF_PREVIEW ? mockDrawerTargets()
           : mockTargetView(setupMock.handoff_options, setupMock.handoff_target, setupMock.backend),
         default_workdir: setupMock.default_workdir, code: "ok",
-        project_instructions: setupMock.project_instructions === true,
-        global_instructions: setupMock.global_instructions === true,
+        project_instructions: setupMock.project_instructions !== false,
+        global_instructions: setupMock.global_instructions !== false,
         global_instructions_preview: mockGlobalPreview(),
         project_instructions_status: DotBridgeI18n.message("transfer", "project_rules", null, setupMock.language),
         project_instructions_files: instructionFiles(),

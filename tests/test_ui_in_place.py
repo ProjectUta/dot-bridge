@@ -68,6 +68,27 @@ class PageTest(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
 class SidebarInPlaceTests(PageTest):
+    def test_the_global_instructions_are_turned_on_again_only_after_the_files_were_shown(self):
+        self.node(r"""
+const page = openPage("drawer.html", {search: "?preview=1&lang=en&open=settings", hash: ""});
+run(async () => {
+  await page.ready;
+  await page.settle();
+  const D = window.DotBridgeData, real = D.setPreferences.bind(D), sent = [], button = $("setting-global-rules-btn");
+  D.setPreferences = values => { sent.push(copy(values)); return real(values); };
+  const press = async el => { page.fire(el, "click"); await page.settle(); }, on = () => button.getAttribute("aria-checked");
+  assert.equal(on(), "true");
+  await press(button);
+  assert.deepEqual([sent, on(), one(".device-modal")], [[{global_instructions: false}], "false", null]);
+  await press(button);
+  const shown = (await D.preferences()).global_instructions_preview, words = one(".device-modal").textContent;
+  assert.deepEqual([sent.length, on()], [1, "false"]);
+  for (const said of [...shown.files, shown.body, "all projects on this device"]) assert.ok(words.includes(said), said);
+  await press(one(".device-modal").querySelectorAll("button").find(b => b.textContent === "Turn on"));
+  assert.deepEqual([sent[1], on()], [{global_instructions: true, global_confirm: shown.confirm}, "true"]);
+});
+""")
+
     def test_a_refresh_that_brings_nothing_new_leaves_the_sidebar_alone(self):
         self.node(SIDEBAR + r"""
 const page = sidebar();

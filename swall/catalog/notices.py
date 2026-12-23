@@ -39,6 +39,7 @@ MESSAGES = {
     "notice_title_handoff": ("转交后还没标为已读", "Handed off, not marked as read", "引き継ぎ後、まだ既読にしていません"),
     "notice_title_delivery_stuck": ("长时间没能推送", "Not pushed for a long time", "長い間プッシュできていません"),
     "notice_title_handoff_unclaimed": ("没有会话领取交接单", "No session took the handoff", "引き継ぎを受け取ったセッションがありません"),
+    "notice_title_instructions": ("全局 AI 说明", "Global AI instructions", "グローバルな AI 説明"),
     "notice_title_repo_public": ("仓库已变为公开", "Repository is now public", "リポジトリが公開になりました"),
 
     # Notice texts. The Chinese is what the writers store in "text"; old rows are matched against it.
@@ -51,6 +52,12 @@ MESSAGES = {
     "notice_invite_access_lost": ("{login} 已不能访问仓库，不再升为写权限",
                                   "{login} can no longer access the repository, so write access was not granted",
                                   "{login} はリポジトリにアクセスできなくなったため、書き込み権限は付与しません"),
+    # The first global files written by themselves after an upgrade (hooks.tell).
+    "notice_instructions_written": (
+        "Dot Bridge 在这些 AI 说明文件末尾加了一段，教你的 AI 交接和起草群信：{files}。它对这台电脑上所有项目的 AI 生效，里面有群的仓库名和本机路径，只在本机，Dot Bridge 不会发出去。不需要时，在设置里关掉“全局 AI 说明”，这一段就会删掉。",
+        "Dot Bridge added a section at the end of these AI instruction files, so that your AI can hand off work and draft group letters: {files}. It applies to the AI in all projects on this device. It contains the groups' repository names and local paths. It stays on this device: Dot Bridge does not send it out. To have it removed, turn off Global AI instructions in Settings.",
+        "Dot Bridge は次の AI 説明ファイルの末尾に、AI が引き継ぎとグループの手紙の下書きをするための説明を追加しました：{files}。この端末のすべてのプロジェクトの AI に適用されます。グループのリポジトリ名とローカルパスが含まれますが、この端末の中だけにあり、Dot Bridge が外部に送信することはありません。不要な場合は、設定で「グローバルな AI 説明」をオフにすると削除されます。",
+    ),
     "notice_invite_expired": ("{login} 的邀请已过期", "The invitation for {login} expired", "{login} への招待の期限が切れました"),
     "notice_handoff_unread": ("「{filename}」转交 24 小时了，还没标为已读。处理完请在 Dot Bridge 里点“标为已读”。",
                               "“{filename}” was handed off 24 hours ago and is not marked as read yet. When it is done, mark it as read in Dot Bridge.",

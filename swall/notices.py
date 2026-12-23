@@ -14,14 +14,15 @@ TITLES = dict(invite_accepted="邀请已接受", invite_declined="邀请已结�
               member_left="成员退出", write_granted="已获得写权限", joined_group="已加入群组",  # i18n: wire
               announcement="管理员公告", update="更新", delivery_failed="投递失败",  # i18n: wire
               handoff="转交后还没标为已读", repo_public="仓库已变为公开",  # i18n: wire
-              member_muted="成员静音", member_unmuted="成员解除静音")  # i18n: wire
+              member_muted="成员静音", member_unmuted="成员解除静音",  # i18n: wire
+              instructions="全局 AI 说明")  # i18n: wire
 TITLE_KEYS = dict(invite_accepted="notice_title_invite_accepted", invite_declined="notice_title_invite_declined",
                   member_joined="notice_title_member_joined", member_left="notice_title_member_left",
                   write_granted="notice_title_write_granted", joined_group="notice_title_joined_group",
                   announcement="notice_title_announcement", update="notice_title_update",
                   delivery_failed="notice_title_delivery_failed", handoff="notice_title_handoff",
                   repo_public="notice_title_repo_public", member_muted="notice_title_member_muted",
-                  member_unmuted="notice_title_member_unmuted")
+                  member_unmuted="notice_title_member_unmuted", instructions="notice_title_instructions")
 # Kinds of the security kind (reminds): neither do-not-disturb nor muting holds them back, what can no longer be taken
 # back is said at once (a repository that has turned public shows its letters to anyone).
 ALWAYS = frozenset({"repo_public"})
