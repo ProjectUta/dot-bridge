@@ -382,9 +382,9 @@ _MESSAGES = {
         "この手紙はまだ既読にしていません。",
     ),
     "unread_here_queued": (
-        "这封信的已读确认还没推送，可以直接撤销",
-        "Its read receipt has not been pushed yet. Undo that instead.",
-        "この手紙の既読確認はまだプッシュしていません。そちらを取り消してください。",
+        "这封信的已读确认还没推送，请等同步完成后再标为未读",
+        "Wait for the read receipt to sync before marking this letter unread.",
+        "既読確認の同期が完了してから、この手紙を未読に戻してください。",
     ),
     "unread_here_ignored": (
         "这封信已忽略，请用“取消忽略”",

@@ -30,6 +30,9 @@
   var remindTrackEl = document.getElementById("remind-track");
   var remindDescEls = Array.prototype.slice.call(remindPanelEl.querySelectorAll("[data-remind-desc]"));
 
+  var autoHideBtnEl = document.getElementById("auto-hide-btn");
+  var autoHideSwitchEl = document.getElementById("auto-hide-switch");
+
   var cardBackdropEl = document.getElementById("card-backdrop");
   var remarkCardEl = document.getElementById("remark-card");
   var remarkTitleEl = document.getElementById("remark-title");
@@ -1219,56 +1222,12 @@
   function showToast(text, duration) {
     if (!text) return;
     toastEl.textContent = String(text);
-    toastEl.classList.remove("has-action");
     window.DotBridgeData.placeToast(toastEl, toastAnchors());
     toastEl.classList.add("is-show");
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () {
       toastEl.classList.remove("is-show");
     }, typeof duration === "number" && duration > 0 ? duration : 2400);
-  }
-
-  // A toast with Undo for read receipts just queued (their undo window): it stays while the window lasts, and so
-  // does a docked sidebar, a toast being a hold (critic S9). Undo takes back each (client_cancel_outbox).
-  function showUndoToast(text, tasks) {
-    var ids = tasks.map(function (task) { return task.id; });
-    var until = Math.max.apply(null, tasks.map(function (task) { return task.undo_until || 0; }));
-    var left = until - Date.now() / 1000;
-    if (!ids.length || !(left > 0)) {
-      showToast(text, 3800);
-      return;
-    }
-    toastEl.textContent = String(text) + " ";
-    var undoBtn = document.createElement("button");
-    undoBtn.type = "button";
-    undoBtn.className = "toast-action";
-    undoBtn.textContent = T("shell.batch_undo_btn");
-    undoBtn.addEventListener("click", function () {
-      undoBtn.disabled = true;
-      Promise.resolve(window.DotBridgeData.cancelOutbox(ids)).then(function (res) {
-        var rows = res && Array.isArray(res.results) ? res.results : [];
-        function count(outcome) {
-          return rows.filter(function (row) { return row.outcome === outcome; }).length;
-        }
-        // Being pushed right now is not pushed already: its result is not known yet. Gone ones were taken back.
-        var busy = count("busy"), late = count("already_delivered");
-        showToast(!res || res.ok === false ? ((res && res.error) || T("shell.batch_read_failed"))
-          : busy ? TN("shell.batch_undo_busy", busy)
-          : late ? TN("shell.batch_undo_partial", late) : T("shell.batch_undone"), 3800);
-        refresh();
-      }).catch(function () {
-        showToast(T("shell.batch_read_failed"), 3800);
-      });
-    });
-    toastEl.appendChild(undoBtn);
-    toastEl.classList.add("has-action");
-    window.DotBridgeData.placeToast(toastEl, toastAnchors());
-    toastEl.classList.add("is-show");
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () {
-      toastEl.classList.remove("is-show");
-      toastEl.classList.remove("has-action");
-    }, Math.ceil(left * 1000));
   }
 
   // What keeps a docked sidebar out while the pointer is away (client_drawer_hold): typing in a field, an input
@@ -1369,7 +1328,7 @@
     }
   }
 
-  // reason held until promise settles (an undo window, for one).
+  // reason held until promise settles.
   function holdWhile(reason, promise) {
     holdCounts[reason] = (holdCounts[reason] || 0) + 1;
     sendHolds();
@@ -1469,6 +1428,15 @@
     pinBtnEl.setAttribute("aria-checked", drawerOnTop ? "true" : "false");
     pinBtnEl.setAttribute("aria-label", P("label"));
     pinBtnEl.title = P(drawerOnTop ? "on" : "off");
+  }
+
+  // The switch under Personalization: whether a docked sidebar tucks itself away at the edge. No drag changes it.
+  var drawerAutoHide = true;
+
+  function renderAutoHide(on) {
+    drawerAutoHide = on;
+    autoHideBtnEl.setAttribute("aria-checked", on ? "true" : "false");
+    autoHideSwitchEl.classList.toggle("is-on", on);
   }
 
   // The window buttons at the right end of the top bar. Close puts both windows away at once, whatever is
@@ -2719,8 +2687,7 @@
       onDone: function (res) {
         clearPendingSelection();
         refresh();
-        // Got by an AI it is marked as read: taken back from here, as after "Mark as read".
-        showUndoToast(window.DotBridgeHandoff.outcomeText(res), Array.isArray(res.tasks) ? res.tasks : []);
+        showToast(window.DotBridgeHandoff.outcomeText(res), 3800);
       },
       onSettled: refresh
     }).then(function (res) {
@@ -2750,7 +2717,7 @@
   }
 
   // Several letters at once: one confirmation that says how many, and which of them are archived (the last to read
-  // them). One letter is not asked: its undo window stands in for that.
+  // them). One letter is not asked: it is marked at once.
   var readAskHost = null;
   function askBatchRead(keys) {
     var rows = getVisiblePendingLetters(state.data, state.pendingLead).filter(function (p) {
@@ -2796,8 +2763,7 @@
         (Array.isArray(res.failed) && res.failed.length > 0)
       );
       var message = formatBatchToast(action, res, keys.length);
-      if (res && Array.isArray(res.tasks) && res.tasks.length) showUndoToast(message, res.tasks);
-      else showToast(res && res.queued ? T("shell.batch_queued", { message: message }) : message, hasFailure ? 3800 : 2400);
+      showToast(res && res.queued ? T("shell.batch_queued", { message: message }) : message, hasFailure ? 3800 : 2400);
       clearPendingSelection();
       if (!res || !res.queued) refresh();
     }).catch(function () {
@@ -12225,25 +12191,14 @@
   }
 
   function showGlobalRules(shown) {
-    if (!shown || typeof shown.confirm !== "string") {
+    if (!window.DotBridgeRulesDialog.lines(shown)) {
       showToast(PR("toggle_fail"));
       return;
     }
     openDrawerDialog({
       title: PR("global_title"),
       confirmLabel: PR("global_confirm"),
-      build: function (body) {
-        var files = (Array.isArray(shown.files) ? shown.files : []).filter(function (p) { return typeof p === "string"; });
-        [PR("global_intro"), files.join("\n"),
-          Array.isArray(shown.missing) && shown.missing.length ? PR("global_missing", { tools: shown.missing.join(", ") }) : "",
-          typeof shown.body === "string" && shown.body ? shown.body : PR("global_none")].forEach(function (line) {
-          if (!line) return;
-          var p = document.createElement("p");
-          p.className = "device-dialog-hint";
-          p.textContent = line;
-          body.appendChild(p);
-        });
-      },
+      build: function (body) { window.DotBridgeRulesDialog.fill(body, shown); },
       onConfirm: function (dialog) { saveGlobalRules(true, shown.confirm, dialog); }
     });
   }
@@ -12301,6 +12256,17 @@
       });
     });
   }
+
+  autoHideBtnEl.addEventListener("click", function () {
+    var previous = drawerAutoHide;
+    renderAutoHide(!previous);
+    window.DotBridgeData.setDrawerAutoHide(!previous).then(function (res) {
+      if (!res || res.ok === false) {
+        renderAutoHide(previous);
+        showToast((res && res.error) || T("shell.auto_hide_failed"));
+      }
+    });
+  });
 
   if (minimizeBtnEl) {
     minimizeBtnEl.addEventListener("click", function () {
@@ -13104,8 +13070,8 @@
       ev.preventDefault();
       closeContextMenu();
       var nextOpen = !drawerEl.classList.contains("is-open");
-      // The backend toggles: a docked sidebar is tucked away at its edge then, as with the global shortcut (macOS has
-      // none; this one is the shortcut there).
+      // The backend toggles: a docked sidebar is tucked away at its edge then (with auto-hide on), as with the global
+      // shortcut (macOS has none; this one is the shortcut there).
       window.DotBridgeData.toggleDrawer(window.DotBridgeData.hasBackend() ? null : nextOpen).then(function (res) {
         if (res && res.ok === false) {
           showToast(res.error || T("notices.sidebar_toggle_failed"));
@@ -13141,6 +13107,9 @@
     renderWindowButtons();
     window.DotBridgeData.drawerOnTop().then(function (res) {
       if (res && res.ok !== false) renderPin(res.on_top);
+    });
+    window.DotBridgeData.drawerAutoHide().then(function (res) {
+      if (res && res.ok !== false) renderAutoHide(res.auto_hide);
     });
   });
 

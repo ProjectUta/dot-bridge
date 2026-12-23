@@ -41,7 +41,8 @@ CLIENT_METHODS = SETUP_METHODS + ("open_setup_wizard", "client_setup_health", "c
                   "client_device_card_confirm",
                   "client_device_card_continue_options",
                   "client_device_card_continue",
-                  "client_devices_messages", "client_devices_send", "client_devices_dismiss_notice", "open_device_chat",
+                  "client_devices_messages", "client_devices_send", "client_devices_mark_read",
+                  "client_devices_dismiss_notice", "open_device_chat",
                   "client_add_group_check", "client_add_group", "client_write_request", "client_leave_group_preview", "client_leave_group_confirm",
                   "client_notices", "client_notice_history", "client_mark_notices_read", "client_mark_notices_unread",
                   "client_pending_invites",
@@ -240,6 +241,10 @@ class ClientApi(SetupApi):
             self._staging.queued(values["files"])
         return result
 
+    @_api_write
+    def client_devices_mark_read(self, id):
+        return device_mail.queue_receipt(self._store, id)
+
     def client_devices_status(self):
         return devices.status(self._store, self._config, locations.root_of_config(self._group_config_path()))
 
@@ -344,9 +349,9 @@ class ClientApi(SetupApi):
         shown = self._global_preview()
         return dict(ok=True, language=lang, languages=[dict(id=k, label=v) for k, v in i18n.LANGS.items()],
                     handoff_targets=self._target_view(fresh=True, settings=settings),
-                    # Both off unless the user turned them on: CLAUDE.local.md in the linked working folders, and
-                    # the section in the global AI files (turned on only with global_confirm, after the window showed
-                    # global_instructions_preview: which files get what).
+                    # Both on unless the user turned them off: CLAUDE.local.md in the linked working folders, and the
+                    # section in the global AI files (turned on again only with global_confirm, after the window
+                    # showed global_instructions_preview: which files get what).
                     project_instructions=prefs.value(settings, "project_instructions"),
                     global_instructions=prefs.value(settings, "global_instructions"),
                     global_instructions_preview=shown,
@@ -392,9 +397,8 @@ class ClientApi(SetupApi):
         backends.update_settings(self._store.data, values)
         if "project_instructions" in values or "global_instructions" in values:
             from . import groupadmin
-            groupadmin.apply_project_settings(self._group_config_path(), self._config, self._store,
-                                              folders=values.get("project_instructions") is True,
-                                              globals_=values.get("global_instructions") is True)
+            groupadmin.apply_project_settings(self._group_config_path(), self._config, self._store, turned_on=[
+                key for key in ("project_instructions", "global_instructions") if values.get(key) is True])
         elif "language" in values:
             hooks.reconcile(locations.root_of_config(self._group_config_path()), self._config, self._store.data)
         if "language" in values:
@@ -1200,9 +1204,9 @@ class ClientApi(SetupApi):
         return [key for key in state.get("local_unread", {}) if key in waiting]
 
     def client_mark_read(self, group, filename, blob=None):
-        """The read receipt is queued and goes out after its undo window (undo_until; client_cancel_outbox takes it
-        back until then). archives: being the last to read it moves the letter to archive/. A letter unread here
-        only is read here again: its receipt is ticked on the remote already, nothing is pushed (local)."""
+        """The read receipt is queued and goes out at once. archives: being the last to read it moves the letter to
+        archive/. A letter unread here only is read here again: its receipt is ticked on the remote already, nothing
+        is pushed (local)."""
         repo = self._inbox_repo(group, filename)
         lang = self._lang()
         state, items = self._store.snapshot()
@@ -1753,11 +1757,13 @@ class ClientApi(SetupApi):
         for group in {task["group"] for task in tasks}:
             self._check_enqueue_target(group)
         outbox.enqueue(self._store, tasks, replace_id=replace_id)
-        # undo_until: until then client_cancel_outbox takes each back (the read receipt or the letter).
-        rows = [dict(id=t["id"], group=t["group"], filename=t["filename"], kind=t["kind"],
-                     undo_until=t.get("undo_until")) for t in tasks]
-        return dict(ok=True, queued=True, groups=sorted({row["group"] for row in tasks}), tasks=rows,
-                    undo_until=max((t.get("undo_until") or 0 for t in tasks), default=0) or None)
+        # undo_until, for a letter sent from the window: until then client_cancel_outbox takes it back.
+        rows = [{k: t[k] for k in ("id", "group", "filename", "kind", "undo_until") if k in t} for t in tasks]
+        result = dict(ok=True, queued=True, groups=sorted({row["group"] for row in tasks}), tasks=rows)
+        until = max((t.get("undo_until") or 0 for t in tasks), default=0)
+        if until:
+            result["undo_until"] = until
+        return result
 
     def _failed_task(self, id):
         row = self._store.read()["outbox"].get(id)
@@ -1772,10 +1778,10 @@ class ClientApi(SetupApi):
         return dict(ok=True, group=row["group"], to=row["to"], **row["draft"])
 
     def client_cancel_outbox(self, ids):
-        """Take back read receipts or letters that have not gone out (outbox.cancel), each: in its undo window,
-        waiting to be tried again, or failed. A letter's draft comes back, for the composer. Replaces the old
-        discard, which took failed ones only. The read receipt of a device message is taken back the same way
-        (device_mail.cancel); it names no group."""
+        """Take back letters or read receipts that have not gone out (outbox.cancel), each: a letter in its undo
+        window, or one waiting to be tried again, or failed. A letter's draft comes back, for the composer.
+        Replaces the old discard, which took failed ones only. The read receipt of a device message is taken back
+        the same way (device_mail.cancel); it names no group."""
         lang = self._lang()
         if (not isinstance(ids, list) or not 1 <= len(ids) <= 50 or len(set(ids)) != len(ids)
                 or not all(isinstance(i, str) and 0 < len(i) <= 64 for i in ids)):

@@ -688,6 +688,16 @@ html[data-theme="dark"] .setup-callout--danger {
   color: var(--ink);
 }
 
+/* The two switches of a card, as the sidebar's settings have them: a line between them, none above the first. */
+.setup-card > .setting-toggle-row {
+  margin-top: 0;
+}
+
+.setup-card > .setting-toggle-row:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
 .setup-hint {
   font-size: var(--df-fs-sm);
   line-height: 1.45;

@@ -91,12 +91,11 @@ class Delivery(unittest.TestCase):
         self.card = dict(self.project, **self.sections, from_ai="AI")
 
     def turn_on(self, *, globals_=False, project=False, folders=()):
-        """The user turning the settings on, as the window does (consent for the global files: those there now)."""
-        settings = read_json(self.store.data / "settings.json")
-        settings.update({"global_instructions": True} if globals_ else {}, **({"project_instructions": True}
-                                                                              if project else {}))
-        write_json(self.store.data / "settings.json", settings)
-        return hooks.reconcile(self.root, self.config, self.store.data, add=folders, add_globals=globals_)
+        """The user turning one of the two switches on, or both, and the other off, as the window does."""
+        switches = {"global_instructions": globals_, "project_instructions": project}
+        write_json(self.store.data / "settings.json", dict(read_json(self.store.data / "settings.json"), **switches))
+        return hooks.reconcile(self.root, self.config, self.store.data, add=folders,
+                               turned_on=[key for key, on in switches.items() if on])
 
     def test_global_rules_startup_roster_and_cleanup(self):
         originals = {self.claude: b"my rules", self.codex: "个人说明\r\nkeep".encode(), self.gemini: b"\xef\xbb\xbfnotes\n"}
@@ -104,7 +103,9 @@ class Delivery(unittest.TestCase):
         for path, original in originals.items():
             path.parent.mkdir()
             path.write_bytes(original)
-        # Starting writes nothing into the global files the user did not turn on (off by default).
+        # Starting writes nothing into the global files while the user has them turned off.
+        self.turn_on()
+        self.assertTrue(hooks.startup(self.root, self.config, self.store.data))
         api = webui.Api(self.config, self.store)
         for path, original in originals.items():
             self.assertEqual(path.read_bytes(), original)
@@ -127,10 +128,8 @@ class Delivery(unittest.TestCase):
                 self.assertNotIn(b"\n", data.replace(b"\r\n", b""))
             else:
                 self.assertNotIn(b"\r", data)
-            path.write_bytes(data.replace(b"Notebook", b"stale") + b"user suffix\n")
+            path.write_bytes(data + b"user suffix\n")
         self.assertTrue(hooks.startup(self.root, self.config, self.store.data))
-        for path in originals:
-            self.assertIn(b"Notebook", path.read_bytes())
         self.snap.roster.activity = {}
         self.snap.requests = {}
         self.snap.notice_ids = dict
@@ -142,12 +141,13 @@ class Delivery(unittest.TestCase):
             self.assertEqual(data.count(hooks.BEGIN.encode()), 1)
             self.assertIn(b"Laptop", data)
             self.assertNotIn(b"Notebook", data)
-            self.assertNotIn(b"stale", data)
         del self.snap.roster.members[self.peer["id"]]
         self.snap.roster.tail = "d"*64
         devices.remember(self.store, self.store.read()["devices"], self.snap)
         for path, original in originals.items():
-            self.assertEqual(path.read_bytes(), original + b"user suffix\n")
+            # The line break added before the section stays with the user's own text after it (their two lines).
+            joint = {self.claude: b"\n", self.codex: b"\r\n", self.gemini: b""}[path]
+            self.assertEqual(path.read_bytes(), original + joint + b"user suffix\n")
         self.assertEqual(api.client_devices_status()["project_instructions_files"], [])
         # A section the user took out by hand stays out; the other files keep theirs.
         self.snap.roster.members[self.peer["id"]] = dict(self.peer, name="Laptop")
@@ -162,6 +162,7 @@ class Delivery(unittest.TestCase):
 
     def test_global_rules_install_toggle_and_uninstall(self):
         os.environ.pop("CODEX_HOME")
+        self.turn_on()
         api = webui.Api(self.config, self.store)
         codex = self.home / ".codex/AGENTS.md"
         for path in (codex, self.gemini):
@@ -172,9 +173,9 @@ class Delivery(unittest.TestCase):
         self.assertIn("not installed", api.client_preferences()["project_instructions_status"])
         for path in (codex, self.gemini):
             path.parent.mkdir()
-        # Installed after the user turned it on: not written without showing them first.
+        # Installed after the user turned it on: written from the next start or change on.
         self.assertTrue(hooks.reconcile(self.root, self.config, self.store.data))
-        self.assertFalse(codex.exists() or self.gemini.exists())
+        self.assertTrue(codex.exists() and self.gemini.exists())
         self.assertTrue(api.client_set_preferences({"global_instructions": False})["ok"])
         shown = api.client_preferences()["global_instructions_preview"]
         self.assertEqual(shown["files"], [str(codex), str(self.gemini)])
@@ -185,15 +186,11 @@ class Delivery(unittest.TestCase):
         shown = api.client_preferences()["global_instructions_preview"]
         self.assertTrue(api.client_set_preferences({"global_instructions": True, "global_confirm": shown["confirm"]})["ok"])
         self.assertTrue(codex.exists() and self.gemini.exists())
-        # CODEX_HOME points elsewhere now: the old file is no longer Codex's and loses the section; the new one is
-        # not written until the user is shown it.
+        # CODEX_HOME points elsewhere now: the old file is no longer Codex's and loses the section, the new one gets it.
         self.codex.parent.mkdir()
         os.environ["CODEX_HOME"] = str(self.codex.parent)
         self.assertTrue(hooks.startup(self.root, self.config, self.store.data))
-        self.assertFalse(codex.exists() or self.codex.exists())
-        shown = api.client_preferences()["global_instructions_preview"]
-        self.assertTrue(api.client_set_preferences({"global_instructions": False})["ok"])
-        self.assertTrue(api.client_set_preferences({"global_instructions": True, "global_confirm": shown["confirm"]})["ok"])
+        self.assertFalse(codex.exists())
         self.assertTrue(self.codex.exists() and self.gemini.exists())
         write_json(self.root / "config.json", self.config)
         with redirect_stdout(io.StringIO()):
@@ -967,11 +964,12 @@ class Delivery(unittest.TestCase):
         write_json(self.root / "config.json", self.config)
         for path in (self.codex, self.gemini, self.claude):
             path.parent.mkdir()
+        self.turn_on()
         hooks.startup(self.root, self.config, self.store.data)   # Dot Bridge's start (the resident's thread)
         api = webui.Api(self.config, self.store)
         self.assertEqual(api.client_projects_list()["projects"][0]["added_by"], "group")
         for path in (self.codex, self.gemini, self.claude):
-            self.assertFalse(path.exists())   # not turned on
+            self.assertFalse(path.exists())   # turned off
         self.assertTrue(self.turn_on(globals_=True, project=True, folders=[folder]))
         for path in (self.codex, self.gemini, self.claude):
             text = path.read_text("utf8")
@@ -986,10 +984,11 @@ class Delivery(unittest.TestCase):
         settings.write_bytes(original)
         install_snapshot.merge_settings(self.root, folder, "demo", False)
         self.codex.write_text(hooks.BEGIN, encoding="utf8")
-        with redirect_stdout(io.StringIO()):
+        with redirect_stdout(io.StringIO()) as said:
             residue = install_snapshot.unmerge_all(self.root, False)
-        self.assertEqual([r["path"] for r in residue], [str(self.codex)])
-        self.assertTrue(residue[0]["reason"])
+        self.assertEqual(residue, [])   # the user's now: said, and the uninstall goes on
+        self.assertIn(str(self.codex), said.getvalue())
+        self.assertEqual(self.codex.read_text("utf8"), hooks.BEGIN)
         self.assertEqual(read_json(settings), {"user": "original"})
         self.assertFalse(settings.with_suffix(".json.bak").exists())
         self.assertFalse(self.claude.exists() or self.gemini.exists() or (folder / hooks.RULES).exists())
@@ -1597,9 +1596,7 @@ class Delivery(unittest.TestCase):
                 result = api.client_device_card_continue(item["id"], target, ws, preview["preview_hash"], True)
                 return result["outcome"], state()
             steps = [go(provider), go("codex")]
-            plan, original = mail.plan(self.config, self.store, data(), self.snap, "read", dict(id=item["id"]),
-                                       preview=False)
-            self.assertTrue(mail.confirm(self.config, self.store, data(), self.snap, plan, original)["queued"])
+            self.assertTrue(mail.queue_receipt(self.store, item["id"])["queued"])
             steps.append(go("file"))                                 # its receipt is on its way
             with self.store.edit() as saved:                         # the receipt went out
                 saved["outbox"] = {}
@@ -1643,13 +1640,13 @@ class Delivery(unittest.TestCase):
         self.assertEqual((row["card_state"], row["continued_by"], row["handoff_ready"]), ("continued", "codex", True))
         self.assertEqual(row["handoffs"][0]["label"], handoff.target_label("codex"))
 
-    def test_a_read_device_message_handed_off_before_can_go_again(self):
+    def test_a_read_device_message_can_be_handed_off_before_or_never(self):
         message = self.incoming()[:-2]
         with self.store.edit() as state:
             state["devices"]["messages"][message]["read"] = True
             state["devices"]["limit"] = self.config["max_letter_bytes"]
         row, = mail.messages(self.store, self.peer["id"])["messages"]
-        self.assertFalse(row["handoff_ready"])               # read and never handed off: no button
+        self.assertTrue(row["handoff_ready"])                # read and never handed off: marked by mistake, perhaps
         with self.store.edit() as state:
             state["handoffs"] = {self.store.key("devices", message): [dict(
                 id="r", at=1.0, target="file", mode="folder", workspace=None, note=None, token=None, outcome="folder",
@@ -1661,7 +1658,7 @@ class Delivery(unittest.TestCase):
             plan, _ = mail.plan(self.config, self.store, data, self.snap, "handoff", dict(id=message, target="file"))
             self.assertEqual((plan["target"], plan["workspace_state"]), ("file", "missing"))
             with self.assertRaises(ValueError):                # marking it as read again is refused
-                mail.plan(self.config, self.store, data, self.snap, "read", dict(id=message))
+                mail.queue_receipt(self.store, message)
 
     def test_a_device_message_handed_off_goes_again_while_its_receipt_is_on_its_way(self):
         message = self.incoming()[:-2]
@@ -1676,15 +1673,10 @@ class Delivery(unittest.TestCase):
             return mail.confirm(*args(), plan, item)
         with patch.object(mail, "check_original"), patch.object(mail, "check_handoff"), \
                 patch.object(handoff, "_open_target") as opened:
-            # Positive control: marked as read and never handed off, it has no handoff (as once it is read).
-            self.assertTrue(go("read")["queued"])
-            self.assertEqual((row()["receipt"], row()["handoff_ready"]), ("pending", False))
-            with self.store.edit() as state:
-                state["outbox"] = {}
             self.assertTrue(go("handoff", target="file")["ok"])
             self.assertEqual(self.store.read()["outbox"], {})
             # Handed off, then marked as read: while the receipt is on its way (or kept after a failure) it goes again.
-            self.assertTrue(go("read")["queued"])
+            self.assertTrue(mail.queue_receipt(self.store, message)["queued"])
             for status in ("pending", "failed"):
                 with self.store.edit() as state:
                     task, = state["outbox"].values()
@@ -1696,7 +1688,7 @@ class Delivery(unittest.TestCase):
             self.assertEqual(len(self.store.read()["outbox"]), 1)    # still only the one receipt
             self.assertEqual(opened.call_count, 3)
             with self.assertRaisesRegex(ValueError, "回执已在队列"):  # marking it as read again is what waits
-                go("read")
+                mail.queue_receipt(self.store, message)
 
     def test_a_device_messages_records_stay_while_the_message_does(self):
         item = self.card_item()

@@ -7,13 +7,13 @@
  *   folder, a letter that cannot go, several letters at once), and where going straight there failed. Nothing is
  *   preselected for a saved target this device no longer has. A card's picker also lists each API that is set up
  *   ("api"): it is only sent the handoff file for advice, as its hint says before anything is sent.
- * Once an AI has got a letter (opened with it, or taken in by a running session), the backend marks it as read, with
- * the same time to undo as "Mark as read". The handoff folder or a copied prompt does not: nobody knows whether an
- * AI got it, so the letter stays. Either way it can go again, elsewhere. A group letter can also go to a Claude Code
- * session already running in its working folder: only where the user ticked the hooks that take it in. One press goes
- * to the group's default session, if there is one (the backend decides); the button's menu and the dialog list them
- * all. The record's line then says how it stands, for as long as it takes, and after a while offers another session
- * or a new one (recordLine). Linking a folder from here offers the working folder card's reminder tick.
+ * Once an AI has got a letter (opened with it, or taken in by a running session), the backend marks it as read, as
+ * "Mark as read" does. The handoff folder or a copied prompt does not: nobody knows whether an AI got it, so the
+ * letter stays. Either way it can go again, elsewhere. A group letter can also go to a Claude Code session already
+ * running in its working folder: only where the user ticked the hooks that take it in. One press goes to the group's
+ * default session, if there is one (the backend decides); the button's menu and the dialog list them all. The record's
+ * line then says how it stands, for as long as it takes, and after a while offers another session or a new one
+ * (recordLine). Linking a folder from here offers the working folder card's reminder tick.
  * Copied for letters of several repositories, each repository's prompt has its own button: they never go into one
  * session together. In the dialog of letters and of a device message, "Always hand off here" saves the target it went
  * to as the default (alwaysTick). Every text from the backend (titles, labels, folders, errors) is put on the page
@@ -1111,9 +1111,11 @@
       })[0] || null;
     }
 
-    // What one press would do later, with the target as the default: each group's default session, or a new one.
+    // Whether what is chosen is what one press would do later, with the target as the default: each group's default
+    // session, or a new one where there is none.
     function asByDefault() {
-      if (chosenMode() !== "running" || !sessionSelect) return true;
+      if (chosenMode() !== "running") return !(canRun(picker.option()) && preview.groups.some(defaultSession));
+      if (!sessionSelect) return true;
       var usual = defaultSession(preview.groups[0]);
       return Boolean(usual && usual.id === sessionSelect.value);
     }

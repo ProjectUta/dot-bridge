@@ -13,7 +13,8 @@ class UpgradeNoticeTests(unittest.TestCase):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.store = Store(Path(temp.name) / "data")
-        self.repo = dict(key="example/sky", label="星图", me="bob", scope="repo")
+        # No clone there: the group does not move on at once (bridgeadmin.advance_own), and the notice comes all the same.
+        self.repo = dict(key="example/sky", label="星图", me="bob", scope="repo", path=str(Path(temp.name) / "clone"))
         self.api = Api(dict(repos=[self.repo]), self.store)
         with self.store.edit() as state:
             state["repos"][self.repo["key"]] = dict(last_sha="a"*40, pending_warnings=[])

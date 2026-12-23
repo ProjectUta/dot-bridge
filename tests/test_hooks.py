@@ -3,7 +3,7 @@
 The settings file and its backup never show in `git status` (the repository's own exclude file, also for a linked
 worktree), a file Git tracks is never written into, and linking, turning the reminder off and on, changing the
 folder, leaving the group, upgrading, switching the analysis backend and uninstalling all go through one record
-(data/hook_folders.json): nothing is left behind, nothing is doubled, nothing new is written without the user, and a
+(data/hook_folders.json): nothing is left behind, nothing is doubled, no hook is added without the user, and a
 hook written with another spelling of the install folder is still taken back. The hook does nothing and succeeds
 once its installation is gone. The readers of BRIDGE_ME read the file it is written to.
 """
@@ -64,6 +64,7 @@ class LifecycleTests(HookFixture):
     def test_link_off_on_leave_never_show_in_git_and_leave_nothing(self):
         self.push = False   # leaving only removes the group from this device
         self.add()
+        write_json(self.store.data / "settings.json", dict(project_instructions=False))   # the hook alone
         api = self.api()
         work = self.work.repo.resolve()
         self.assertEqual(self.status(work), "")
@@ -112,6 +113,7 @@ class LifecycleTests(HookFixture):
     def test_the_leave_preview_says_what_leaving_takes_back(self):
         self.push = False
         self.add()
+        write_json(self.store.data / "settings.json", dict(project_instructions=False))   # the hook alone
         api = self.api()
         work = self.work.repo.resolve()
         api.client_link_workdir(KEY, str(work), True, True)
@@ -239,9 +241,10 @@ class LifecycleTests(HookFixture):
         self.assertEqual((self.status(work), self.exclude(work)), before)
 
     def test_upgrading_from_a_version_that_wrote_the_section_by_default_gives_the_users_file_back(self):
-        # An older version wrote its section into the user's own CLAUDE.local.md, and its exclude block, without
-        # asking; with the setting off, starting takes the section out, and the block with it.
+        # An older version wrote its section into the user's own CLAUDE.local.md, and its exclude block; with the
+        # setting off, starting takes the section out, and the block with it.
         self.add()
+        write_json(self.store.data / "settings.json", dict(project_instructions=False))
         work = self.work.repo.resolve()
         config = read_json(self.config)
         config["repos"][0]["workdir"] = str(work)
@@ -252,8 +255,7 @@ class LifecycleTests(HookFixture):
         exclude.parent.mkdir(parents=True, exist_ok=True)
         exclude.write_bytes(b"# user\n*.tmp")
         before = self.status(work), exclude.read_bytes()
-        rules.write_bytes(b"my own notes\r\n\r\n" + hooks.BEGIN.encode() + b"\r\nold text\r\n" + hooks.END.encode()
-                          + b"\r\n")
+        rules.write_bytes(b"my own notes\r\n\r\n" + hooks.render({}, "en").replace("\n", "\r\n").encode())
         exclude.write_bytes(b"# user\n*.tmp\n# BEGIN Dot Bridge\n/CLAUDE.local.md\n# END Dot Bridge\n")
         write_json(self.store.data / "device_rules.json", {str(work): dict(
             separator="\r\n", created=False, exclude=str(exclude), join="\n")})
@@ -412,6 +414,7 @@ class RollbackTests(HookFixture):
     def test_leaving_goes_on_when_the_settings_cannot_be_written_and_leaves_them_whole(self):
         self.push = False
         self.add()
+        write_json(self.store.data / "settings.json", dict(project_instructions=False))   # the hook alone
         api = self.api()
         work = self.work.repo.resolve()
         api.client_link_workdir(KEY, str(work), True, True)
@@ -1005,17 +1008,25 @@ class ClaudeFolderTests(HookFixture):
 
 
 class SectionTests(HookFixture):
-    def test_a_group_added_while_the_handoff_instructions_are_on_gets_them_in_its_folder(self):
-        write_json(self.store.data / "settings.json", dict(ai_backend="claude", ai_config_backend=None,
-                                                           project_instructions=True))
+    def test_a_group_added_gets_the_handoff_instructions_in_its_folder_unless_they_are_off(self):
         work = self.work.repo.resolve()
-        self.add(workdir=work)
+        for off in (dict(project_instructions=False), {}):
+            write_json(self.store.data / "settings.json", dict(ai_backend="claude", ai_config_backend=None, **off))
+            self.add(workdir=work)
+            self.assertEqual((work / hooks.RULES).exists(), not off)
+            self.assertEqual(self.status(work), "")
+            if off:
+                self.push = False
+                api = self.api()
+                preview = api.client_leave_group_preview(KEY)
+                self.assertTrue(api.client_leave_group_confirm(KEY, preview["preview_hash"])["ok"])
+                self.push = True
         self.assertIn(hooks.BEGIN, (work / hooks.RULES).read_text("utf-8"))
-        self.assertEqual(self.status(work), "")
 
     def test_the_leave_preview_says_the_handoff_section_goes_too(self):
         self.push = False
         self.add()
+        write_json(self.store.data / "settings.json", dict(project_instructions=False))
         api = self.api()
         work = self.work.repo.resolve()
         api.client_link_workdir(KEY, str(work), True, False)

@@ -932,8 +932,9 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
             from swall.groups import write_refusal
             failed = False
             for repo in repos:
-                # Every group: one that nothing can be pushed to, however often it is tried, is skipped and said
-                # (the uninstall dialog lists them first: maintenance.skipped_groups). A group named is tried.
+                # Every group: one that nothing can be pushed to, however often it is tried, is skipped and said, and so
+                # is one whose roster does not list the user: nothing to leave there (the uninstall dialog lists them
+                # first: maintenance.skipped_groups). A group named is tried.
                 refusal = None if args.repo is not None else write_refusal(repo, store)
                 if refusal and refusal[1]:
                     print(i18n.t("grp_bye_skipped", lang, group=group_key(repo),
@@ -944,6 +945,10 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
                                    note=args.note, dry_run=args.dry_run, gh_runner=gh_runner, lang=lang,
                                    keep=args.keep))
                 except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
+                    if args.repo is None and getattr(e, "ui_code", None) == "not_in_roster":
+                        print(i18n.t("grp_bye_not_listed", lang, group=group_key(repo),
+                                     detail=i18n.diagnostic(str(e), lang)))
+                        continue
                     failed = True
                     # A --keep that matches nothing is said in the dry run too: it is what to correct.
                     said = not args.dry_run or getattr(e, "ui_code", None) == "keep_unmatched"

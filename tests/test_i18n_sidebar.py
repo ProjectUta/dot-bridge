@@ -70,7 +70,7 @@ run(async () => {
   await page.ready;
   const FRAME = ["#drawer-collapse-handle", "#drawer-pin-btn", "#drawer-notice-btn", "#drawer-theme-btn",
     "#drawer-minimize-btn", "#drawer-close-btn", "#edge-peek", ".nav-group-head", "#open-add-group-btn",
-    "#remind-mode-btn", "#remind-panel", "#open-remarks-btn", "#open-settings-btn", "#drawer-scan-btn",
+    "#remind-mode-btn", "#remind-panel", "#open-remarks-btn", "#auto-hide-btn", "#open-settings-btn", "#drawer-scan-btn",
     "#drawer-shortcut", ".group-more-btn", ".group-sub-tag", ".pill-unread", ".pill-new", ".pill-warn",
     ".nav-empty", "#remark-card", "#hotkey-card", "#group-context-menu",
     ".setting-list > .setting-field > label", ".setting-action-row .setting-label", ".setting-toggle-row"];
@@ -122,7 +122,8 @@ const page = openPage("drawer.html", {api: {
   client_handshake: () => ({ok: true, language: "en"}),
   get_settings: () => ({ok: true, language: "en", theme: "light", options: [], backend: null}),
   drawer_data: () => held.then(() => snapshot),
-  mark_read_many: keys => ({ok: true, done: keys.length})
+  mark_read_many: keys => ({ok: true, queued: true, done: keys.length, groups: ["o/one"], tasks: keys.map((_key, i) =>
+    ({id: "t" + i, group: "o/one", filename: i + ".md", kind: "read"}))})
 }});
 async function markRead(count) {
   const letters = document.querySelectorAll("#pending-nav-list [data-queue-key]");
@@ -141,6 +142,7 @@ async function markRead(count) {
     page.fire(ask.querySelector(".device-modal-confirm"), "click");
     await page.settle();
   }
+  assert.equal(document.querySelector("#toast button"), null);         // read at once: the toast only says so
   return [label, text(byId("toast"))];
 }
 run(async () => {
@@ -153,8 +155,8 @@ run(async () => {
   assert.equal(text(byId("drawer-status-text")), "Safety wall OK");
   assert.deepEqual(document.querySelectorAll("#group-nav-list .pill-unread").map(el => el.title).sort(),
                    ["1 unread letter", "1 unread letter (1 new)", "2 unread letters (2 new)"]);
-  assert.deepEqual(await markRead(1), ["Mark as read (1)", "Marked 1 letter as read"]);
-  assert.deepEqual(await markRead(2), ["Mark all as read (2)", "Marked 2 letters as read"]);
+  assert.deepEqual(await markRead(1), ["Mark as read (1)", "Marked 1 letter as read · Syncing"]);
+  assert.deepEqual(await markRead(2), ["Mark all as read (2)", "Marked 2 letters as read · Syncing"]);
 });
 """)
 

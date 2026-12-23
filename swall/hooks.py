@@ -33,31 +33,49 @@ kind of uninstall, switching the analysis backend, moving a portable install fol
 - Recorded. data/hook_folders.json lists each folder written into (the install folder as the hook spells it, another
   spelling of it, through a link or from before a portable folder was moved, stays recognised; the exclude file, the
   lines the folder needs there and those this installation added; the CLAUDE.local.md section) and each global file
-  the user agreed to. Unlinking, changing the folder, leaving the group, turning a setting off and uninstalling take
+  written into. Unlinking, changing the folder, leaving the group, turning a setting off and uninstalling take
   back the same things by it, also from a folder no longer linked to any group. Paths inside a portable install
   folder are kept relative to it (portable.paths), so the records follow the folder when it is moved.
-- Nothing new without the user. The hook goes into a folder that does not have it only when it is linked (the
+- No new hook without the user. The hook goes into a folder that does not have it only when it is linked (the
   reminder tick of the working folder card, of the setup wizard's link dialog or of the handoff dialog's folder row;
   adding a group or creating a bridge: when the analysis backend is Claude) or the tick is turned on; the hooks for
   running sessions only by the handoff dialog's tick, never by upgrading, installing, starting or switching the
-  backend (those keep them where the one taking handoffs in is there). CLAUDE.local.md and the global files get a
-  section only while the user has turned them on in the settings (project_instructions, global_instructions; both off unless
-  turned on), the global files only those the user was shown when turning it on. Upgrading, starting and switching
-  the analysis backend keep what is there: installing and upgrading write a hook that is there again in the current
-  form (keys the user added to it stay), starting and switching the backend leave one already in the current form as
-  it is (with what the user set on it, and their BRIDGE_ME) and write only an older one (or one from before the
-  install folder moved) again; sections are written again with what they say now; a folder or file without them stays
-  without them, also when the user took them out by hand or added commands of their own to the hook (then it is
-  theirs).
+  backend (those keep them where the one taking handoffs in is there). Upgrading, starting and switching the
+  analysis backend keep the hooks that are there: installing and upgrading write a hook that is there again in the
+  current form (keys the user added to it stay), starting and switching the backend leave one already in the current
+  form as it is (with what the user set on it, and their BRIDGE_ME) and write only an older one (or one from before
+  the install folder moved) again; a folder without them stays without them, also when the user took them out by hand
+  or added commands of their own to the hook (then it is theirs).
+- The sections by default (project_instructions, global_instructions in the settings: both on unless the user turned
+  them off; nothing is written while the settings cannot be read, as they may say off). Every linked working folder
+  and every folder a card was continued in gets one, and while there is a group or another device to hand off to, so
+  does the global file of each AI tool installed here (its folder is there), one installed later included. Starting,
+  upgrading, a language or roster change write them again with what they say now (reconcile). The user is told: the
+  setup wizard has both switches; after an upgrade the first global files written by themselves are named in one
+  notice (tell); turned on by hand from off, the window shows first what goes where (preview_globals). Before a
+  global file is changed a copy of it is kept in the data folder (BACKUPS).
+- The user's hand on a section counts. Each is recorded with its digest. One they took out stays out, until its
+  switch is turned off and on or the folder is linked or continued in again. One they changed is neither written
+  over nor taken out (LeftAlone); the settings name its file, and so does uninstalling at the end, which it does not
+  stop. A section recorded without a digest (by an older version) is known by its build, never by its words, which
+  each version may say differently (_script).
+- One section a file. Another installation's section (the program its commands run is there) is left to that one. One
+  whose program is gone is nobody's: this installation takes it over.
+- Only on this device. The sections name the groups' repositories and this device's folders, so none goes where Git
+  would take it along: CLAUDE.local.md as above, a global file that is in a repository (dotfiles kept in Git) only
+  while Git ignores it, none in a repository Dot Bridge's Git does not read (_section_repository). Where that has
+  changed since, the section is taken out again. The send preview stops this device's paths in a letter (send).
 - What only the user wrote is never changed: their own settings, hooks and backups, their own text around a section.
   A .claude folder made for the settings goes with them when nothing else is left in it.
 """
-from contextlib import contextmanager, redirect_stdout
+from contextlib import contextmanager, redirect_stdout, suppress
 from io import StringIO
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import shlex
 import stat
 import sys
 import tempfile
@@ -76,6 +94,10 @@ GLOBAL_NAMES = ("CLAUDE.md", "AGENTS.md", "GEMINI.md")
 BEGIN = "<!-- BEGIN Dot Bridge -->"
 END = "<!-- END Dot Bridge -->"
 BLOCK = re.compile(r"^" + re.escape(BEGIN) + r"\r?\n.*?^" + re.escape(END) + r"(?:\r?\n|\Z)", re.M | re.S)
+# The commands of a section, by its line (render): what follows this installation's main.py in each.
+COMMANDS = {4: "handoff --to DEVICE --stdin", 5: "handoff --confirm PREVIEW_HASH", 6: "send-status TASK_ID",
+            9: "send --group KEY --body-stdin", 10: "send --confirm PREVIEW_HASH"}
+BACKUPS = "instructions-backup"   # in the data folder: the global files as they were (_back_up)
 COMMENT = "# Dot Bridge: this device's AI settings, never to be committed"
 # What versions before this one recorded their sections in, and the exclude block they wrote: read once, then folded
 # into the registry.
@@ -220,14 +242,18 @@ def _fold_old(root, rows, globals_):
     except (OSError, ValueError):
         return
     for folder, row in (old.items() if isinstance(old, dict) else ()):
-        if not isinstance(row, dict) or row.get("unlinked") or not isinstance(folder, str):
+        if not isinstance(row, dict) or not isinstance(folder, str):
             continue
         rec = record(rows, folder)
         if rec is None:
             rec = dict(folder=folder, group=None, roots=[], exclude=None, lines=[], needs=[], on=False, merged=False)
             rows.append(rec)
         if rec.get("rules") is None:
-            rec["rules"] = dict(separator=row.get("separator", ""), created=bool(row.get("created")), written=True)
+            if row.get("unlinked"):   # the user unlinked a folder a card was continued in: none there
+                rec["rules"] = dict(unlinked=True)
+                continue
+            rec["rules"] = dict(separator=row.get("separator", ""), created=bool(row.get("created")),
+                                written=not row.get("failed") or "created" in row)
         if "join" in row and isinstance(row.get("exclude"), str) and not rec.get("exclude"):
             rec.update(exclude=row["exclude"], lines=list(OLD_EXCLUDE), needs=[OLD_EXCLUDE[1]])
             if row["join"]:
@@ -240,7 +266,7 @@ def _fold_old(root, rows, globals_):
     for path, row in (old_globals.items() if isinstance(old_globals, dict) else ()):
         if isinstance(path, str) and isinstance(row, dict) and _key(path) not in known:
             globals_.append(dict(path=path, separator=row.get("separator", ""), created=bool(row.get("created")),
-                                 written=True))
+                                 written=not row.get("failed") or "created" in row))
 
 
 def load(root):
@@ -1084,7 +1110,7 @@ def targets():
 
 def setting(data, key):
     """project_instructions (CLAUDE.local.md in the working folders) or global_instructions (the global files): on
-    only when the user turned it on."""
+    unless the user turned it off."""
     from . import settings
     return settings.value(settings.load(data), key)
 
@@ -1127,11 +1153,12 @@ def _replace(text, body, row, name):
     if text.count(BEGIN) != int(bool(match)) or text.count(END) != int(bool(match)):
         raise ValueError(name)  # Ambiguous or truncated user edit.
     if match:
-        prefix = text[:match.start()]
-        if not body and row.get("separator"):
+        prefix, rest = text[:match.start()], text[match.end():]
+        # Not where a line of the user's follows right after the section: it parts the two.
+        if not body and row.get("separator") and rest[:1] in ("", "\r", "\n"):
             separator = row["separator"]
             prefix = prefix.removesuffix("\n" if separator is True else separator)
-        return bom + prefix + body + text[match.end():]
+        return bom + prefix + body + rest
     if not body:
         return bom + text
     row["separator"] = newline if _separator(text) else ""
@@ -1156,79 +1183,201 @@ def _write_target(target, text, info):
         temp.unlink(missing_ok=True)
 
 
-def _section(path, body, row, info, *, add):
-    """Writes body as this installation's section of the file at path (row: its separator, whether this
-    installation created the file, whether the section is in it as last written); empty body takes it out (the file
-    goes if this installation created it and nothing else is left). add: a file without the section may get it;
-    else a section the user took out stays out (returns False). Returns whether the section is in the file now."""
+class LeftAlone(ValueError):
+    """Why this installation does not write a section, or leaves the one there as it is (why): "edited", changed by the
+    user since, or not to be found cleanly; "other", another installation's; "tracked" and "unignored", a commit
+    would take the file along (Git tracks it; Git does not ignore it); "linked", the file is a link to another."""
+
+    def __init__(self, why, path):
+        super().__init__(Path(path).name)
+        self.why = why
+
+
+def _target(path):
+    """The file at path as a section is read and written there: where its folder leads, when that is a link. Raises
+    LeftAlone for a file that is a link itself."""
+    from .state import safe_child
+    try:
+        return safe_child(path.parent, path.name)
+    except ValueError as error:
+        raise LeftAlone("linked", path) from error
+
+
+def _in_repository(folder):
+    """Whether folder, or one it is in, has a .git, whatever Git says of it."""
+    return any(os.path.lexists(parent / ".git") for parent in (folder, *folder.parents))
+
+
+def _section_repository(folder, root, name):
+    """repository() for the file name with a section in folder. Raises OSError also where Git finds none though there
+    is a .git: a repository this Git does not read (an extension it does not know, another owner's) the user's own Git
+    may, and a commit would take the file along."""
+    found = repository(folder, root, (name,))
+    if found[0] is None and _in_repository(folder):
+        raise OSError(GIT_MISSING)
+    return found
+
+
+def _digest(section):
+    return hashlib.sha256(section.replace("\r\n", "\n").rstrip("\n").encode("utf-8")).hexdigest()
+
+
+_QUOTED = "'((?:[^{0}]|'[{0}])*)'".format(installer._PS_QUOTES)   # a word as handoff._powershell writes it
+_POWERSHELL = re.compile(f"& {_QUOTED} -I {_QUOTED} (.*)")
+
+
+def _command(line):
+    """(main.py, what follows it) of a section's command as handoff._invocation writes it, on Windows or elsewhere."""
+    match = _POWERSHELL.fullmatch(line)
+    if match:
+        return re.sub(f"'([{installer._PS_QUOTES}])", r"\1", match[2]), match[3]
+    words = shlex.split(line)
+    if len(words) < 4 or words[1] != "-I":
+        raise ValueError(line)
+    return words[2], " ".join(words[3:])
+
+
+def _script(section):
+    """The main.py the commands of a section run, or None when it is not built as every version has built them (render):
+    twelve lines, the peers and the groups as JSON, the five commands, all of one installation. What the three lines
+    of words say is not looked at."""
+    lines = section.replace("\r\n", "\n").rstrip("\n").split("\n")
+    if len(lines) != 12:
+        return None
+    try:
+        if not all(isinstance(json.loads(lines[i]), dict) for i in (2, 8)):
+            return None
+        run = {i: _command(lines[i]) for i in COMMANDS}
+    except (ValueError, RecursionError):
+        return None
+    if any(args != COMMANDS[i] for i, (_, args) in run.items()) or len({script for script, _ in run.values()}) != 1:
+        return None
+    return run[4][0]
+
+
+def _found(path, row, root):
+    """(the text of the file at path, the match of the section in it that is this installation's to write again or take
+    out; None: no section). Raises LeftAlone for any other."""
     old = _read(path)
-    if body and not BLOCK.search(old.removeprefix("\ufeff")) and row.get("written") and not add:
-        return False   # the user took it out by hand
+    text = old.removeprefix("\ufeff")
+    match = BLOCK.search(text)
+    if text.count(BEGIN) != int(bool(match)) or text.count(END) != int(bool(match)):
+        raise LeftAlone("edited", path)   # cut short, or more than one
+    if not match or row.get("written") and row.get("digest") == _digest(match.group()):
+        return old, match
+    script = _script(match.group())
+    if script is None:
+        raise LeftAlone("edited", path)
+    # The program it runs: this one (render writes ROOT's), another installation's, or one that is gone.
+    there = os.path.lexists(script)
+    own = any(_key(script) == _key(mine) or there and mine.exists() and os.path.samefile(script, mine)
+              for mine in (Path(root) / "main.py", ROOT / "main.py"))
+    if there and not own:
+        raise LeftAlone("other", path)
+    if row.get("written") and "digest" in row:
+        raise LeftAlone("edited", path)
+    return old, match
+
+
+def _back_up(data, path, old, *, whole):
+    """Before a global file is changed: the file as it is, kept in the data folder, one copy a file. The copy there
+    stays while the user's own text in it is the text there is now, so that it is the one from before Dot Bridge
+    wrote into the file, or from after the user last changed it. whole: the section counts as their text too (one
+    without a digest: its words may be theirs)."""
+    def own(text):
+        return text if whole else BLOCK.sub("", text.removeprefix("\ufeff")).rstrip("\r\n")
+    copy = Path(data) / BACKUPS / (hashlib.sha256(_key(path).encode("utf-8")).hexdigest()[:8] + "-" + path.name)
+    if not own(old) or copy.is_file() and own(copy.read_bytes().decode("utf-8", "replace")) == own(old):
+        return
+    copy.parent.mkdir(exist_ok=True)
+    installer.write_settings_file(copy, old.encode("utf-8"))
+
+
+def _section(path, body, row, info, root, *, restore=False, backups=None):
+    """Writes body as this installation's section of the file at path (row: its separator, whether this installation
+    created the file, whether the section is in it and its digest as last written); empty body takes it out (the file
+    goes if this installation created it and nothing else is left). A section the user took out is noted (removed) and
+    stays out, unless restore. Raises LeftAlone for one that is not this installation's to change. backups: the data
+    folder, for a file to copy there before it is changed (_back_up)."""
+    if restore:
+        row.pop("removed", None)
+    if row.get("removed") or not body and not row.get("written"):
+        return
+    old, match = _found(path, row, root)
+    if not match and row.get("written") and not restore:
+        row.update(written=False, removed=True)
+        row.pop("digest", None)
+        return
+    if match and not row.get("written"):   # one nobody has a record of any more: taken over
+        text = old.removeprefix("\ufeff")
+        row.update(separator="", created=not (text[:match.start()] + text[match.end():]).strip())
     new = _replace(old, body, row, path.name)
     if old != new:
+        if backups is not None and old:
+            _back_up(backups, path, old, whole=bool(match) and "digest" not in row)
         if not new and row.get("created"):
             path.unlink()
         else:
             row.setdefault("created", not path.exists())
             _write_target(path, new, info)
     row["written"] = bool(body)
-    return bool(body)
+    if body:
+        row["digest"] = _digest(body)
+    else:
+        row.pop("digest", None)
 
 
-def _rules_folder(root, rows, folder, body, *, add, group=None, rollback=None):
-    """CLAUDE.local.md of folder as body says (see _section), kept out of Git and recorded in rows. Raises
-    ValueError coded workdir_tracked when Git tracks it (or a .gitignore brings it back), OSError without Git."""
-    from . import i18n
-    from .state import safe_child
+def _rules_folder(root, rows, folder, body, *, restore=False, linked=False, group=None, rollback=None):
+    """CLAUDE.local.md of folder as body says (see _section), kept out of Git and recorded in rows. restore: also one
+    the user took out by hand; linked: the folder was linked or continued in just now, also after it was unlinked.
+    Raises LeftAlone when Git tracks the file or a .gitignore brings it back (a section there comes out), when the file
+    is a link, or when the section there is not this installation's to change; OSError without Git, or with one that
+    does not read the folder's repository."""
     folder = Path(folder)
     rec = record(rows, folder)
     row = dict((rec or {}).get("rules") or {})
+    row.pop("back", None)   # an earlier version's uninstall over kept files
+    if linked:
+        row.pop("unlinked", None)
+    if row.get("unlinked") or body and row.get("removed") and not (restore or linked):
+        rec.pop("rules_failed", None)
+        return
     if not body or not folder.is_dir():
         # Off, no longer linked, or the folder is gone (and its file with it): the section comes out.
         if rec is None:
             return
-        if rec.get("rules") and folder.is_dir():
-            target = safe_child(folder, RULES)
+        if row.get("written") and folder.is_dir():
+            target = _target(folder / RULES)
             _keep(rollback, target)
             info = Path(rec["exclude"]).parent if rec.get("exclude") else folder
-            _section(target, "", row, info if info.is_dir() else folder, add=False)
+            _section(target, "", row, info if info.is_dir() else folder, root)
         rec.pop("rules", None)
         rec.pop("rules_failed", None)
         _settle(rows, rec, rollback)
         return
-    target = safe_child(folder, RULES)
+    target = _target(folder / RULES)
     if not folder.is_absolute() or folder.resolve(strict=True) != folder:
         raise ValueError(RULES)
-    exclude, lines, tracked = repository(folder, root, (RULES,))
-    if tracked:
-        raise i18n.coded(ValueError("Git 已跟踪该文件夹的 CLAUDE.local.md，Dot Bridge 不往里写交接说明，"  # i18n: wire
-                                    "免得本机路径被提交进群仓库。请先让 Git 不再跟踪它（git rm --cached），"  # i18n: wire
-                                    "或关掉“工作目录里的 AI 交接说明”"),
-                         "workdir_tracked")
-    if not add and not row.get("written") and not row.get("back"):
-        return   # never written here: only adding (linking, the user turning it on) writes a new one
+    exclude, lines, tracked = _section_repository(folder, root, RULES)
+    info = exclude.parent if exclude is not None else folder
     there = lines if os.path.lexists(target) else []
-    added, joined = ([], False) if exclude is None else _add_lines(exclude, lines, rollback)
+    added, joined = ([], False) if exclude is None or tracked else _add_lines(exclude, lines, rollback)
     _keep(rollback, target)
     try:
-        if exclude is not None and not _ignored(folder, root, (RULES,)):
-            raise i18n.coded(ValueError(NOT_IGNORED), "workdir_tracked")
-        written = _section(target, body, row, exclude.parent if exclude is not None else folder,
-                           add=add or row.get("back"))
+        if tracked or exclude is not None and not _ignored(folder, root, (RULES,)):
+            if row.get("written"):   # not kept out of Git any more: a commit would take it along
+                _section(target, "", row, info, root)
+                rec["rules"] = row
+            raise LeftAlone("tracked" if tracked else "unignored", target)
+        _section(target, body, row, info, root, restore=restore or linked)
     except (OSError, ValueError):
         if added:
             _drop_lines(exclude, added, joined)
         raise
     if rec is None:
-        if not written:
-            return
         rec = dict(folder=str(folder), group=group, roots=[], exclude=None, lines=[], needs=[], on=False, merged=False)
         rows.append(rec)
-    row.pop("back", None)
-    if written:
-        rec["rules"] = row
-    else:
-        rec.pop("rules", None)
+    rec["rules"] = row
     rec.pop("rules_failed", None)
     _note(rows, rec, root, exclude, lines, added, joined, rollback, there)
     _settle(rows, rec, rollback)
@@ -1255,38 +1404,49 @@ def _bodies(root, config, data, lang=None):
     from .state import read_json
     state = read_json(Path(data) / "state.json", {}) or {}
     devices = state.get("devices", {}) or {}
-    groups = {group_key(r): _about(r, groupinfo.of(state, group_key(r))) for r in config.get("repos", [])
-              if isinstance(r, dict)}
+    groups = {}
+    for entry in config.get("repos", []):
+        with suppress(ValueError):   # an entry nothing can name (an old one without a repository): not said
+            if isinstance(entry, dict):
+                groups[group_key(entry)] = _about(entry, groupinfo.of(state, group_key(entry)))
     body = render(devices, lang or i18n.current(data), groups)
     me = devices.get("repo", {}).get("me")
     peers = devices.get("status") == "active" and any(m.get("id") != me for m in devices.get("members", []))
-    folders = [Path(row["workdir"]) for row in groups.values() if isinstance(row["workdir"], str) and row["workdir"]]
+    folders = [configured(root, row["workdir"]) for row in groups.values()
+               if isinstance(row["workdir"], str) and row["workdir"]]
     folders += [Path(f) for f in (state.get("card_workspaces", {}) or {}).values() if isinstance(f, str) and f]
     return body, body if groups or peers else "", folders
 
 
-def reconcile(root, config, data=None, *, add=(), add_globals=False, lang=None):
+def _why(error):
+    """What a record keeps of a section that is not as the settings say, for status."""
+    return error.why if isinstance(error, LeftAlone) else "error"
+
+
+def reconcile(root, config, data=None, *, add=(), turned_on=(), lang=None):
     """CLAUDE.local.md in the working folders and the sections in the global AI instruction files, as the settings
-    say: written again with what they say now where they are (the groups, the devices, the language, where this
-    installation is); taken out where the setting is off or the folder is no longer linked. add: folders that may
-    get a section they do not have (one linked or continued in just now); add_globals: the global files the user
-    was just shown (turning it on); nothing else gets a new one (starting, a roster change, a language change).
-    Returns whether every one is as the settings say (failures are recorded for the settings to show)."""
+    say: written with what they say now (the groups, the devices, the language, where this installation is) in every
+    linked folder and every installed tool's file; taken out where the setting is off or the folder is no longer
+    linked. A section the user took out by hand is written again only in the folders of add (linked or continued in
+    just now) and for the switches of turned_on (the settings' keys, turned on just now; the global one after the
+    window showed what goes where). Turning a switch off forgets what was taken out. Returns whether every one is as
+    the settings say (what is not is recorded for the settings to show)."""
     root = Path(root)
     data = Path(data) if data is not None else locations.data_dir(root)
     if not data.exists():
         return True
-    from . import projects
+    from . import projects, settings
     from .state import Store
     # The project list follows the groups' working folders at the same moments (Dot Bridge's own data, not the
     # user's files; it was refreshed with the instructions before they came here).
     projects.groups(Store(data), config)
     with _guard(root, data):
         document = _document(root)
-        if document is None:
+        stored = settings.load(data)
+        if document is None or isinstance(stored, settings.Unreadable):   # it may say off
             return False
         rows, globals_ = document["folders"], document["globals"]
-        project, global_on = setting(data, "project_instructions"), setting(data, "global_instructions")
+        project, global_on = (settings.value(stored, key) for key in ("project_instructions", "global_instructions"))
         body = global_body = ""
         wanted_folders = []
         if project or global_on:
@@ -1296,13 +1456,12 @@ def reconcile(root, config, data=None, *, add=(), add_globals=False, lang=None):
         ok = True
         candidates = {_key(r["folder"]): Path(r["folder"]) for r in rows if r.get("rules") or r.get("rules_failed")}
         if project:
-            candidates.update((_key(f), f) for f in wanted_folders if _key(f) in adding)
+            candidates.update((_key(f), f) for f in wanted_folders)
         for key, folder in sorted(candidates.items()):
             want = project and key in wanted_keys
-            # One that could not be written before (Git tracked it, say) is tried again as the user asked for it.
-            again = bool((record(rows, folder) or {}).get("rules_failed"))
             try:
-                _rules_folder(root, rows, folder, body if want else "", add=key in adding or again)
+                _rules_folder(root, rows, folder, body if want else "", restore="project_instructions" in turned_on,
+                              linked=key in adding)
             except (OSError, ValueError, RuntimeError) as error:
                 ok = False
                 rec = record(rows, folder)
@@ -1310,22 +1469,39 @@ def reconcile(root, config, data=None, *, add=(), add_globals=False, lang=None):
                     rec = dict(folder=str(folder), group=None, roots=[], exclude=None, lines=[], needs=[], on=False,
                                merged=False)
                     rows.append(rec)
-                tracked = getattr(error, "ui_code", None) == "workdir_tracked" and str(error) != NOT_IGNORED
-                rec["rules_failed"] = "tracked" if tracked else "error"
-        ok = _globals(globals_, global_body, on=global_on, add=add_globals and global_on) and ok
+                rec["rules_failed"] = _why(error)
+        ok = _globals(root, data, globals_, global_body, on=global_on, restore="global_instructions" in turned_on,
+                      # Saved: the user has answered it (the settings, the setup wizard), and knows.
+                      known=settings.saved(stored, "global_instructions")) and ok
         _save(root, rows, globals_=globals_)
         return ok
 
 
-def _globals(globals_, body, *, on, add):
-    """The sections in the global files (globals_ is changed in place). On: written again, with body, in the files
-    the user agreed to (add: and in each existing tool's file, the ones shown when turning it on); with nothing to
-    say (body empty) taken out, the files still agreed to. Off: taken out, and forgotten. A section the user took
-    out of a file by hand stays out: that file is forgotten. A tool uninstalled since is left alone."""
-    from .state import safe_child
+def _out_of_git(path, root):
+    """Raises LeftAlone when a commit would take the global file at path along: it is in a repository (its folder, or
+    one it is in, has a .git) that tracks it or does not ignore it. No line goes into that repository's exclude file:
+    whether the user keeps the file there is theirs to say. OSError without Git, or with one that does not read the
+    repository."""
+    folder = path.parent
+    if not _in_repository(folder):
+        return
+    _, _, tracked = _section_repository(folder, root, path.name)
+    if tracked:
+        raise LeftAlone("tracked", path)
+    if not _ignored(folder, root, (path.name,)):
+        raise LeftAlone("unignored", path)
+
+
+def _globals(root, data, globals_, body, *, on, restore=False, known=True):
+    """The sections in the global files (globals_ is changed in place). On: in the file of each installed tool, while
+    there is something to say (body); a tool uninstalled since is left alone. Off, with nothing to say, or in a file
+    that is no longer the tool's (CODEX_HOME or CLAUDE_CONFIG_DIR now points elsewhere): taken out. A record goes with
+    its section; that of one the user took out by hand stays while the setting is on. known: whether the user has been
+    asked; else the first files this installation ever writes are marked for the notice (tell)."""
     names = {_key(g["path"]) for g in globals_}
     current = {_key(path) for path in targets().values()}
-    if add:
+    first = not known and not any((g.get("written") or g.get("removed")) and not g.get("tell") for g in globals_)
+    if on and body:
         for path in targets().values():
             if path.parent.is_dir() and _key(path) not in names:
                 globals_.append(dict(path=str(path)))
@@ -1333,8 +1509,8 @@ def _globals(globals_, body, *, on, add):
     ok = True
     for row in list(globals_):
         path = Path(row["path"])
-        # A file that is no longer the tool's (CODEX_HOME or CLAUDE_CONFIG_DIR now points elsewhere): taken out.
         content = body if on and _key(path) in current else ""
+        row.pop("back", None)   # an earlier version's uninstall over kept files
         try:
             if not path.is_absolute() or path.name not in GLOBAL_NAMES:
                 raise ValueError(path.name)
@@ -1342,33 +1518,80 @@ def _globals(globals_, body, *, on, add):
                 row["written"] = False   # the tool was uninstalled: written again if it comes back
                 row.pop("failed", None)
                 continue
-            target = safe_child(path.parent, path.name)
-            kept = _section(target, content, row, target.parent, add=add or bool(row.get("back")))
-        except (OSError, ValueError, RuntimeError):
-            row["failed"] = True
+            if row.get("written") or content and (restore or not row.get("removed")):
+                target = _target(path)
+                try:
+                    if content:
+                        _out_of_git(target, root)
+                except LeftAlone:   # not kept out of Git any more: a commit would take it along
+                    _section(target, "", row, target.parent, root, backups=data)
+                    raise
+                new = not row.get("written")
+                _section(target, content, row, target.parent, root, restore=restore, backups=data)
+                if first and new and row.get("written"):
+                    row["tell"] = True
+        except (OSError, ValueError, RuntimeError) as error:
+            row["failed"] = _why(error)
             ok = False
-            continue
-        row.pop("failed", None)
-        row.pop("back", None)
-        if not on or _key(path) not in current or (content and not kept):
+            if content or row.get("written"):
+                continue
+        else:
+            row.pop("failed", None)
+        if not on or not content and not row.get("removed"):
             globals_.remove(row)
     return ok
 
 
+def tell(root, store):
+    """One notice, once, for the first global files this installation wrote by itself (_globals): which they are and
+    where to turn it off. Not where the user has answered the setting (the settings, the setup wizard, which has the
+    switch); while the wizard is not finished it waits. Not to be called while the state's lock is held."""
+    from . import desktop, i18n, notices, settings
+    rows = (_document(root) or {}).get("globals", [])
+    paths = [row["path"] for row in rows if row.get("tell")]
+    stored = settings.load(store.data)
+    if not paths or isinstance(stored, settings.Unreadable) or not desktop.setup_complete(store.data):
+        return
+    if not settings.saved(stored, "global_instructions"):
+        params = dict(files=", ".join(paths))
+        with store.edit() as state:
+            if not state.get("instructions_told"):
+                state["instructions_told"] = True
+                notices.add(store, state, {"key": "", "label": "Dot Bridge"}, "instructions",
+                            i18n.t("notice_instructions_written", "zh", **params),
+                            text_key="notice_instructions_written", params=params)
+    with _guard(root, store.data):
+        document = _document(root)
+        if document is not None:
+            for row in document["globals"]:
+                row.pop("tell", None)
+            _save(root, document["folders"], globals_=document["globals"])
+
+
 def preview_globals(root, config, data, lang=None):
-    """What turning the global files on writes, for the window to show first: the files (each existing tool's), the
-    tools not installed, and the section."""
-    found = {tool: path for tool, path in targets().items() if path.parent.is_dir()}
-    _, body, _ = _bodies(root, config, data, lang)
-    return dict(files=[str(path) for path in found.values()],
-                missing=[tool for tool in targets() if tool not in found], body=body)
+    """What turning the global files on writes, for the window to show first: the files (each installed tool's), those
+    left out as a commit would take them along (_out_of_git) or as they are links, the tools not installed, and the
+    section."""
+    files, in_git, linked, missing = [], [], [], []
+    for tool, path in targets().items():
+        if not path.parent.is_dir():
+            missing.append(tool)
+            continue
+        try:
+            _out_of_git(_target(path), root)
+            files.append(str(path))
+        except (OSError, LeftAlone) as error:
+            (linked if _why(error) == "linked" else in_git).append(str(path))
+    return dict(files=files, in_git=in_git, linked=linked, missing=missing, body=_bodies(root, config, data, lang)[1])
 
 
 def clear(root, *, preview=False):
     """Uninstalling: every section this installation wrote (CLAUDE.local.md, the global files) taken out, the user's
-    text around it as it is. Prints what it does. Returns what it could not take out (a section changed so that it
-    cannot be found cleanly, a file it cannot read or write), for the user to do by hand. The records stay, marked
-    to be written again by installing over kept files while the setting is on."""
+    text around it as it is. Prints what it does and what it keeps: a section the user changed, or one in a file that
+    is no longer text or has become a link, is theirs, and stops nothing. Returns what it could not take out (a file
+    it cannot read or write), for the user to do by hand. The records of what is kept, and of what the user took out
+    by hand, stay; installing again over kept files writes the others as the settings say."""
+    from .state import safe_child
     root = Path(root)
     data = locations.data_dir(root)
     residue = []
@@ -1384,44 +1607,66 @@ def clear(root, *, preview=False):
         done += [(Path(g["path"]), g) for g in globals_ if g.get("written")]
         for path, row in done:
             section = row.get("rules", row)
-            print(installer._installer_text(f"从 {path} 去掉 Dot Bridge 写的说明",  # i18n: cli
-                                            f"Removing Dot Bridge's section from {path}",
-                                            f"{path} から Dot Bridge が書いた説明を削除します"))  # i18n: cli
-            if preview:
-                continue
             try:
                 if os.path.lexists(path):
-                    info = path.parent if section is row else (Path(row["exclude"]).parent if row.get("exclude")
-                                                               else path.parent)
-                    _section(path, "", section, info if info.is_dir() else path.parent, add=False)
-                    if BEGIN in _read(path) or END in _read(path):
-                        raise ValueError(path.name)
-            except (OSError, ValueError, RuntimeError) as error:
+                    target = safe_child(path.parent, path.name)
+                    _, match = _found(target, section, root)
+                    if match:   # not one the user took out by hand since
+                        print(installer._installer_text(f"从 {path} 去掉 Dot Bridge 写的说明",  # i18n: cli
+                                                        f"Removing Dot Bridge's section from {path}",
+                                                        f"{path} から Dot Bridge が書いた説明を削除します"))  # i18n: cli
+                    if preview:
+                        continue
+                    info = path.parent if section is row else Path(row.get("exclude") or path).parent
+                    _section(target, "", section, info if info.is_dir() else path.parent, root,
+                             backups=data if section is row else None)
+                elif not preview:
+                    section.update(written=False, removed=True)
+            except OSError as error:
                 residue.append(dict(path=str(path), reason=installer._installer_text(
                     f"说明仍在（{error}），请手动删掉 {BEGIN} 与 {END} 之间的内容",  # i18n: cli
                     f"The section remains ({error}). Delete what is between {BEGIN} and {END} by hand",
                     f"説明が残っています（{error}）。{BEGIN} と {END} の間を手動で削除してください")))  # i18n: cli
                 continue
-            section["back"] = True
+            except (ValueError, RuntimeError) as error:
+                if _why(error) != "other":   # that one is not this installation's to speak of
+                    print(installer._installer_text(
+                        f"保留 {path} 里的 Dot Bridge 说明：标记内的内容或这个文件后来被改过。"  # i18n: cli
+                        f"不需要时请自己删掉 {BEGIN} 到 {END} 这一段",
+                        f"Keeping Dot Bridge's section in {path}: what is between the marks, or the file itself, was "
+                        f"changed since. Delete everything from {BEGIN} to {END} yourself once you no longer need it",
+                        f"{path} の Dot Bridge の説明を残します。マーク内の内容またはファイル自体が後から変更されて"  # i18n: cli
+                        f"います。不要になったら {BEGIN} から {END} までをご自身で削除してください"))  # i18n: cli
+                    continue
+                section.update(written=False)
+            if preview:
+                continue
             if section is not row:
+                if not section.get("removed"):
+                    row.pop("rules")
+                row.pop("rules_failed", None)
                 _settle(rows, row)
+            elif not section.get("removed"):
+                globals_.remove(row)
         if not preview:
             _save(root, rows, globals_=globals_)
     return residue
 
 
 def startup(root, config, data=None):
-    """Starting: the hooks and the sections as they should be, nothing added (a hook written before the portable
-    folder was moved runs from where it is now; sections say what is true now; what the settings turned off goes).
+    """Starting: the hooks as they should be, none added (one written before the portable folder was moved runs from
+    where it is now), and the sections as the settings say (reconcile), with the notice of the first ones (tell).
     Never raises; returns whether everything is as it should be."""
+    from .state import Store
     root = Path(root)
     try:
-        if not config.get("repos") and not registry(root).exists() and not any(
-                (locations.data_dir(root) / name).exists() for name in OLD_INDEX):
+        if not config.get("repos") and not locations.data_dir(root).exists():
             return True
         with _guard(root, data):
             sync(root, config, as_is=True)
-            return reconcile(root, config, data)
+            ok = reconcile(root, config, data)
+        tell(root, Store(data if data is not None else locations.data_dir(root)))
+        return ok
     except (OSError, ValueError, RuntimeError):
         return False
 
@@ -1441,7 +1686,8 @@ def files(root, config):
         try:
             if active(root, folder):
                 result.add(str(folder / FILES[0]))
-            if BLOCK.search(_read(folder / RULES).removeprefix("\ufeff")):
+            rules = (record(document["folders"], folder) or {}).get("rules") or {}
+            if rules.get("written") and BLOCK.search(_read(folder / RULES).removeprefix("\ufeff")):
                 result.add(str(folder / RULES))
         except (OSError, ValueError, RuntimeError):
             continue
@@ -1454,7 +1700,7 @@ def files(root, config):
             continue
     for row in document["globals"]:
         try:
-            if BLOCK.search(_read(Path(row["path"])).removeprefix("\ufeff")):
+            if row.get("written") and BLOCK.search(_read(Path(row["path"])).removeprefix("\ufeff")):
                 result.add(row["path"])
         except (OSError, ValueError):
             continue
@@ -1462,8 +1708,8 @@ def files(root, config):
 
 
 def status(root, data, lang):
-    """The settings' line about the sections: tools not installed (while the global files are on), folders whose
-    CLAUDE.local.md Git tracks, sections that could not be written."""
+    """The settings' line about the sections: tools not installed (while the global files are on), and each section
+    that is not as the settings say, by its file and why (_why)."""
     from . import i18n
     document = _document(Path(root)) or {"folders": [], "globals": []}
     parts = [i18n.t("project_rules", lang)]
@@ -1471,11 +1717,23 @@ def status(root, data, lang):
         missing = [tool for tool, path in targets().items() if not path.parent.is_dir()]
         if missing:
             parts.append(i18n.t("rules_not_installed", lang, tools=", ".join(missing)))
-    tracked = [r["folder"] for r in document["folders"] if r.get("rules_failed") == "tracked"]
-    if tracked:
-        parts.append(i18n.t("rules_tracked", lang, folders=", ".join(tracked)))
-    if any(r.get("rules_failed") == "error" for r in document["folders"]) or any(
-            g.get("failed") for g in document["globals"]):
+    def named(rows, field, why, name):
+        return ", ".join(name(row) for row in rows if row.get(field) == why)
+    folders_, globals_ = document["folders"], document["globals"]
+    for why in ("tracked", "unignored"):
+        found = named(folders_, "rules_failed", why, lambda row: row["folder"])
+        if found:
+            parts.append(i18n.t("rules_" + why, lang, folders=found))
+    in_git = ", ".join(row["path"] for row in globals_ if row.get("failed") in ("tracked", "unignored"))
+    if in_git:
+        parts.append(i18n.t("rules_global_in_git", lang, files=in_git))
+    for why in ("linked", "edited", "other"):
+        found = ", ".join(filter(None, (
+            named(folders_, "rules_failed", why, lambda row: str(Path(row["folder"]) / RULES)),
+            named(globals_, "failed", why, lambda row: row["path"]))))
+        if found:
+            parts.append(i18n.t("rules_" + why, lang, files=found))
+    if any(r.get("rules_failed") == "error" for r in folders_) or any(g.get("failed") in ("error", True) for g in globals_):
         parts.append(i18n.t("rules_failed", lang))
     return " ".join(parts)
 

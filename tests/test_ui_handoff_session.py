@@ -588,6 +588,13 @@ run(async () => {
   pick(page, selects()[2], id(2));
   assert.equal(always().disabled, true);
   assert.equal(always().closest("label").title, "Later, one press goes to the default session (or a new one), not the one chosen here");
+  pick(page, selects()[1], "new");                                      // nor a new one, while there is a default one
+  assert.equal(always().disabled, true);
+  goTo(page, "codex");                                                  // that can only open a new one
+  assert.equal(always().disabled, false);
+  goTo(page, "claude-cli");
+  pick(page, selects()[1], "running");
+  assert.deepEqual([selects()[2].value, always().disabled], [id(2), true]);
   await confirm(page);
   assert.deepEqual(asked, [["claude-cli", "running", id(2)]]);
 

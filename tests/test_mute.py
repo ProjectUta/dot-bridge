@@ -632,9 +632,6 @@ class MuteWalkTests(BridgeAdminTests):
         keys = {item["filename"]: self.store.item_key(item) for item in self.store.pending()}
         self.assertTrue(api.mark_read(keys[names[0]])["ok"])
         self.assertTrue(api.mark_read_many([keys[names[1]], keys[names[2]]])["ok"])
-        with self.store.edit() as state:
-            for row in state["outbox"].values():
-                row["undo_until"] = row["next_attempt"] = 0   # their undo window over
         self.assertTrue(outbox.drain_group(read_json(self.config), self.repo, self.store, config_path=self.config))
         self.assertEqual(self.store.read()["outbox"], {})   # all three went out (each row leaves once pushed)
         self.writer.run("pull", "--ff-only")

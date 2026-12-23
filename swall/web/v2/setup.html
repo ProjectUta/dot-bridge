@@ -23,6 +23,7 @@
   <script src="i18n/wizard.js" defer></script>
   <script src="mock.js" defer></script>
   <script src="workdir_field.js" defer></script>
+  <script src="rules_dialog.js" defer></script>
   <script src="setup.js" defer></script>
 </head>
 <body>
@@ -138,6 +139,29 @@
                   <span class="setup-hint" id="pref-workdir-hint"></span>
                 </div>
               </div>
+            </div>
+
+            <!-- The AI instructions Dot Bridge writes, in the words of the sidebar's settings (i18n/rules.js) -->
+            <div class="setup-card" id="pref-rules-card">
+              <div class="setting-toggle-row">
+                <div class="setting-toggle-copy">
+                  <span class="setup-label" id="pref-proj-rules-label"></span>
+                  <span class="setup-hint" id="pref-proj-rules-desc"></span>
+                </div>
+                <button class="switch-btn" id="pref-proj-rules-btn" type="button" role="switch" aria-labelledby="pref-proj-rules-label" aria-describedby="pref-proj-rules-desc">
+                  <span class="switch-knob"></span>
+                </button>
+              </div>
+              <div class="setting-toggle-row">
+                <div class="setting-toggle-copy">
+                  <span class="setup-label" id="pref-global-rules-label"></span>
+                  <span class="setup-hint" id="pref-global-rules-desc"></span>
+                </div>
+                <button class="switch-btn" id="pref-global-rules-btn" type="button" role="switch" aria-labelledby="pref-global-rules-label" aria-describedby="pref-global-rules-desc">
+                  <span class="switch-knob"></span>
+                </button>
+              </div>
+              <div class="setup-callout setup-callout--danger is-hidden-el" id="pref-rules-error" role="alert"></div>
             </div>
           </section>
 

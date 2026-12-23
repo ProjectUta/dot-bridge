@@ -144,9 +144,9 @@ def clean_rules(root):
     """Takes back what this installation wrote outside its folder (install_snapshot.unmerge_all, for every kind of
     uninstall: the session hooks and the BRIDGE_ME it added, CLAUDE.local.md, the sections in the global AI files,
     the exclude lines). Raises with what is left to do by hand (the hook in settings it cannot read, parse or write;
-    a section it cannot find cleanly), so that nothing is deleted before. Returns what it did and kept, said at the
-    end: a backup of the user kept because it differs from the settings, BRIDGE_ME it cannot tell is its own, exclude
-    lines left for files still there. None of these stops the uninstall."""
+    a file with a section it cannot read or write), so that nothing is deleted before. Returns what it did and kept,
+    said at the end: a backup of the user kept because it differs from the settings, BRIDGE_ME it cannot tell is its
+    own, a section the user changed, exclude lines left for files still there. None of these stops the uninstall."""
     from contextlib import redirect_stdout
     from io import StringIO
     import install_snapshot as integrations
@@ -209,17 +209,22 @@ def pending_letters(root):
 def skipped_groups(root, lang):
     """The groups leaving skips, as main.py farewell does for every group: those nothing can be pushed to however
     often it is tried (groups.write_refusal: read-only, a protocol this version only reads, a bridge not confirmed
-    yet). One line each, with why, in lang; none when config.json or state.json cannot be read (farewell says why)."""
+    yet), and those whose member list, as last fetched, does not have the user. One line each, with why, in lang; none
+    when config.json or state.json cannot be read (farewell says why)."""
     from .groups import group_key, write_refusal
     from .state import Store
     try:
         store, lines = Store(locations.data_dir(root)), []
-        for repo in locations.read_config(locations.config_path(root))["repos"]:
+        config = locations.read_config(locations.config_path(root))
+        for repo in config["repos"]:
             # Its folder as main.validate_config has it, which a bridge's last scan compares.
             refusal = write_refusal(dict(repo, path=str(locations.resolve_config_value(repo["path"], root))), store)
-            if refusal and refusal[1]:
+            why = refusal[0] if refusal and refusal[1] else None
+            if refusal is None and _membership(root, config, repo) == "":
+                why = f"{repo['me']} 不在成员名单里"  # i18n: wire
+            if why:
                 lines.append(i18n.t("remove_leave_skipped", lang, group=group_key(repo),
-                                    detail=i18n.diagnostic(refusal[0], lang)))
+                                    detail=i18n.diagnostic(why, lang)))
         return lines
     except (OSError, ValueError, LookupError, TypeError, AttributeError):
         return []
@@ -308,7 +313,8 @@ def group_lines(root, lang, said=None):
     lines = general
     for group, repo in repos.items():
         rows = told.get(group, [])
-        why = next(((i, found[1]) for i, line in enumerate(rows) for key in ("grp_bye_failed", "grp_bye_skipped")
+        why = next(((i, found[1]) for i, line in enumerate(rows) for key in ("grp_bye_failed", "grp_bye_skipped",
+                                                                                "grp_bye_not_listed")
                     if (found := _told(key, lang, group, line))), None)
         if rows and why is None:
             plain = ("grp_bye_pushed_leave", "grp_bye_owed", "grp_bye_departed")

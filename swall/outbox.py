@@ -13,7 +13,7 @@ from .groups import delivery_guard, group_key, require_writable
 from .parser import reply_defaults, roster_table
 from .state import LockBusy, Store, put_back, read_key, withdraw_waiting
 
-UNDO_SECONDS = 10      # a read receipt, or a letter sent from the window, waits this long first: it can be taken back
+UNDO_SECONDS = 10      # a letter sent from the window waits this long first: it can be taken back
 STUCK_ATTEMPTS = 6     # still not out after this many tries (the wait between them is 30 minutes by then): one notice
 CANCELLED = ("cancelled", "busy", "already_delivered", "maybe_delivered")   # what cancel() can say
 
@@ -32,7 +32,7 @@ def _task(repo, kind, name, pinned, *, undo=False, **fields):
 
 
 def read_task(config, repo, store, item, queue_key=None, *, checked=None, record=None):
-    """Marking as read: the receipt waits UNDO_SECONDS before it goes out (marked by the user, or handed to an AI)."""
+    """Marking as read (by the user, or handed to an AI): the receipt goes out at once."""
     group = group_key(repo)
     if record is None:
         record = store.read()["repos"].get(group, {})
@@ -59,7 +59,7 @@ def read_task(config, repo, store, item, queue_key=None, *, checked=None, record
                 raise ValueError("原信与已批准版本不一致")
             send._approved(config, repo, Git(repo["path"]), reviewed, checked, None, expected_blob=checked["blob_id"],
                            state=store.read())
-    return _task(repo, "read", item["filename"], checked["pinned"], undo=True, blob=checked["blob_id"],
+    return _task(repo, "read", item["filename"], checked["pinned"], blob=checked["blob_id"],
                  fingerprint=checked["fingerprint"], queue_key=queue_key)
 
 
@@ -100,8 +100,8 @@ def enqueue(store, tasks, *, replace_id=None):
             del state["outbox"][replace_id]
         for task in tasks:
             enqueue_task(store, state, task)
-        # Marked as read from now on (the undo window aside): no running session is to take them in after this. Once
-        # none was refused, and all at once: none of them is left waiting anew as another one's (handoff.withdraw).
+        # Marked as read from now on: no running session is to take them in after this. Once none was refused, and
+        # all at once: none of them is left waiting anew as another one's (handoff.withdraw).
         withdraw_waiting(store, state, *{read_key(task) for task in tasks if task["kind"] == "read"} - {None})
 
 
@@ -203,8 +203,10 @@ def overlay(result, state, group):
             messages.append(row)
         if not sent:
             row["outbox_id"] = task["id"]
-            # Still to go out: until when it can be taken back, and, once tried, how often, why not and when next.
-            row.update(undo_until=task.get("undo_until"), attempts=task.get("attempts", 0))
+            # Still to go out: once tried, how often, why not and when next; a letter, until when it can be taken back.
+            row["attempts"] = task.get("attempts", 0)
+            if task["kind"] == "compose":
+                row["undo_until"] = task.get("undo_until")
             if not failed and task.get("attempts"):
                 row.update(last_error=task.get("last_error", ""), next_attempt=task.get("next_attempt"))
         if failed:
@@ -459,7 +461,8 @@ def cancel(store, repo, id):
 
 
 def wait_seconds(state, longest, now=None, *, device=False):
-    """How long the delivery worker may sleep: until the next task is due (an undo window ending), at most longest.
+    """How long the delivery worker may sleep: until the next task is due (the undo window of a letter ending, or
+    the wait before another try), at most longest.
     device: for the device worker (webui._watch_devices), its tasks only; else the groups' only."""
     now = time.time() if now is None else now
     due = [r.get("next_attempt", 0) for r in state["outbox"].values()

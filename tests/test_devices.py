@@ -1,6 +1,7 @@
 """Two installations and an untrusted local bare origin. No network."""
 import base64
 import json
+import threading
 import time
 from unittest.mock import Mock, patch
 
@@ -74,6 +75,11 @@ class DevicesTests(RepositoryFixture):
         preview = api.client_devices_preview(action, args)
         self.assertTrue(preview["ok"], preview)
         result = api.client_devices_confirm(action, args, preview["preview_hash"], True)
+        self.assertTrue(result["ok"], result)
+        return result
+
+    def mark(self, api, id):
+        result = api.client_devices_mark_read(id)
         self.assertTrue(result["ok"], result)
         return result
 
@@ -403,19 +409,16 @@ class DevicesTests(RepositoryFixture):
             self.assertNotIn("task", message)
             self.assertEqual(message["analysis"], VALID)
             self.assertEqual(len(device_keys(target._store.read())), 1)
-            review = target.client_devices_preview("read", dict(id=message["id"]))
+            review = target.client_devices_preview("handoff", dict(id=message["id"], target="file"))
             self.assertEqual(review["raw"], raw)
-            queued = self.apply(target, "read", id=message["id"])
-            # As a letter's: the receipt waits its undo window first, a sync meanwhile leaves it queued.
-            self.assertGreaterEqual(queued["undo_until"], time.time() + outbox.UNDO_SECONDS - 5)
+            queued = self.mark(target, message["id"])
+            # As a letter's: the receipt goes out with the next sync, with no time to take it back first.
             waiting, = [m for m in target.client_devices_messages(sender)["messages"] if m["id"] == message["id"]]
-            self.assertEqual([waiting[k] for k in ("receipt", "outbox_id", "undo_until", "attempts", "read")],
-                             ["pending", queued["job"], queued["undo_until"], 0, False])
-            self.sync(target)
-            self.assertIn(queued["job"], target._store.read()["outbox"])
+            self.assertEqual([waiting[k] for k in ("receipt", "outbox_id", "attempts", "read")],
+                             ["pending", queued["job"], 0, False])
+            self.assertFalse([name for row in (queued, waiting) for name in row if name == "undo_until"])
             self.assertNotIn(message["id"] + ".json", Git(self.origin).objects("main", remote.RECEIPTS))
-            with patch("swall.devices.time.time", return_value=queued["undo_until"] + 1):
-                delivered = self.sync(target)
+            delivered = self.sync(target)
             self.assertFalse(target._store.read()["outbox"], target._store.read()["outbox"])
             self.assertFalse(delivered["notices"])
             self.assertTrue(Git(self.origin).objects("main", remote.RECEIPTS))
@@ -423,7 +426,7 @@ class DevicesTests(RepositoryFixture):
             rows = source.client_devices_messages(peer)["messages"]
             self.assertTrue(next(m for m in rows if m["id"] == message["id"])["read"])
 
-    def test_a_read_receipt_is_taken_back_in_its_undo_window_as_a_letters_is(self):
+    def test_a_read_receipt_that_has_not_gone_out_is_taken_back_as_a_letters_is(self):
         a, b = self.pair()
         tail = self.a.client_devices_status()["tail"]
         self.assertTrue(self.a.client_devices_send(dict(me=a, to=b, tail=tail, body="Hello"))["queued"])
@@ -439,7 +442,7 @@ class DevicesTests(RepositoryFixture):
         # doorbell rings), the receipt still to go out.
         self.assertEqual(device_keys(store.read()), {store.key("devices", message["id"])})
         with patch("swall.health.ring") as ring:
-            job = self.apply(self.b, "read", id=message["id"])["job"]
+            job = self.mark(self.b, message["id"])["job"]
         ring.assert_called_with(store.data)
         self.assertEqual((device_keys(store.read()), len(device_waiting(store.read()))), (set(), 1))
         self.assertEqual(scan._summary(store, [])["attention"]["letters"], 0)
@@ -461,21 +464,27 @@ class DevicesTests(RepositoryFixture):
         self.assertFalse(again["read"])
         self.assertNotIn("receipt", again)
         self.assertEqual(self.b.client_cancel_outbox([job])["results"][0]["outcome"], "gone")
-        with patch("swall.devices.time.time", return_value=time.time() + outbox.UNDO_SECONDS + 1):
-            self.sync(self.b)
-            self.sync(self.a)
+        self.sync(self.b)
+        self.sync(self.a)
         self.assertNotIn(message["id"] + ".json", Git(self.origin).objects("main", remote.RECEIPTS))
         self.assertFalse(read_on(self.a, b)["read"])
         # One that has been tried may have gone out: taken back all the same, and said so.
-        job = self.apply(self.b, "read", id=message["id"])["job"]
+        job = self.mark(self.b, message["id"])["job"]
         with store.edit() as state:
             state["outbox"][job]["attempts"] = 1
         self.assertEqual(device_mail.cancel(store, job)[0], "maybe_delivered")
-        # Read again and left alone: it goes out once its window is over.
-        queued = self.apply(self.b, "read", id=message["id"])
-        self.assertAlmostEqual(outbox.wait_seconds(store.read(), 60, queued["undo_until"] - 4, device=True), 4, 3)
-        self.assertEqual(outbox.wait_seconds(store.read(), 60, queued["undo_until"] - 4), 60)   # not the groups'
-        with patch("swall.devices.time.time", return_value=queued["undo_until"] + 1):
+        # Read again and left alone: it goes out. One an older version queued with an undo window waits that out, and
+        # the page is not told of it.
+        job = self.mark(self.b, message["id"])["job"]
+        due = time.time() + 10
+        with store.edit() as state:
+            state["outbox"][job].update(undo_until=due, next_attempt=due)
+        self.assertNotIn("undo_until", read_on(self.b, a))
+        self.assertAlmostEqual(outbox.wait_seconds(store.read(), 60, due - 4, device=True), 4, 3)
+        self.assertEqual(outbox.wait_seconds(store.read(), 60, due - 4), 60)   # not the groups'
+        self.sync(self.b)
+        self.assertIn(job, store.read()["outbox"])
+        with patch("swall.devices.time.time", return_value=due + 1):
             self.sync(self.b)
             self.sync(self.a)
         self.assertTrue(read_on(self.a, b)["read"])
@@ -495,18 +504,15 @@ class DevicesTests(RepositoryFixture):
         def read_on(side, peer):
             return next(m for m in side.client_devices_messages(peer)["messages"] if m["id"] == message["id"])
 
-        job = self.apply(self.b, "read", id=message["id"])["job"]
-        later = time.time() + outbox.UNDO_SECONDS + 1
-        with patch("swall.devices.time.time", return_value=later), \
-                patch("swall.device_mail._prepare", side_effect=ValueError("refused")):
+        job = self.mark(self.b, message["id"])["job"]
+        with patch("swall.device_mail._prepare", side_effect=ValueError("refused")):
             self.sync(self.b)
         self.assertEqual(store.read()["outbox"][job]["status"], "failed")
         self.assertEqual([read_on(self.b, a)[k] for k in ("receipt", "outbox_id", "read")], ["failed", job, False])
-        with patch("swall.devices.time.time", return_value=later + 60):
+        with patch("swall.devices.time.time", return_value=time.time() + 60):
             self.sync(self.b)                                      # not tried again
         self.assertEqual(store.read()["outbox"][job]["attempts"], 1)
-        preview = self.b.client_devices_preview("read", dict(id=message["id"]))
-        refused = self.b.client_devices_confirm("read", dict(id=message["id"]), preview["preview_hash"], True)
+        refused = self.b.client_devices_mark_read(message["id"])
         self.assertFalse(refused["ok"], refused)
         self.assertEqual(list(store.read()["outbox"]), [job])
         result = self.b.client_cancel_outbox([job])
@@ -514,12 +520,162 @@ class DevicesTests(RepositoryFixture):
                                                                        message=message["id"])]))
         self.assertEqual(store.read()["outbox"], {})
         self.assertNotIn("receipt", read_on(self.b, a))
-        queued = self.apply(self.b, "read", id=message["id"])
-        with patch("swall.devices.time.time", return_value=queued["undo_until"] + 1):
-            self.sync(self.b)
-            self.sync(self.a)
+        self.mark(self.b, message["id"])
+        self.sync(self.b)
+        self.sync(self.a)
         self.assertTrue(read_on(self.a, b)["read"])
         self.assertTrue(read_on(self.b, a)["read"])
+
+    def unread(self, *bodies):
+        """The devices a and b, and what a has sent b: body -> id."""
+        a, b = self.pair()
+        self.write(a, b, *bodies)
+        self.sync(self.b)
+        return a, b, {m["body"]: m["id"] for m in self.b.client_devices_messages(a)["messages"]}
+
+    def write(self, a, b, *bodies):
+        for body in bodies:
+            tail = self.a.client_devices_status()["tail"]
+            self.assertTrue(self.a.client_devices_send(dict(me=a, to=b, tail=tail, body=body))["queued"])
+        self.assertTrue(devices.drain(self.config, self.a._store))
+
+    def was_read(self, api, peer):
+        return {m["body"]: m["read"] for m in api.client_devices_messages(peer)["messages"]}
+
+    def test_marking_as_read_waits_for_nothing(self):
+        # Nothing is fetched, a push under way is not waited for, and what the sender has sent meanwhile is no obstacle:
+        # the receipt is signed from what the last sync verified, and goes out on the remote as it is by then.
+        a, b, ids = self.unread("First", "Second")
+        store = self.b._store
+        args = dict(id=ids["First"], target="file")
+        with patch.object(remote, "current", side_effect=OSError("offline")):
+            self.assertFalse(self.b.client_devices_preview("handoff", args)["ok"])      # the control: this one fetches
+            self.mark(self.b, ids["First"])
+        started, go = threading.Event(), threading.Event()
+        publish = remote.publish
+
+        def slow(*args, **kwargs):
+            started.set()
+            self.assertTrue(go.wait(30))
+            return publish(*args, **kwargs)
+
+        with patch.object(remote, "publish", side_effect=slow):
+            push = threading.Thread(target=devices.drain, args=(self.config, store))
+            push.start()
+            try:
+                self.assertTrue(started.wait(30))
+                self.assertTrue(FileLock(store.data / "devices.lock", stale_after=None).observed_active())
+                self.mark(self.b, ids["Second"])
+            finally:
+                go.set()
+                push.join(30)
+        self.assertEqual(self.was_read(self.b, a), {"First": True, "Second": False})
+        self.write(a, b, "Third")                                       # b has not seen it: its pin is behind
+        self.assertNotEqual(store.read()["devices"]["pin"], Git(self.origin).text("rev-parse", "refs/heads/main"))
+        self.sync(self.b)
+        self.sync(self.a)
+        self.assertEqual(store.read()["outbox"], {})
+        for api, peer in ((self.a, b), (self.b, a)):
+            self.assertEqual(self.was_read(api, peer), {"First": True, "Second": True, "Third": False})
+
+    def test_only_an_unread_message_for_this_device_is_marked_as_read(self):
+        a, b, ids = self.unread("Hello")
+        for api, id in ((self.a, ids["Hello"]), (self.b, "f" * 64), (self.b, None), (self.b, ["x"])):
+            self.assertFalse(api.client_devices_mark_read(id)["ok"], id)
+            self.assertEqual(api._store.read()["outbox"], {})
+        for change in (dict(status="alarm"), dict(public="0" * 64)):
+            before = self.b._store.read()["devices"]
+            with self.b._store.edit() as state:
+                state["devices"].update(change)
+            self.assertFalse(self.b.client_devices_mark_read(ids["Hello"])["ok"], change)
+            with self.b._store.edit() as state:
+                state["devices"] = before
+        self.mark(self.b, ids["Hello"])                                 # the control
+        self.assertFalse(self.b.client_devices_mark_read(ids["Hello"])["ok"])            # queued already
+        self.sync(self.b)
+        self.assertEqual(self.was_read(self.b, a), {"Hello": True})
+        self.assertFalse(self.b.client_devices_mark_read(ids["Hello"])["ok"])            # read already
+
+    def test_a_receipt_is_checked_again_as_it_is_pushed(self):
+        # Marked as read without a look at the remote: what has changed there since is seen by the push.
+        a, b, ids = self.unread("Kept", "Changed")
+        store = self.b._store
+        jobs = {body: self.mark(self.b, id)["job"] for body, id in ids.items()}
+        self.edit(remote.LETTERS + "/" + a + "-2.json", b"{}")
+        self.sync(self.b)
+        self.assertEqual([(id, t["status"]) for id, t in store.read()["outbox"].items()], [(jobs["Changed"], "failed")])
+        self.assertEqual(set(Git(self.origin).objects("main", remote.RECEIPTS)), {ids["Kept"] + ".json"})
+
+    def test_no_receipt_goes_out_to_a_device_taken_off_the_list(self):
+        a, b, ids = self.unread("Hello")
+        job = self.mark(self.b, ids["Hello"])["job"]
+        self.apply(self.b, "remove", id=a)                              # its sender
+        self.assertEqual(list(self.b._store.read()["outbox"]), [job])
+        self.sync(self.b)
+        self.assertEqual(self.b._store.read()["outbox"][job]["status"], "failed")
+        self.assertEqual(Git(self.origin).objects("main", remote.RECEIPTS), {})
+
+    def test_no_receipt_goes_out_from_a_device_taken_off_the_list(self):
+        a, b, ids = self.unread("Hello")
+        self.mark(self.b, ids["Hello"])
+        self.apply(self.a, "remove", id=b)
+        self.assertEqual(self.sync(self.b)["status"], "removed")
+        self.assertEqual(Git(self.origin).objects("main", remote.RECEIPTS), {})
+
+    def test_a_receipt_that_had_gone_out_after_all_is_not_sent_again(self):
+        # The answer to the push was lost: tried, it can be taken back ("maybe delivered"). Marked as read once more, the
+        # new receipt finds the first one on the remote: read is read, and nothing is left to fail.
+        a, b, ids = self.unread("Hello")
+        store, publish = self.b._store, remote.publish
+
+        def lost(*args, **kwargs):
+            publish(*args, **kwargs)
+            raise OSError("fixture: no answer")
+
+        job = self.mark(self.b, ids["Hello"])["job"]
+        with patch.object(remote, "publish", side_effect=lost):
+            self.sync(self.b)
+        self.assertEqual(store.read()["outbox"][job]["attempts"], 1)
+        self.assertEqual(self.b.client_cancel_outbox([job])["results"][0]["outcome"], "maybe_delivered")
+        first = Git(self.origin).objects("main", remote.RECEIPTS)
+        self.assertEqual(set(first), {ids["Hello"] + ".json"})
+        with patch.object(p, "now", return_value="2099-01-01T00:00:00Z"):
+            self.assertNotEqual(self.mark(self.b, ids["Hello"])["job"], job)
+        self.sync(self.b)
+        self.assertEqual(store.read()["outbox"], {})
+        self.assertEqual(Git(self.origin).objects("main", remote.RECEIPTS), first)
+        self.assertEqual(self.was_read(self.b, a), {"Hello": True})
+
+    def test_a_message_marked_as_read_can_still_be_handed_off(self):
+        # By mistake, or while its analysis was under way: only whether there is one counts (or that there is no AI).
+        # "Going" is marked and its receipt pushed during the analysis, "Queued" is marked with its receipt waiting.
+        a, b, ids = self.unread("Going", "Queued")
+        store = self.b._store
+        row = lambda body: next(m for m in self.b.client_devices_messages(a)["messages"] if m["body"] == body)
+        args = lambda body: dict(id=ids[body], target="codex")
+        confirm_backend(self.config, store.data)
+        self.sync(self.b)
+        self.assertFalse(row("Going")["handoff_ready"])
+        self.assertFalse(self.b.client_devices_preview("handoff", args("Going"))["ok"])  # the control: not analyzed yet
+
+        def analyzer(raw, *_args, **_kwargs):
+            if "Going" in raw:
+                self.mark(self.b, ids["Going"])
+                self.sync(self.b)
+                self.assertEqual((row("Going")["read"], row("Going")["handoff_ready"]), (True, False))
+            return VALID, None
+
+        devices.sync(self.config, store, analyzer=analyzer, budget=2)
+        job = self.mark(self.b, ids["Queued"])["job"]
+        self.assertEqual([(row(body)["read"], row(body).get("receipt"), row(body)["handoff_ready"], row(body)["analysis"])
+                          for body in ids], [(True, None, True, VALID), (False, "pending", True, VALID)])
+        with patch("swall.handoff.available_targets", return_value=["codex"]), \
+                patch("swall.handoff.open_handoff", return_value={"outcome": "started"}) as launch:
+            for body in ids:
+                result = self.apply(self.b, "handoff", **args(body))
+                self.assertEqual((result["outcome"], result["read"], list(store.read()["outbox"])),
+                                 ("started", False, [job]))             # no second receipt
+        self.assertEqual(launch.call_count, 2)
 
     def test_a_message_being_sent_is_not_taken_back_as_a_receipt_is(self):
         # client_cancel_outbox takes back the read receipts of device messages only, not a message on its way.
@@ -573,12 +729,13 @@ class DevicesTests(RepositoryFixture):
                                  available=["codex"])
             self.assertEqual(result["code"], "no_workspace")
             opened.assert_not_called()
-            # The AI has it: its read receipt is queued as "read" does it, with the undo window; it can go again.
+            # The AI has it: its read receipt is queued as "Mark as read" does it; it can go again.
             state = self.b._store.read()
             key = self.b._store.key("devices", item["id"])
             task, = state["outbox"].values()
-            self.assertEqual((task["kind"], task["envelope"]["message"], queued["job"], queued["undo_until"]),
-                             ("device", item["id"], task["id"], task["undo_until"]))
+            self.assertEqual((task["kind"], task["envelope"]["message"], queued["job"]),
+                             ("device", item["id"], task["id"]))
+            self.assertFalse({"undo_until", "next_attempt"} & (set(task) | set(queued)))
             self.assertTrue(queued["read"] and queued["queued"])
             self.assertEqual(state["handoffs"][key][-1]["outcome"], "prefilled")
             again, = self.b.client_devices_messages(a)["messages"]
@@ -604,9 +761,8 @@ class DevicesTests(RepositoryFixture):
             self.assertEqual([r["outcome"] for r in self.b._store.read()["handoffs"][key]],
                              ["prefilled", "prefilled", "folder", "started"])
             # It goes out like any other: read on both devices.
-            queued = self.apply(self.b, "handoff", **args)
-            with patch("swall.devices.time.time", return_value=queued["undo_until"] + 1):
-                self.sync(self.b)
+            self.apply(self.b, "handoff", **args)
+            self.sync(self.b)
             self.sync(self.a)
             for side, peer in ((self.a, b), (self.b, a)):
                 self.assertTrue(side.client_devices_messages(peer)["messages"][0]["read"])

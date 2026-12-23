@@ -201,7 +201,7 @@ def plan(config, repo, git, base, kind, note="", now=None, *, short=False, keep=
     text = contracts.decode("utf-8")
     roster, departed = parse_roster(text), parse_departed(text)
     if me not in roster:
-        raise ValueError(f"{me} 不在成员名单里")  # i18n: cli
+        raise i18n.coded(ValueError(f"{me} 不在成员名单里"), "not_in_roster")  # i18n: cli
     changes, ticked, archived, skipped, kept = {}, [], [], [], []
     already = me in departed
     if short and already:

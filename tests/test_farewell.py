@@ -392,8 +392,8 @@ class FarewellTests(RepositoryFixture):
         for lang, wanted in (("zh", "[demo/group] 通知失败：Nobody 不在成员名单里"),
                              ("en", "[demo/group] Notice failed: Nobody is not on the member list."),
                              ("ja", "[demo/group] 通知できませんでした：Nobody はメンバーリストにいません。")):
-            self.assertEqual(self.farewell_cli(lang, "--leave")[::2], (1, wanted))
-        self.assertEqual(self.farewell_cli("en", "--leave", "--dry-run")[::2],
+            self.assertEqual(self.farewell_cli(lang, "--leave", "--repo", "demo/group")[::2], (1, wanted))
+        self.assertEqual(self.farewell_cli("en", "--leave", "--dry-run", "--repo", "demo/group")[::2],
                          (1, "[demo/group] Notice failed: The dry run did not finish. "
                              "See the details in the review window."))
         for lang in ("en", "ja"):
@@ -554,9 +554,33 @@ class FarewellTests(RepositoryFixture):
         self.assertIn("干跑", out.getvalue())
         self.repo["me"] = "Nobody"
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
-            code = main.main(["farewell", "--leave"], config=self.config, store=self.store)
+            code = main.main(["farewell", "--leave", "--repo", "demo/group"], config=self.config, store=self.store)
         self.assertEqual(code, 1)
         self.assertIn("不在成员名单里", err.getvalue())
+
+    def test_leaving_every_group_skips_one_whose_member_list_does_not_have_the_user(self):
+        # Nothing to leave there, however often it is tried: said and skipped, for real and in a dry run, and the
+        # uninstall dialog lists it first. Positive control: the same group with the user in the list is left.
+        from swall import i18n, maintenance
+        before = self.remote()
+        self.repo["me"] = "Nobody"
+        config = self.folder / "config.json"
+        config.write_text(json.dumps(dict(self.config, repos=[self.repo])), encoding="utf-8")
+        for lang, wanted in (("zh", "[demo/group] 不用退出，跳过、不通知：Nobody 不在成员名单里"),
+                             ("en", "[demo/group] Skipped without a notice, as there is nothing to leave: Nobody is not on the member list.")):
+            for more in ((), ("--dry-run",)):
+                self.assertEqual(self.farewell_cli(lang, "--leave", *more), (0, wanted, ""))
+        self.assertEqual(self.remote(), before)
+        line = i18n.t("remove_leave_skipped", "en", group="demo/group", detail=i18n.diagnostic("Nobody 不在成员名单里", "en"))
+        self.assertEqual(maintenance.skipped_groups(self.folder, "en"), [line])
+        said = maintenance.group_lines(self.folder, "en", [wanted])
+        self.assertEqual(len(said), 1)
+        self.assertIn("Nobody is not on the member list", said[0])
+        self.repo["me"] = "Me"
+        config.write_text(json.dumps(dict(self.config, repos=[self.repo])), encoding="utf-8")
+        self.assertEqual(maintenance.skipped_groups(self.folder, "en"), [])
+        self.assertEqual(self.farewell_cli("en", "--leave")[0], 0)
+        self.assertNotEqual(self.remote(), before)
 
     def test_leaving_every_group_skips_those_nothing_can_be_pushed_to(self):
         # A read-only group, one on a protocol this version only reads and a bridge not confirmed yet: no retry

@@ -45,6 +45,7 @@ _METHODS = ("get_state", "select", "send", "mark_read", "mark_read_many", "hando
             "handoff_sessions", "client_open_handoff_note", "client_set_device_handoff_folder", "ignore", "open_letter",
             "ack", "close", "get_change", "get_settings", "set_backend", "set_language",
             "client_window_drag", "client_window_moved", "client_drawer_on_top", "set_drawer_on_top",
+            "client_drawer_auto_hide", "set_drawer_auto_hide",
             "client_drawer_minimize", "client_drawer_close", "client_chat_minimize", "client_drawer_hold") + CLIENT_METHODS
 _ICON = Path(__file__).with_name("web") / "app.ico"
 _ICON_DARK = _ICON.with_name("app-dark.ico")  # 深色任务栏用：描边换成浅色，不然看着小一圈
@@ -176,7 +177,8 @@ def _write(method, *, persist=False, windows=False):
             if posted:
                 self._refresh(groups=posted, kinds=["notices"])
         elif result.get("ok"):
-            device_write = method.__name__ in ("client_devices_send", "client_devices_confirm",
+            device_write = method.__name__ in ("client_devices_send", "client_devices_mark_read",
+                                               "client_devices_confirm",
                                                "client_device_card_confirm", "client_device_card_continue",
                                                "client_device_file_action", "client_device_files_delete",
                                                "client_devices_start_confirm")
@@ -462,7 +464,8 @@ class Api(ClientApi):
         self._drawer_dock = None  # bounds of the display it is docked to; None while it floats
         self._drawer_side = "right"   # the edge of that display it is docked to (the last one while it floats)
         self._drawer_inner = None  # docked, but floating on this display while its side is not an outer edge
-        self._dock = DockState(lambda: self._drawer_dock is not None)   # out, or tucked away at that edge
+        self._drawer_auto_hide = prefs.default("drawer_auto_hide")   # docked, it tucks itself away at that edge
+        self._dock = DockState(lambda: self._drawer_dock is not None and self._drawer_auto_hide)   # out, or tucked away
         self._dock_native = None  # where the pointer is, the tab at the edge (win_dock, mac_dock), once windows exist
         self._dock_wake = Event()
         self._drawer_quiet = False  # the sidebar's next show leaves the keyboard where it is (the pointer brought it)
@@ -756,7 +759,7 @@ class Api(ClientApi):
         return {"ok": True, "message": deliver(self._config, repo, self._store, item, preview, lang=self._lang())}
 
     def _mark_read(self, key):
-        """As client_mark_read: queued with its undo window; one unread here only is read here again (local)."""
+        """As client_mark_read: queued to go out at once; one unread here only is read here again (local)."""
         _string(key, 65536, self._lang())
         if self._store.mark_read_here(key):
             return dict(ok=True, local=True, groups=[json.loads(key)[0]])
@@ -1079,7 +1082,7 @@ class Api(ClientApi):
             failed = next(row for row in results if row["outcome"] == "failed")
             result.update(code=failed.get("code"), error=failed.get("error"))
         if result["tasks"]:
-            result.update(queued=True, undo_until=max(task["undo_until"] or 0 for task in result["tasks"]) or None)
+            result["queued"] = True
         return result
 
     def _mark_opened(self, opened):
@@ -1184,8 +1187,8 @@ class Api(ClientApi):
     @_windows_only
     def toggle_drawer(self, force=None):
         """ClientApi.toggle_drawer. A sidebar tucked away at its edge is open all the same: showing it, or a
-        toggle, brings it out; false closes it. A toggle tucks a docked one that is out away, as the tray and the
-        shortcut do (the page's shortcut toggles)."""
+        toggle, brings it out; false closes it. A toggle tucks a docked one that is out away (with auto-hide off it
+        closes it), as the tray and the shortcut do (the page's shortcut toggles)."""
         if force is not None and type(force) is not bool:
             raise ValueError(t("arg_invalid", self._lang()))
         self._drawer_quiet = False
@@ -1250,6 +1253,20 @@ class Api(ClientApi):
         backends.update_setting(self._store.data, "drawer_on_top", on_top)
         _apply_on_top(self, on_top)
         return {"ok": True, "on_top": on_top}
+
+    @_read
+    def client_drawer_auto_hide(self):
+        """Whether a docked sidebar tucks itself away at its edge (the switch under Personalization; on by default)."""
+        return {"ok": True, "auto_hide": self._drawer_auto_hide}
+
+    @_read
+    def set_drawer_auto_hide(self, auto_hide):
+        """Turn that on or off: kept for the next start and applied to the open sidebar at once."""
+        if type(auto_hide) is not bool:
+            raise ValueError(t("arg_invalid", self._lang()))
+        backends.update_setting(self._store.data, "drawer_auto_hide", auto_hide)
+        _apply_auto_hide(self, auto_hide)
+        return {"ok": True, "auto_hide": auto_hide}
 
     @_read
     def client_choose_workdir(self, start=None):
@@ -1667,7 +1684,8 @@ def _animating(card):
 
 
 def _docked_side(api):
-    """The side the sidebar is docked to, for its animator: it slides past that edge. False while it floats."""
+    """The side the sidebar is docked to, for its animator: it slides past that edge, whether or not it tucks itself
+    away there (_drawer_auto_hide). False while it floats."""
     return api._drawer_side if api._drawer_dock is not None else False
 
 
@@ -1682,7 +1700,7 @@ def _drawer_dropped(api, rect, place, monitors):
     """The user released the sidebar at rect: at the outer left or right edge of its display's work area
     it docks there, anywhere else it floats where it was left (and is never tucked away). Kept for the
     next start, with the side it is or was docked to last (drawer_side: where a floating one docks when its
-    place is lost)."""
+    place is lost). Auto-hide is the switch's alone (set_drawer_auto_hide): no drag changes it."""
     snapped = placement.snap(rect, monitors)
     side = api._drawer_side
     if snapped is None:
@@ -1790,8 +1808,8 @@ def _dock_step(api, now):
             dock.settled(True)
             api._drawer_quiet = False   # only for the show that brought it out
         return _DOCK_STEP
-    if dock.phase == "shown" and api._drawer_dock is None:
-        return _DOCK_IDLE         # floating: never tucked away
+    if dock.phase == "shown" and not dock.docked():
+        return _DOCK_IDLE         # floating, or auto-hide is off: never tucked away
     seen = native.sample()   # (inside, pressed, on_tab), or None: nothing seen this time
     if seen is None:
         dock.unseen()
@@ -1849,6 +1867,19 @@ def _untuck(api, started_ms=None):
         return False
     _reveal_tucked(api, quiet=False, started_ms=started_ms)
     return True
+
+
+def _apply_auto_hide(api, on):
+    """Auto-hide has been switched. Off: a sidebar tucked away at its edge comes out, without the keyboard, and
+    stays. On: a docked one tucks itself away again once the pointer has been on it and left."""
+    if on != api._drawer_auto_hide:
+        api._drawer_auto_hide = on
+        if not on:
+            if api._dock.undocked():
+                _reveal_tucked(api, quiet=True)
+        elif api._drawer_open:
+            api._dock.opened()   # where the pointer was meanwhile has not been looked at
+    api._dock_wake.set()
 
 
 def _dock_follow(api, opened):
@@ -2530,7 +2561,7 @@ def _deliver_outbox(api, stop):
                 api._store.log("后台投递暂缓：" + str(error)[:300])  # i18n: log
             except OSError:
                 pass  # A temporarily unavailable data directory must not stop the worker.
-        try:   # up when an undo window ends, not up to 5 seconds later
+        try:   # up when a letter's undo window ends, not up to 5 seconds later
             wait = outbox.wait_seconds(api._store.read(), 5)
         except (OSError, ValueError):
             wait = 5
@@ -2590,7 +2621,7 @@ def _watch_devices(api, stop, *, setup=False):
                 next_probe, failures = now + interval, 0
             if next_probe > time.monotonic():
                 delay = min(delay, max(0.1, next_probe - time.monotonic()))
-            # A read receipt goes out when its undo window ends, not up to a delay later.
+            # One that did not go out is tried again when it is due, not up to a delay later.
             delay = outbox.wait_seconds(state, delay, device=True)
         except LockBusy:
             delay = 1
@@ -2887,7 +2918,7 @@ def _toggle_requested(api, started_ms, *, hotkey=False, in_sight=None):
     elif api._drawer_open and in_sight is False:
         return {"ok": True}   # clicked again before it has come into sight: it is on its way
     if api._drawer_open and api._dock_native is not None and api._dock.tuck():
-        _tuck(api, started_ms)   # docked: tucked away at its edge instead of the tray, the chat card stays
+        _tuck(api, started_ms)   # docked, auto-hide on: tucked away at its edge, not in the tray; the chat card stays
         return {"ok": True}
     with api._window_lock:
         api._drawer_raised = None
@@ -2931,6 +2962,7 @@ def _start_shell(webview, api, token, gui, scan_focus):
     monitors = _monitors(webview)
     settings = api._settings()
     api._drawer_rect, api._drawer_dock, api._drawer_side = placement.sidebar(settings, monitors)
+    api._drawer_auto_hide = prefs.value(settings, "drawer_auto_hide")
     kept = settings.get("drawer_docked")
     if api._drawer_dock is None and kept is not False:   # docked, but a display is beside its side now
         api._drawer_inner = list(placement.find(kept.get("monitor") if isinstance(kept, dict) else None, monitors)[0])
@@ -3264,6 +3296,11 @@ class _Wizard(Api):
             "completed_at": datetime.now().astimezone().isoformat(),
             "version": health.install_code(root) or "dev",
         })
+        # Its first page has the switches of the AI instructions: kept as they were left there, the user knows them
+        # (hooks.tell).
+        for key in ("project_instructions", "global_instructions"):
+            with suppress(OSError, ValueError):
+                prefs.setdefault(self._store.data, key, prefs.value(prefs.load(self._store.data), key))
         return {"ok": True, "code": "ok", "project_folders": self.client_group_project_folders()}
 
     @_read
