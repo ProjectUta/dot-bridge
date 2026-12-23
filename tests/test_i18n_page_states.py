@@ -734,31 +734,35 @@ assert.deepEqual([$("composer-send").disabled, $("composer-send").textContent, $
 """)
 
     def test_the_folder_note_is_headed_in_the_language_of_the_page(self):
-        # device_mail.project writes the heading into the text to check; the confirmation stays bound to that text.
+        # device_mail.project writes the heading into the text to check, which the handoff's dialog shows; the
+        # confirmation stays bound to that text.
         node(self, r"""
 const HEADING = "工作目录说明（不授予访问权限）";
-for (const [lang, heading, read] of [["en", "Working folder note (does not grant access)", "Mark as read"],
-                                     ["ja", "作業フォルダー説明（アクセス権限は付与されません）", "既読にする"], ["zh", HEADING, "标为已读"]]) {
+const targets = {options: [{id: "file", label: "Folder", kind: "file", folder: "no", modes: ["folder"]}],
+                 default: null, default_missing: null, default_missing_label: null, suggested: "file"};
+for (const [lang, heading, handoff] of [["en", "Working folder note (does not grant access)", "Hand off to AI…"],
+                                        ["ja", "作業フォルダー説明（アクセス権限は付与されません）", "AI に引き継ぐ…"],
+                                        ["zh", HEADING, "转到 AI…"]]) {
   for (const note of ["果园项目", "a\r\nb"]) {
     const confirmed = [];
     const body = "整理下一步计划\n" + HEADING + "\n这是正文";         // the words may stand in the letter itself
     const raw = "Desk → Notebook\n\n" + body + "\n\n" + HEADING + "\n" + note.replace("\r\n", "\n");
     const page = openPage("chat.html", {api: {
       client_handshake: () => ({ok: true, language: lang}), client_chat_target: () => ({ok: true, device: "b", chat_open: true}),
-      client_preferences: () => ({ok: true, language: lang}), client_theme: () => "light",
+      client_preferences: () => ({ok: true, language: lang, handoff_targets: targets}), client_theme: () => "light",
       client_devices_status: () => ({ok: true, status: "active", me: "a", devices: [{id: "a", local: true}, {id: "b", name: "Desk"}]}),
       client_devices_messages: () => ({ok: true, messages: [{id: "m", from: "b", to: "a", at: "2032-04-11T10:00:00Z", body: body,
         task: true, directory: note, delivery: "published", handoff_ready: true}]}),
-      client_devices_preview: () => ({ok: true, raw: raw, preview_hash: "h"}),
-      client_devices_confirm: (...args) => { confirmed.push(args); return {ok: true}; }}});
+      client_devices_preview: () => ({ok: true, raw: raw, preview_hash: "h", targets}),
+      client_devices_confirm: (...args) => { confirmed.push(args); return {ok: true, outcome: "folder"}; }}});
     await page.ready;
-    page.fire(button($("chat-feed"), read), "click");
+    page.fire(button($("chat-feed"), handoff), "click");
     await page.settle();
     const pre = document.querySelector(".device-raw-pre").textContent;
     assert.equal(pre, "Desk → Notebook\n\n" + body + "\n\n" + heading + "\n" + note.replace("\r\n", "\n"));
     page.fire(document.querySelector(".device-modal-confirm"), "click");
     await page.settle();
-    assert.equal(confirmed[0][2], "h");
+    assert.deepEqual([confirmed.length, confirmed[0][0], confirmed[0][2]], [1, "handoff", "h"]);
   }
 }
 """)
@@ -1101,8 +1105,7 @@ for (const [lang, handoff, read, cancel, syncing] of [
   const mark = async () => {
     page.fire(button(card().querySelector(".msg-actions"), read), "click");
     await page.settle();
-    page.fire(document.querySelector(".device-modal-confirm"), "click");
-    await page.settle();
+    assert.ok(!document.querySelector(".device-modal"), lang + ": a box asks again");
   };
   await mark();
   assert.deepEqual(row(), [[handoff, true], [read, true]], lang);
