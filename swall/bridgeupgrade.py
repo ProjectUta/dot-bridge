@@ -1,7 +1,7 @@
 """从已审快照识别模板。自动和确认发布共用一次性、带租约的推送。"""
 from . import (bridgeadmin, bridgemerge, bridgetemplate as template, changes, groupadmin as admin, groupinfo, history,
                i18n, notices, send)
-from .bridgeroot import DEFAULT_ROOT, MINOR_FILES, UPGRADE_FILES, bridge_root, paths
+from .bridgeroot import DEFAULT_ROOT, MINOR_FILES, UPGRADE_FILES, bridge_root, group_roots, paths, root_of
 from .gitio import Git
 from .groups import group_github, group_key, group_label, require_writable
 from .state import write_json
@@ -100,27 +100,31 @@ def status(path, store, key, *, gh_runner=None, lang=None):
 
 
 def received(git, old, pin, root):
-    """检查整个区间，含桥外和中途又撤销的改动。每个写入都必须落在群根 root 的已发布模板上。"""
+    """区间里小版本升级过的群 {群根: 版本}，本群的根是 root；只要有一处不是这种升级就为空。
+    检查整个仓库的整个区间，含桥外和中途又撤销的改动：每条路径都属于 old 时已有的某个群，每个群在改到它的每个提交
+    和 pin 上都是已发布的模板。"""
     if not git.is_ancestor(old, pin) or git.merge_parents(old, pin):
-        return None
-    commits = set()
+        return {}
+    roots, touched = {root} | group_roots(git, old), {}
     for sha, path, modes, *_ in git.changes_since(old, pin):
-        if (not sha or path not in paths(root).minor
+        owner = root_of(path, roots)
+        if (not sha or owner is None or path not in paths(owner).minor
                 or modes not in ((b"100644", b"100644"), (b"000000", b"100644"))):
-            return None
-        commits.add(sha)
-    if not commits:
-        return None
-    for sha in [*commits.difference({pin}), pin]:
-        entries = git.objects(sha, root)
-        major = admin.protocol_major(git, entries)
-        if (major not in admin.SUPPORTED_VERSIONS
-                or any(entries.get(n, (None,))[0] != b"100644" for n in MINOR_FILES)):
-            return None
-        row = template.identify(major, _files(git, entries))
-        if not row:
-            return None
-    return version(row)
+            return {}
+        touched.setdefault(owner, set()).add(sha)
+    found = {}
+    for owner, commits in touched.items():
+        for sha in [*commits.difference({pin}), pin]:
+            entries = git.objects(sha, owner)
+            major = admin.protocol_major(git, entries)
+            if (major not in admin.SUPPORTED_VERSIONS
+                    or any(entries.get(n, (None,))[0] != b"100644" for n in MINOR_FILES)):
+                return {}
+            row = template.identify(major, _files(git, entries))
+            if not row:
+                return {}
+        found[owner] = version(row)
+    return found
 
 
 def _original(git, approved, source, entries, root):
