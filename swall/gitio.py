@@ -422,9 +422,10 @@ class Git:
             yield commit, path, modes, carried, old_oid, result[1] if result else None
 
     def written_by(self, commits, path):
-        """What each of these commits itself changed under path, as _raw_changes gives it."""
+        """What each of these commits itself changed under path, as _raw_changes gives it. One that is not in this clone
+        is left out."""
         return list(self._raw_changes("log", "--format=commit%x00%H", "--no-show-signature", "--no-notes", "--root",
-                                      "--no-walk", *commits, paths=(path,)))
+                                      "--ignore-missing", "--no-walk", *commits, paths=(path,)))
 
     def merge_parents(self, old, pinned):
         """区间内每个合并提交的父提交数。"""

@@ -18,7 +18,7 @@ from tests.helpers.backend import confirm_backend
 from tests.test_analyze import VALID
 from main import main, validate_config
 from swall import handoff, i18n, outbox, verdict, webui
-from swall.analyze import SCHEMA_VERSION, cached_analysis
+from swall.analyze import SCHEMA_VERSION, cached_analysis, own_letters
 from swall.gitio import Git, GitError, ROOT
 from swall.handoff import write_handoff
 from swall.invites import query_slot
@@ -74,6 +74,19 @@ class ScanTests(RepositoryFixture):
         self.writer.run("add", "--all")
         self.writer.run("commit", "-m", "update")
         self.writer.run("push", "origin", "main")
+
+    def send(self, name, text, *, ours=True, kind="提问"):
+        """Push one letter, from this member (or to them); returns its commit."""
+        letter = LETTER.replace("问题", text).replace("提问", kind)
+        if ours:
+            letter = letter.replace("from: Pal\nto: Me", "from: Me\nto: Pal").replace("- [ ] Me", "- [ ] Pal")
+        self.assertEqual(parse_letter(name, letter, {"Me", "Pal"}).sender, "Me" if ours else "Pal")
+        (self.inbox / name).write_bytes(letter.encode())
+        self.publish()
+        return self.writer.text("rev-parse", "HEAD")
+
+    def own(self, commits, limit=512):
+        return own_letters(self.reader, commits, "Me", roster={"Me", "Pal"}, max_letter_bytes=limit)
 
     def check_scan(self, gh_runner=None):
         self.assertEqual(scan(self.config, self.store, analyzer=self.analyzer, change_analyzer=self.change_analyzer,
@@ -1325,34 +1338,66 @@ class ScanTests(RepositoryFixture):
             self.assertNotIn(marker, text)
 
     def test_our_plan_is_read_from_the_letters_this_device_sent_and_not_from_ones_that_say_they_are_ours(self):
-        def mine(name, text, sender="Me"):
-            (self.inbox / name).write_bytes(LETTER.replace("问题", text).replace(
-                "from: Pal\nto: Me", f"from: {sender}\nto: Pal").replace("- [ ] Me", "- [ ] Pal").encode())
-            self.publish()
-            return self.writer.text("rev-parse", "HEAD")
-        names = [f"20260103-000{i}-计划.md" for i in range(1, 5)]
-        sent = [mine(name, f"PLAN-{i}") for i, name in enumerate(names, 1)]
-        mine("20260104-0001-冒充.md", "FORGED-PLAN")   # From me, says the tree; not sent from here.
-        other = mine("20260104-0002-别人.md", "PAL-WROTE", sender="Pal")
-        (self.inbox / names[3]).write_bytes((self.inbox / names[3]).read_bytes().replace(b"PLAN-4", b"REWRITTEN"))
-        self.publish()   # Changed after it was sent: what was sent counts.
+        names = [f"20260103-000{i}-计划.md" for i in range(1, 6)]
+        sent = [self.send(name, f"PLAN-{i}") for i, name in enumerate(names, 1)]
+        chat = self.send("20260103-0006-好.md", "CHAT", kind="闲聊")   # No plan in it, though it is the newest.
+        self.send("20260104-0001-冒充.md", "FORGED-PLAN")   # From me, says the tree; not sent from here.
+        other = self.send("20260104-0002-别人.md", "PAL-WROTE", ours=False)
+        (self.inbox / names[4]).write_bytes((self.inbox / names[4]).read_bytes().replace(b"PLAN-5", b"REWRITTEN"))
+        self.publish()   # Changed after it was sent: what was sent counts, even with this commit among them.
+        commits = [*sent, chat, other, self.writer.text("rev-parse", "HEAD")]
         with self.store.edit() as state:
-            state["send_receipts"] = {"local/chat": {str(i): sha for i, sha in enumerate((*sent, other))},
+            state["send_receipts"] = {"local/chat": {str(i): sha for i, sha in enumerate(commits)},
                                       "other/group": {"x": self.writer.text("rev-parse", "HEAD")}}
         self.check_scan()
         own = self.analyzer.call_args.kwargs["own"]
-        self.assertEqual([letter.split("\n", 1)[0] for letter in own], [names[3], names[2]])   # Of the last three, two are ours.
-        self.assertIn("PLAN-4", own[0])
-        for marker in ("FORGED-PLAN", "PAL-WROTE", "REWRITTEN"):
+        self.assertEqual([letter.split("\n", 1)[0] for letter in own], [names[4], names[3], names[2]])
+        self.assertIn("PLAN-5", own[0])
+        for marker in ("CHAT", "FORGED-PLAN", "PAL-WROTE", "REWRITTEN"):
             self.assertNotIn(marker, str(own))
+        with patch("swall.analyze.OWN_WINDOW", 5):   # The last commits, not the first: two plans among these five.
+            self.assertEqual([letter.split("\n", 1)[0] for letter in self.own(commits)], [names[4], names[3]])
+        self.assertEqual(self.own(commits[-1:]), [])   # It changed a letter and added none.
 
     def test_a_letter_is_analysed_without_our_plan_when_the_sent_commits_cannot_be_read(self):
-        with self.store.edit() as state:
-            state["send_receipts"] = {"local/chat": {"gone": "d" * 40}}
+        plan = self.send("20260103-0001-计划.md", "PLAN")
+        with self.store.edit() as state:   # One is gone, and a damaged file gives neither an option nor an error.
+            state["send_receipts"] = {"local/chat": {"gone": "d" * 40, "plan": plan, "none": None, "n": 7, "o": "--all"}}
         self.check_scan()
-        self.assertEqual(self.analyzer.call_args.kwargs["own"], [])
+        own, = self.analyzer.call_args.kwargs["own"]
+        self.assertIn("PLAN", own)
         items = {item["filename"]: item for item in self.store.pending()}
         self.assertEqual(items[ONE]["analysis"], VALID)
+        self.assertEqual(self.own(["d" * 40]), [])
+        self.assertEqual(self.own([plan], limit=1), [])   # A letter that cannot be read: none, and no error.
+
+    def test_a_letter_unread_here_and_archived_is_analysed_again_after_an_upgrade_and_keeps_a_current_analysis(self):
+        self.config["max_analyses_per_scan"] = 9
+        self.check_scan()
+        self.assertEqual(self.ack(self.reader.pin("main")), 0)
+        items = {item["filename"]: item for item in self.store.pending()}
+        old = {k: v for k, v in VALID.items() if k != "differs"} | {"risk_level": "high"}
+        self.store.put(dict(items[TWO], analysis_version=SCHEMA_VERSION - 1, analysis=old))
+        self.store.put(dict(items[ONE], analysis=dict(VALID, said="KEPT")))
+        with self.store.edit() as state:
+            state["local_unread"] = {self.store.item_key(items[n]): dict(at=1.0, status="marked_read") for n in (ONE, TWO)}
+        archive = self.inbox.parent / "archive"
+        archive.mkdir()
+        for name in (ONE, TWO):
+            (archive / name).write_bytes((self.inbox / name).read_bytes().replace(b"[ ]", b"[x]"))
+            (self.inbox / name).unlink()
+        self.publish()
+        found = lambda: {i["filename"]: (i["analysis"] and i["analysis"]["said"], i["analysis_pending"], i.get("prior_risk"))
+                         for i in self.store.items() if i["filename"] in (ONE, TWO)}
+        risk = {"risk_level": "high", "suspicious_instructions": []}
+        self.analyzer.reset_mock()
+        with patch.dict(self.config, max_analyses_per_scan=0):   # No turn yet: it waits, its risk still known.
+            self.check_scan()
+        self.assertEqual(found(), {ONE: ("KEPT", False, None), TWO: (None, True, risk)})
+        self.check_scan()
+        self.assertEqual(found(), {ONE: ("KEPT", False, None), TWO: (VALID["said"], False, None)})
+        self.check_scan()
+        self.assertEqual(self.analyzer.call_count, 1)
 
     def test_analyses_from_before_the_background_fix_are_hidden_and_redone(self):
         self.check_scan()

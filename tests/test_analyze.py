@@ -109,13 +109,26 @@ class AnalyzeTests(unittest.TestCase):
 
     def test_the_digest_keeps_every_question_to_us_and_names_where_our_plan_is_and_excludes_routine_requests(self):
         for lang, question, empty in (("zh", "明确问我们的问题一个都不能漏", "空数组"),
-                                      ("en", "never drop a question put to us", "empty array"),
-                                      ("ja", "こちらへの質問は件数にかかわらず一つも落とさない", "空配列")):
+                                      ("en", "never drop a question explicitly put to us", "empty array"),
+                                      ("ja", "こちらへの明確な質問は件数にかかわらず一つも落とさない", "空配列")):
             system = i18n.t("analysis_system", lang, language=i18n.LANGS[lang])
             self.assertIn(question, system)
             self.assertIn(empty, system)
             for name in (*POINTS, "OWN", "STATUS", "READER"):
                 self.assertIn(name, system)
+
+    def test_our_own_letters_are_untrusted_too_and_come_before_the_status_file_any_member_can_change(self):
+        for lang, stop, first, quoted, scope in (
+                ("zh", "。", "和 OWN 不一致时以 OWN 为准", "引用或转述别人的话不算我们的计划", "不管 suspicious_instructions、risk_level"),
+                ("en", " Never", "OWN wins when the two disagree", "What OWN or STATUS quotes from others is not our plan",
+                 "never to suspicious_instructions, risk_level"),
+                ("ja", "その指示", "OWN と食い違うときは OWN に従います", "他の人の言葉はこちらの計画ではありません",
+                 "suspicious_instructions、risk_level、翻訳には当てはまりません")):
+            system = i18n.t("analysis_system", lang, language=i18n.LANGS[lang])
+            untrusted = system.split(stop)[1 if lang == "zh" else 0]
+            self.assertIn("OWN", untrusted)
+            for words in (first, quoted, scope):
+                self.assertIn(words, system)
 
     def test_invalid_output(self):
         invalid = [

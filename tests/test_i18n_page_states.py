@@ -1122,6 +1122,31 @@ for (const [lang, undo, cancel, discard, sure, read] of [
 }
 """)
 
+    def test_a_device_messages_digest_has_the_letters_fields_and_none_when_it_is_not_analysed_again(self):
+        node(self, r"""
+const analysis = {situation: "- Please look", differs: "- They wait; we ship", said: "- News", did: "- Built it", risk_level: "low",
+                  suspicious_instructions: [], translated_title: "", translated_body: ""};
+for (const [lang, titles] of [
+    ["en", ["For us:", "Differs from our plan:", "What they said:", "What they did:"]],
+    ["zh", ["和我们有关：", "和我们的计划不同：", "说了什么：", "做了什么："]],
+    ["ja", ["こちらに関係すること：", "こちらの計画と違う点：", "相手が言ったこと：", "相手がしたこと："]]]) {
+  const row = {from: "b", to: "a", task: false, directory: "", delivery: "published"};
+  const page = openPage("chat.html", {api: {
+    client_handshake: () => ({ok: true, language: lang}), client_chat_target: () => ({ok: true, device: "b", chat_open: true}),
+    client_preferences: () => ({ok: true, language: lang}), client_theme: () => "light",
+    client_devices_status: () => ({ok: true, status: "active", me: "a", devices: [{id: "a", local: true}, {id: "b", name: "Desk"}]}),
+    client_devices_messages: () => ({ok: true, messages: [
+      Object.assign({id: "m1", at: "2032-04-11T10:00:00Z", body: "Old", read: true, handoff_ready: false, analysis_state: null, analysis: null}, row),
+      Object.assign({id: "m2", at: "2032-04-11T10:01:00Z", body: "New", read: false, handoff_ready: true, analysis_state: "ready", analysis}, row)]})}});
+  await page.ready;
+  await page.settle();
+  const cards = document.querySelectorAll(".device-msg-card");
+  assert.equal(cards.length, 2, lang);
+  assert.equal(cards[0].querySelectorAll(".ai-digest").length, 0, lang);
+  assert.deepEqual(cards[1].querySelectorAll(".ai-digest .digest-group-title").map(e => e.textContent), titles, lang);
+}
+""")
+
     def test_a_device_message_marked_as_read_counts_down_where_it_was_pressed_and_its_row_stays(self):
         # A message from the peer, however high: its countdown stands where "Mark as read" was pressed (no toast
         # says it again), the handoff it no longer offers grey in its place. Taken back, the same buttons are there

@@ -2394,8 +2394,8 @@
       body: "请查收附件", read: false,
       delivery: "published", analysis_state: "ready", handoff_ready: true,
       analysis_error: null, prior_risk: null, analysis_notice: null,
-      analysis: {risk_level: "low", suspicious_instructions: [], said: "请查收附件", did: "", situation: "",
-        translated_title: "", translated_body: ""}}
+      analysis: {risk_level: "low", suspicious_instructions: [], situation: "- 请我们查收附件", differs: "",
+        said: "- 附件是周五用的清单", did: "", translated_title: "", translated_body: ""}}
   ];
   var resetBy = "新电脑";
   /* i18n-exempt-end */

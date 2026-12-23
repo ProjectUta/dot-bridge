@@ -1,6 +1,7 @@
 """通过固定的无工具 CLI 调用取得只读分析，再在本机复验结构。"""
 
 import json
+import re
 
 from . import backends, i18n, richtext
 from .bridgeroot import DEFAULT_ROOT, paths
@@ -23,6 +24,7 @@ HISTORY_BYTES = 4 * 1024
 HISTORY_COUNT = 5
 OWN_BYTES = 8 * 1024
 OWN_COUNT = 3
+OWN_WINDOW = 30   # The last commits looked at for them.
 DIFF_BYTES = 64 * 1024
 BLOCK_NAMES = ("LETTER", "TITLE", "READER", "STATUS", "HISTORY", "DIFF", "ANNOUNCEMENT", "SENDER",
                *(f"HISTORY_{i}" for i in range(1, HISTORY_COUNT + 1)),
@@ -152,24 +154,28 @@ def _shown_text(name, letter):
 
 
 def own_letters(git, commits, me, *, roster, max_letter_bytes, root=DEFAULT_ROOT):
-    """What the user sent last from this device, newest first: where our plan is read (differs).
+    """What the user sent last from this device, newest first: where our plan is read (differs). Chat (闲聊) holds none, as
+    for the status file (send._status_update_at_sha).
     commits: the ones this device pushed for them (state["send_receipts"], oldest first). The letters are read there and
-    not in the tree, where any member can write one that says it is from me. [] when they cannot be read: the letter
-    is analysed without them."""
-    commits = list(commits)[-2 * OWN_COUNT:]
+    not in the tree, where any member can write one that says it is from me. A commit that is gone is left out; [] when
+    the letters cannot be read: the letter is analysed without them."""
+    # A hand-edited or damaged state.json must neither stop the scan nor give Git an option.
+    commits = [sha for sha in commits if isinstance(sha, str)
+               and re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", sha)][-OWN_WINDOW:]
     if not commits:
         return []
     folder = paths(root).inbox + "/"
     try:
         added = {path.removeprefix(folder): new[1] for _, path, modes, new, _ in git.written_by(commits, folder)
                  if modes == (b"000000", b"100644")}
-        names = sorted(filter(valid_filename, added), reverse=True)[:OWN_COUNT]
+        names = sorted(filter(valid_filename, added), reverse=True)
         blobs = git.blobs([added[name] for name in names], max_letter_bytes=max_letter_bytes)
         letters = [parse_letter(name, blobs[added[name]].decode("utf-8"), roster) for name in names]
     except (GitError, UnicodeDecodeError):
         return []
     return [_shown_text(name, letter) for name, letter in zip(names, letters)
-            if not isinstance(letter, FormatError) and letter.sender == me]
+            if not isinstance(letter, FormatError) and letter.sender == me
+            and letter.type != "闲聊"][:OWN_COUNT]  # i18n: wire
 
 
 def gather_context(git, pinned, me, sender, current, *, inbox, archive, roster, max_letter_bytes,

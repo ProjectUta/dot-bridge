@@ -711,6 +711,21 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
             ai_answered()
         return result, error
 
+    def analyze_item(item, snapshot):
+        """The analysis of one queue item (it has budget and may be made). Returns whether it is still to be made."""
+        nonlocal budget
+        lock.refresh()
+        budget -= 1
+        backend, _ = backends.selection(config, store.data)
+        item["analysis_backend"] = backend
+        item["analysis"], item["analysis_error"] = snapshot.analyze(
+            item["filename"], item["raw"], item["parsed"]["sender"], item["analysis_me"], config, analyzer, backend,
+            store.data, lang=lang, body=item["parsed"]["body"])
+        if item["analysis"] and backend != "none":
+            ai_answered()
+        lock.refresh()
+        return backend == "none" or (item["analysis"] is None and _quitting())
+
     try:
         with FileLock(store.data / "scan.lock") as lock, _end_record(lock, failures):
             _hook("note_locked")
@@ -969,17 +984,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                             item.update(analysis_backend="none", analysis_error=None)
                             due = True
                         if not no_ai and allowed and due and _may_analyze(budget, config):
-                            lock.refresh()
-                            budget -= 1
-                            backend, _ = backends.selection(config, store.data)
-                            item["analysis_backend"] = backend
-                            item["analysis"], item["analysis_error"] = snapshot.analyze(
-                                name, raw, parsed.sender, repo["me"], config, analyzer, backend, store.data,
-                                lang=lang, body=parsed.body)
-                            if item["analysis"] and backend != "none":
-                                ai_answered()
-                            lock.refresh()
-                            due = backend == "none" or (item["analysis"] is None and _quitting())
+                            due = analyze_item(item, snapshot)
                         if same and item["analysis"] is None:
                             risk = prior_risk(old, repo["me"])
                             if risk:
@@ -997,7 +1002,20 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                             # commit. Gone from both, or replaced by a version read on the remote: nothing is left to
                             # read, it is read here again.
                             if old["filename"] in snapshot.archive:
-                                store.put(dict(old, pinned=pin, blob_id=None, analysis_pending=False))
+                                item = dict(old, pinned=pin, blob_id=None)
+                                # It keeps its analysis. One made by an older version or in another language is
+                                # redone, as an inbox letter's is.
+                                due = not old.get("format_error") and (
+                                    old.get("analysis_pending") or not analysis_cache_matches(old, repo["me"], lang))
+                                if due:
+                                    item.update(analysis_version=SCHEMA_VERSION, analysis_language=lang,
+                                                analysis_me=repo["me"], analysis=None, analysis_error=None)
+                                    if not no_ai and allowed and _may_analyze(budget, config):
+                                        due = analyze_item(item, snapshot) or (
+                                            item["analysis"] is None and bool(item.get("prior_risk")))
+                                    if item["analysis"]:
+                                        item.pop("prior_risk", None)
+                                store.put(dict(item, analysis_pending=bool(due)))
                             else:
                                 store.mark_read_here(store.item_key(old))
                             continue

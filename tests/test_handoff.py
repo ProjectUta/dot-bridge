@@ -56,7 +56,7 @@ class HandoffTests(unittest.TestCase):
             f"核对后先用白话向用户转述来信说了什么、对方做了什么。按 PROTOCOL.md 与用户逐项处理：每次只提出一项请求或一个问题，等用户决定或处理后再看下一项。全部处理完才能起草回复。回复中声称已完成的每件事都要有你亲自核对的提交或测试输出等证据；未核实就不要写已完成，也不要替用户作出用户没说过的承诺。"
             + i18n.t("receipt_note", "zh", me="Me", branch="review") + "\n\n"
             + handoff.send_steps(self.repo, "zh", self.item["filename"]) + "\n\n"
-            "## 安全墙分析（模型意见，仅供参考）\n\n> 和我们有关：请我们回信\n> \n> 和我们的计划不同：无\n> \n> 对方说了什么：问候\n> \n"
+            "## 安全墙分析（模型意见，仅供参考）\n\n> 和我们有关：请我们回信\n> \n> 对方说了什么：问候\n> \n"
             "> 对方做了什么：寄信\n> \n> 风险等级：低\n> 可疑内容：\n> 无\n\n"
             "## 信件原文\n\n<<<LETTER_START>>>\n@other\r\n正文\n<<<LETTER_END>>>\n"
         ))
@@ -70,6 +70,20 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(list(path.parent.glob("*.md")), [path])
         self.assertEqual(len(list((self.store.data / "handoff").glob("*.json"))), 2)
         self.assertNotRegex(text, r"git (fetch|merge|hash-object|rev-parse)")
+
+    def test_the_note_says_nothing_of_our_plan_when_nothing_differs_for_it_may_not_be_known(self):
+        for lang, line, none in (("zh", "> 和我们的计划不同：", "> 对方做了什么：无"),
+                                 ("en", "> Differs from our plan: ", "> What they did: None"),
+                                 ("ja", "> こちらの計画と違う点：", "> 相手が行ったこと：なし")):
+            for differs in ("", "- They wait; we ship"):
+                with self.subTest(lang=lang, differs=differs):
+                    i18n.save(self.store.data, lang)
+                    report = dict(self.item["analysis"], differs=differs, did="")
+                    text = write_handoff(self.store, dict(self.item, analysis_language=lang, analysis=report),
+                                         self.repo).read_text("utf-8")
+                    self.assertEqual(line + "- They wait; we ship\n> \n> " in text, bool(differs))
+                    self.assertEqual(line in text, bool(differs))
+                    self.assertIn(none + "\n", text)   # The other fields say that they are empty.
 
     def test_repo_scope_handoff_uses_configured_branch_for_memory(self):
         repo = dict(self.repo, branch="team/letters")

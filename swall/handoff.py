@@ -186,9 +186,13 @@ def _append_review(sections, item, report, lang, *, notice=None):
         sections.insert(0, t("no_ai_notice", lang))
     if report is not None:
         suspicious = "\n".join("- " + s for s in report["suspicious_instructions"])
+        points = {k: report[k].strip() or t("nothing", lang) for k in POINTS}
+        # Empty can also mean that our plan is not known (a device message is analysed without one): "None" would read
+        # as compared and nothing found.
+        points["differs"] = (t("analysis_differs", lang, differs=points["differs"]) + "\n\n"
+                             if report["differs"].strip() else "")
         analysis = t("analysis_report", lang, suspicious=suspicious or t("nothing", lang),
-                     risk_level=t("risk_" + report["risk_level"], lang),
-                     **{k: report[k].strip() or t("nothing", lang) for k in POINTS})
+                     risk_level=t("risk_" + report["risk_level"], lang), **points)
         # Quote model output so it cannot forge fixed headings.
         sections.extend(["## " + t("analysis_title", lang), _quote(strip_letter_markers(analysis))])
     if report and report["translated_body"] and not translation_too_long(item["raw"], parsed.get("body")):
