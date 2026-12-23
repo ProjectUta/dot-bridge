@@ -1098,16 +1098,17 @@ def _separator(text):
     return "\n" if text and not text.endswith("\n") else ""
 
 
-def _replace(text, body, row):
+def _replace(text, body, row, name):
     """text with this installation's section replaced by body (taken out when body is empty), the user's own text
-    around it as it is: its byte order mark, its line breaks, and no more than the line break added before it."""
+    around it as it is: its byte order mark, its line breaks, and no more than the line break added before it.
+    name: the file's, for the error when the section cannot be found cleanly."""
     bom = "\ufeff" if text.startswith("\ufeff") else ""
     text = text.removeprefix(bom)
     newline = "\r\n" if text.partition("\n")[0].endswith("\r") else "\n"
     body = body.replace("\n", newline)
     match = BLOCK.search(text)
     if text.count(BEGIN) != int(bool(match)) or text.count(END) != int(bool(match)):
-        raise ValueError(RULES)  # Ambiguous or truncated user edit.
+        raise ValueError(name)  # Ambiguous or truncated user edit.
     if match:
         prefix = text[:match.start()]
         if not body and row.get("separator"):
@@ -1146,7 +1147,7 @@ def _section(path, body, row, info, *, add):
     old = _read(path)
     if body and not BLOCK.search(old.removeprefix("\ufeff")) and row.get("written") and not add:
         return False   # the user took it out by hand
-    new = _replace(old, body, row)
+    new = _replace(old, body, row, path.name)
     if old != new:
         if not new and row.get("created"):
             path.unlink()

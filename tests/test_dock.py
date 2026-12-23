@@ -374,7 +374,13 @@ class FakeUser32:
 
 class WinDockTests(unittest.TestCase):
     def setUp(self):
+        import ctypes
         from swall import win_dock
+        kind = unittest.mock.patch.object(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE, create=True)
+        kind.start()
+        self.addCleanup(kind.stop)
+        win_dock._types.cache_clear()
+        self.addCleanup(win_dock._types.cache_clear)
         self.module = win_dock
         self.user = FakeUser32()
         self.handles = [11, 22]

@@ -49,6 +49,10 @@ const items = () => menu().querySelectorAll(".context-menu-item").map(el =>
 const item = words => menu().querySelectorAll(".context-menu-item").find(el => text(el).startsWith(words));
 const dialog = () => one(".handoff-modal") || one(".device-modal");
 const chosen = () => dialog().querySelector("select").value;
+const always = () => dialog().querySelector(".handoff-always input");
+const tickAlways = page => { always().checked = true; page.fire(always(), "change"); };
+const goTo = (page, id) => { const s = dialog().querySelector("select"); s.value = id; page.fire(s, "change"); };
+const confirm = async page => { page.fire(dialog().querySelector(".device-modal-confirm"), "click"); await page.settle(); };
 const reason = () => text(all(".device-modal .device-dialog-error").find(el => !el.classList.contains("is-hidden-el")));
 """
 
@@ -489,6 +493,117 @@ run(async () => {
 });
 """)
 
+    def test_ticked_the_dialog_saves_its_target_as_the_default(self):
+        # Never ticked beforehand, also where a default is there already. Unticked (the control) nothing is saved, nor is
+        # a target that was not reached; one that could not be saved is said with what the handoff did.
+        self.node(r"""
+const SENT = "Codex has the prompt filled in. Switch to it and press Send.";
+const locked = {set_handoff_default: () => ({ok: false, error: "Settings are locked"})};
+const CASES = {
+  "unticked": [null, false, {}, ["codex"], "Hand off to AI…", SENT],
+  "ticked": [null, true, {}, ["codex", "save codex"], "Hand off to Codex", SENT],
+  "somewhere else, unticked": ["claude-cli", false, {}, ["codex"], "Hand off to Claude Code CLI", SENT],
+  "somewhere else, ticked": ["claude-cli", true, {}, ["codex", "save codex"], "Hand off to Codex", SENT],
+  "not saved": ["claude-cli", true, locked, ["codex"], "Hand off to Claude Code CLI",
+                SENT + " (not saved as the default: Settings are locked)"]
+};
+run(async () => {
+  for (const [name, [start, ticked, api, asked, button, said]] of Object.entries(CASES)) {
+    [saved, steps] = [start, []];
+    const page = card(backend(api));
+    await page.ready;
+    await page.settle();
+    await open(page, "Title 2.md");
+    page.fire(start ? more() : main(), "click");
+    if (start) page.fire(item("Somewhere else"), "click");
+    await page.settle();
+    assert.equal(text(always().closest("label")), "Always hand off here");
+    assert.deepEqual([always().checked, always().disabled], [false, false], name);
+    goTo(page, "codex");
+    if (ticked) tickAlways(page);
+    await confirm(page);
+    assert.deepEqual([steps.filter(s => s !== "preview"), dialog(), toast(), text(main())], [asked, null, said, button], name);
+  }
+  // Not reached: nothing is saved, and the tick stays for another try.
+  [saved, steps] = [null, []];
+  let tries = 0;
+  const page = card(backend({handoff_confirm: (_token, id) => { steps.push(id); return tries++ ? handed(id) : refused; }}));
+  await page.ready;
+  await page.settle();
+  await open(page, "Title 2.md");
+  page.fire(main(), "click");
+  await page.settle();
+  tickAlways(page);
+  await confirm(page);
+  assert.deepEqual([steps, reason(), always().checked], [["preview", "claude-cli"], "Could not open this target.", true]);
+  goTo(page, "file");
+  await confirm(page);
+  assert.deepEqual([steps.slice(2), dialog()], [["file", "save file"], null]);
+});
+""")
+
+    def test_a_running_session_is_never_saved_as_the_default(self):
+        # The default is a place, not a way there: greyed and unticked while a running session is chosen, as it was
+        # again with another way (the control saves).
+        self.node(r"""
+OPTIONS[0].modes = ["new", "running"];
+const ready = refs => { const p = backend().handoff_preview(refs); p.groups.forEach(g => { g.running_hooks = true; }); return p; };
+run(async () => {
+  for (const [way, asked] of [["running", ["claude-cli"]], ["new", ["claude-cli", "save claude-cli"]]]) {
+    [saved, steps] = [null, []];
+    const page = card(backend({handoff_preview: ready}));
+    await page.ready;
+    await page.settle();
+    await open(page, "Title 2.md");
+    page.fire(main(), "click");
+    await page.settle();
+    const mode = dialog().querySelector(".handoff-mode-row select");
+    const choose = value => { mode.value = value; page.fire(mode, "change"); };
+    const shown = () => [always().checked, always().disabled, always().closest("label").title];
+    tickAlways(page);
+    choose("running");
+    assert.deepEqual(shown(), [false, true, "The default keeps only where to hand off, not a running session"]);
+    choose("new");
+    assert.deepEqual(shown(), [true, false, ""]);
+    choose(way);
+    await confirm(page);
+    assert.deepEqual([steps.filter(s => s !== "preview"), dialog()], [asked, null], way);
+  }
+});
+""")
+
+    def test_prompts_copied_one_repository_at_a_time_save_the_clipboard_too(self):
+        self.node(r"""
+const two = refs => { const p = backend().handoff_preview(refs);
+  p.groups.push(Object.assign({}, p.groups[0], {group: "o/h", label: "H"}));
+  p.clipboard = [{repo: "o/g", groups: ["o/g"]}, {repo: "o/h", groups: ["o/h"]}];
+  return p; };
+let answer = null;
+run(async () => {
+  const page = card(backend({handoff_preview: two, handoff_confirm: (_t, id, _m, _s, repo) => { steps.push(id + " " + repo); return handed(id); },
+    set_handoff_default: id => { steps.push("save " + id); if (answer) return answer; saved = id; return {ok: true, targets: targets()}; }}));
+  await page.ready;
+  await page.settle();
+  await open(page, "Title 2.md");
+  saved = null;
+  page.fire(main(), "click");
+  await page.settle();
+  goTo(page, "clipboard");
+  const copy = async i => { page.fire(dialog().querySelectorAll(".handoff-copy-row button")[i], "click"); await page.settle(); };
+  const said = () => text(all(".handoff-copies .device-dialog-error").find(el => !el.classList.contains("is-hidden-el")));
+  await copy(0);
+  assert.deepEqual(steps.filter(s => s !== "preview"), ["clipboard o/g"]);   // unticked (the control)
+  tickAlways(page);
+  answer = {ok: false, error: "Settings are locked"};
+  await copy(0);
+  assert.equal(said(), "Handoff prompt copied. Paste it into the session you are using. (not saved as the default: Settings are locked)");
+  answer = null;
+  await copy(1);
+  assert.deepEqual([steps.filter(s => s !== "preview").slice(1), dialog(), saved],
+                   [["clipboard o/g", "save clipboard", "clipboard o/h", "save clipboard"], null, "clipboard"]);
+});
+""")
+
     def test_the_menu_works_from_the_keyboard_and_closes_when_left(self):
         self.node(r"""
 const page = card(backend());
@@ -747,6 +862,43 @@ run(async () => {
     await page.settle();
     assert.deepEqual([steps, chosen()], [["preview " + (picked || "file")], picked]);
   }
+});
+""")
+
+    def test_ticked_the_dialog_saves_its_target_as_the_default_and_a_cards_has_no_tick(self):
+        self.node(r"""
+const card = {repo: "example-org/orchard", branch: "main", commit: "c".repeat(40), from_ai: "AI", done: ["Sorted the pears"],
+              unfinished: [], next: [], notes: []};
+const CASES = [[false, {}, ["codex"], ""], [true, {}, ["codex", "save codex"], ""],
+               [true, {set_handoff_default: () => ({ok: false, error: "Settings are locked"})}, ["codex"],
+                " (not saved as the default: Settings are locked)"]];
+run(async () => {
+  for (const [ticked, api, asked, unsaved] of CASES) {
+    ["receipt", "outbox_id", "undo_until", "attempts"].forEach(k => delete message[k]);
+    message.handoffs = [];
+    [saved, steps] = [null, []];
+    const page = devices(Object.assign({set_handoff_default: backend().set_handoff_default}, api));
+    await page.ready;
+    await page.settle();
+    page.fire(main(), "click");
+    await page.settle();
+    assert.deepEqual([always().checked, always().disabled], [false, false]);
+    goTo(page, "codex");
+    await page.settle();
+    if (ticked) tickAlways(page);
+    await confirm(page);
+    assert.deepEqual([steps.filter(s => !s.startsWith("preview")), dialog(), toast()],
+                     [asked, null, "Codex has the prompt filled in. Switch to it and press Send." + unsaved]);
+  }
+  // A card always asks, and its target is for that card.
+  Object.assign(message, {card, body: "", chain: [], card_state: "pending", seq: 1, handoffs: []});
+  const page = devices({client_device_card_continue_options: () => ({ok: true, targets: targets(), workspace: "/w"})});
+  await page.ready;
+  await page.settle();
+  page.fire(one(".device-handoff-btn"), "click");
+  await page.settle();
+  assert.ok(dialog().querySelector("select.device-handoff-select"));
+  assert.equal(always(), null);
 });
 """)
 

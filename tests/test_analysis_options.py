@@ -1,12 +1,12 @@
 """Which analysis backends the settings list (the user's rule): only what this device has. A command line not detected
 or an API not set up is not listed, greyed out or suggested; one detected that cannot be used (signed out) is greyed out
-with why; the backend in use is always listed."""
+with why; the backend in use is always listed, with why it cannot be used."""
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from swall import backends
+from swall import backends, i18n
 
 
 def row(name, installed=True, version="2.1.3", logged_in=True):
@@ -40,18 +40,27 @@ class OptionsTests(unittest.TestCase):
         self.assertEqual(listed[1], ("agy", True, backends.LOGIN_UNKNOWN))
 
     def test_one_detected_that_cannot_be_used_is_greyed_out_with_why(self):
-        listed = self.options([row("claude", logged_in=False), row("codex", installed=False),
+        listed = self.options([row("claude", logged_in=False), row("codex", version=None, logged_in=None),
                                row("agy", installed=False)], [api(name) for name in backends.apibackends.LABELS])
-        self.assertEqual(listed[:-1], [("claude", False, "请先确认 CLI 登录状态")])
+        self.assertEqual(listed[:-1], [("claude", False, "未登录"), ("codex", False, "无法运行")])
+        for why in ("未安装", "未登录", "无法运行", "未设置"):               # shown in the page's language
+            self.assertEqual(i18n.diagnostic(why, "zh"), why)
+            self.assertEqual(len({why, *(i18n.diagnostic(why, lang) for lang in ("en", "ja"))}), 3)
 
     def test_the_backend_in_use_is_listed_even_when_it_cannot_be_used(self):
         clis = [row("claude", installed=False), row("codex", installed=False), row("agy", installed=False)]
         apis = [api(name) for name in backends.apibackends.LABELS]
         with patch.object(backends, "command_prefix", return_value=["codex"]):   # saving it needs it there
             backends.save_selection({}, self.data, "codex")
-        self.assertEqual([o[:2] for o in self.options(clis, apis)], [("codex", False), ("none", True)])
+        self.assertEqual(self.options(clis, apis)[:-1], [("codex", False, "未安装")])
         backends.update_settings(self.data, {"ai_backend": "api-gemini"})
-        self.assertEqual([o[:2] for o in self.options(clis, apis)], [("api-gemini", False), ("none", True)])
+        for missing in ("请先保存 API 密钥", "请先配置 API 模型和地址"):
+            apis = [dict(api(name), error=missing) for name in backends.apibackends.LABELS]
+            self.assertEqual(self.options(clis, apis)[:-1], [("api-gemini", False, "未设置")])
+        # What is wrong with settings that are there is said as it is (and one that can be used gives its model).
+        wrong = [dict(api("api-gemini"), error="API 模型名无效"), api("api-openai", configured=True)]
+        self.assertEqual(self.options(clis, wrong)[:-1],
+                         [("api-gemini", False, "API 模型名无效"), ("api-openai", True, "model")])
 
     def test_positive_control_nothing_installed_lists_only_none(self):
         clis = [row(name, installed=False) for name in backends.LABELS]

@@ -1,7 +1,16 @@
 """本机群聊安全墙的标准库测试。"""
 import os
+import sys
 import tempfile
 import subprocess
+
+if sys.platform == "darwin":
+    # 用例里的 patch.dict(sys.modules) 会把期间新导入的 PyObjC 模块删掉，PyObjC 不能再导入第二次
+    # （RuntimeError: Reload of objc._objc）。先在这里导入一次，之后的 patch.dict 就不会动它们。
+    try:
+        import AppKit  # noqa: F401
+    except ImportError:
+        pass
 
 from swall import desktop, health, i18n, toolrun
 from swall.tray import core
@@ -12,6 +21,10 @@ from swall.tray import core
 WINDOWS_UI_LANGUAGE = i18n._windows_ui_language
 i18n._windows_ui_language = lambda: 0x0804            # Chinese (Simplified)
 i18n._mac_preferred_languages = lambda: ["zh-Hans"]
+
+# On a Mac the temporary folder is under a link (/var, really /private/var). What is made in it goes by its real path,
+# as the folders Dot Bridge records do.
+tempfile.tempdir = os.path.realpath(tempfile.gettempdir())
 
 # Device enrollment and UI startup may refresh global AI instructions.
 _home = tempfile.TemporaryDirectory()

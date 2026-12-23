@@ -1233,6 +1233,7 @@ class WizardTests(WindowTests):
         with patch.dict(sys.modules, {"System": SimpleNamespace(Action=lambda action: action)}), \
                 patch.object(sys, "platform", "win32"), patch.object(webui, "_window_icons", return_value=(None, None)), \
                 patch.object(desktop, "_canonical_windows_owner", return_value=False), \
+                patch.object(webui, "_dark", return_value=False), \
                 patch.object(webui, "_work_area", return_value=(0, 0, 1280, 752)):
             process = self.wizard()
             work = self.install(process)

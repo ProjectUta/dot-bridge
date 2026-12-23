@@ -239,6 +239,16 @@ def command_prefix(config, backend):
         raise ValueError(f"无法启动 {LABELS[backend]}：{error}") from error
 
 
+def _why_not(row):
+    """The few words shown for a listed command line or API that cannot be used (from upstream's 5641bdf). None for an
+    API whose settings are wrong in another way: its own error says how."""
+    if "configured" in row:
+        return "未设置" if row.get("error") in (None, "请先保存 API 密钥", "请先配置 API 模型和地址") else None
+    if not row["installed"]:
+        return "未安装"
+    return "未登录" if row["logged_in"] is False else "无法运行"
+
+
 def _api_option(row):
     return dict(id=row["id"], label=row["label"], available=row["configured"],
                 detail=row.get("error", row["model"]))
@@ -248,7 +258,7 @@ def analysis_options(config, data, *, status=None):
     """The analysis engines this device has, independently of handoff targets: the command lines detected here (one
     that cannot be used, as one signed out, greyed out with why) and the APIs set up here. One not installed or not set
     up is not listed at all: nothing here suggests installing an AI. The backend in use is listed even when it cannot
-    be used (greyed out, with why)."""
+    be used (greyed out, with why: _why_not)."""
     backend, _ = selection(config, data)
     if status is None:
         from .setupapi import cli_status
@@ -260,8 +270,12 @@ def analysis_options(config, data, *, status=None):
     for cli in clients:
         available, why = selectable(config, cli["id"], status=dict(cli=clients, api=providers))
         if cli["installed"] or cli["id"] == backend:
-            options.append(dict(id=cli["id"], label=cli["label"], available=available, detail=why or cli["version"]))
-    options.extend(_api_option(row) for row in providers if row["configured"] or row["id"] == backend)
+            options.append(dict(id=cli["id"], label=cli["label"], available=available,
+                                detail=(why if available else _why_not(cli)) or cli["version"]))
+    for row in providers:
+        if row["configured"] or row["id"] == backend:
+            entry = _api_option(row)
+            options.append(entry if row["configured"] else dict(entry, detail=_why_not(row) or entry["detail"]))
     from . import i18n
     options.append(option(config, "none", lang=i18n.current(data)))
     return dict(backend=backend, providers=providers, options=options)

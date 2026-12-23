@@ -23,14 +23,6 @@ from tests.ui_css import sheet
 from tests.i18n_node import page_element, prelude as i18n_prelude
 from tests.test_analyze import VALID
 
-if sys.platform == "darwin":
-    # 用例里的 patch.dict(sys.modules) 会把期间新导入的 PyObjC 模块删掉，PyObjC 不能再导入第二次
-    # （RuntimeError: Reload of objc._objc）。先在这里导入一次，之后的 patch.dict 就不会动它们。
-    try:
-        import AppKit  # noqa: F401
-    except ImportError:
-        pass
-
 
 class ReviewTests(unittest.TestCase):
     def setUp(self):
@@ -1770,7 +1762,7 @@ require("./mock.js");
         self.api._window, self.api._drawer_card = window, card
         self.api._drawer_rect, self.api._drawer_dock = [960, 0, 320, 752], [0, 0, 1280, 800]
         displays = [((0, 0, 1280, 800), (0, 0, 1280, 752))]
-        with patch.object(webui, "_win_monitors", return_value=displays), \
+        with patch.object(sys, "platform", "win32"), patch.object(webui, "_win_monitors", return_value=displays), \
                 patch.object(webui, "_set_form_rect") as place, \
                 patch.dict(sys.modules, {"System": NS(Action=lambda fn: fn)}):
             webui._redock(self.api)
@@ -1804,7 +1796,8 @@ require("./mock.js");
         laptop = ((0, 0, 1280, 800), (0, 0, 1280, 752))
         beside = ((1280, 0, 2560, 1024), (1280, 0, 2560, 976))
         displays = [laptop, beside]
-        with patch.object(webui, "_display_list", side_effect=lambda: list(displays)), \
+        with patch.object(sys, "platform", "win32"), \
+                patch.object(webui, "_display_list", side_effect=lambda: list(displays)), \
                 patch.object(webui, "_monitors", side_effect=lambda webview=None: list(displays)), \
                 patch.object(webui, "_set_form_rect") as place, patch.dict(sys.modules, {"System": NS(Action=lambda fn: fn)}):
             webui._redock(api)                         # a display on its right: that side is inner, it floats
@@ -4182,7 +4175,7 @@ function load(platform, hash, search = "") {
         user.GetWindowThreadProcessId.side_effect = pid
         user.GetWindowRect.side_effect = lambda hwnd, out: box(info(hwnd).get("window", info(hwnd)["rect"]), out)
         dwm.DwmGetWindowAttribute.side_effect = attribute
-        with patch.object(webui, "_user32", return_value=user), patch.object(ctypes, "WinDLL", return_value=dwm):
+        with patch.object(webui, "_user32", return_value=user), patch.object(ctypes, "WinDLL", return_value=dwm, create=True):
             reset()
             self.assertFalse(webui._win_buried(100))
             self.assertEqual({call.args[1] for call in user.GetWindow.call_args_list}, {3})  # GW_HWNDPREV

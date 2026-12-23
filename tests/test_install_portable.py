@@ -14,6 +14,7 @@ from unittest.mock import MagicMock, call, patch
 from swall import locations, maintenance, portable, remove_portable as replace
 from swall import startup
 from swall import evergreen, i18n, registration, state
+from swall.groups import group_key
 
 
 class LifecycleTests(unittest.TestCase):
@@ -320,6 +321,84 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(lines[-1], i18n.t("remove_again", "en"))
             self.assertIn("✓ " + i18n.t("remove_hooks", "en"), lines)
             self.assertIn(i18n.t("remove_kept_link", "en", path=r"X:\Start Menu\Dot Bridge.lnk"), lines)
+
+    def test_a_step_that_fails_with_the_program_closed_says_how_to_open_it_again(self):
+        # Any step after closing it: the content written outside, the entries, a folder that appeared meanwhile, the
+        # worker. Positive control: the program could not be closed, so nothing says that it is.
+        closed = [f"Dot Bridge is closed. To open it again, double-click {self.root / 'Dot Bridge.exe'}",
+                  i18n.t("remove_again", "en")]
+        manual, cleanup = i18n.t("remove_manual", "en"), i18n.t("remove_cleanup", "en")
+        plans = maintenance.plan(self.root)
+        for name, step, tail in (("stop", "remove_stop", closed[1:]), ("clean_rules", "remove_hooks", closed),
+                                 ("clean_entries", "remove_links", closed), ("plan", "remove_app", closed),
+                                 ("worker", "remove_app", closed)):
+            with (self.subTest(name), patch.object(maintenance, "stop"),
+                  patch.object(maintenance, "clean_rules", return_value=[]),
+                  patch.object(maintenance, "clean_entries", return_value=[]), patch.object(maintenance, "worker"),
+                  patch.object(maintenance, "plan", return_value=plans)):
+                getattr(maintenance, name).side_effect = ([plans, OSError("broken")] if name == "plan"
+                                                          else OSError("broken"))
+                lines = maintenance.execute(self.root, "en", False, confirmed=True)
+                failed = f"{i18n.t(step, 'en')} — {manual if name == 'stop' else cleanup} broken"
+                self.assertEqual(lines[-1 - len(tail):], [failed, *tail])
+                self.assertEqual([line for line in lines if line == closed[0]], tail[:-1])
+
+    def test_at_the_end_each_group_is_named_as_left_or_not_with_why(self):
+        # What main.py farewell said, group by group, as a line for each: left, not left (with why) and still a
+        # member, where the roster says so. What else it said of a group stays with it; the rest comes first.
+        entry = dict(path="clones/x", me="Me", branch="main")
+        groups = ["demo/a", "demo/b", "demo/c", "demo/d", "demo/e", "demo/f"]
+        repos = [dict(entry, github=name) for name in groups] + [dict(entry, github="demo/a", subgroup="tea", scope="bridge")]
+        (self.root / "config.json").write_text(json.dumps(dict(repos=repos)), "utf8")
+        roster = {"demo/a": "member", "demo/b": "member", "demo/c": None, "demo/d": "member", "demo/e": "", "demo/f": "left",
+                  "demo/a/tea": "member"}
+        for lang in ("zh", "en", "ja"):
+            with (self.subTest(lang=lang),
+                  patch.object(maintenance, "_membership", side_effect=lambda _r, _c, repo: roster[group_key(repo)])):
+                def said(key, group, **values):
+                    return i18n.t(key, lang, group=group, **values)
+
+                def why(key, group, detail):
+                    return i18n.t("remove_not_left_why", lang, text=said(key, group), detail=detail)
+                lines = ["Loading", said("grp_bye_pushed_leave", "demo/a", sha="1234", me="Me"), "@ not sent (offline)",
+                         said("grp_bye_skipped", "demo/c", detail="read-only"),
+                         said("grp_bye_failed", "demo/b", detail="push refused"), "  by the remote",
+                         said("grp_bye_skipped", "demo/f", detail="read-only")]
+                self.assertEqual(maintenance.group_lines(self.root, lang, lines), [
+                    "Loading", said("remove_left", "demo/a"), "@ not sent (offline)",
+                    why("remove_still_member", "demo/b", "push refused"), "  by the remote",
+                    why("remove_not_left", "demo/c", "read-only"), said("remove_still_member", "demo/d"),
+                    said("remove_left", "demo/f"), lines[-1], said("remove_still_member", "demo/a/tea")])
+                # Left before: what it says then is no failure either.
+                lines = [said("grp_bye_owed", "demo/a", sha="1234"), said("grp_bye_departed", "demo/b", me="Me"),
+                         said("grp_bye_owed_mention", "demo/c", sha="1234", detail="offline")]
+                self.assertEqual(maintenance.group_lines(self.root, lang, lines)[:4],
+                                 [*(said("remove_left", name) for name in groups[:3]), lines[2]])
+                # Only reinstalling: a member where the roster says so, without a word of not having left; one that lists
+                # the user no more is not named.
+                self.assertEqual(maintenance.group_lines(self.root, lang), [
+                    said("remove_member", "demo/a"), said("remove_member", "demo/b"), said("remove_not_left", "demo/c"),
+                    said("remove_member", "demo/d"), said("remove_member", "demo/a/tea")])
+        # config.json unreadable: what leaving said, as it is.
+        (self.root / "config.json").write_text("{", "utf8")
+        self.assertEqual(maintenance.group_lines(self.root, "en", ["said"]), ["said"])
+
+    def test_the_uninstall_says_at_the_end_what_became_of_the_groups(self):
+        # Whichever button was clicked; also when it fails before its first step.
+        entry = dict(path="clones/x", me="Me", branch="main")
+        (self.root / "config.json").write_text(json.dumps(dict(repos=[dict(entry, github="demo/a")])), "utf8")
+        failed = i18n.t("grp_bye_failed", "zh", group="demo/a", detail="push refused")
+        for click, expected in (("No", "你仍是群 demo/a 的成员"), ("Yes", "没有退出群 demo/a，你仍是成员。原因：push refused")):
+            with self.subTest(click=click):
+                self.native_dialog([click], False)
+                with (patch.object(maintenance, "leave_groups", return_value=[failed]),
+                      patch.object(maintenance, "_membership", return_value="member"),
+                      patch.object(maintenance, "execute", side_effect=OSError("busy")) as execute,
+                      patch.object(maintenance, "ctypes") as native):
+                    self.assertEqual(maintenance.uninstall(self.root), 1)
+                self.assertEqual(execute.call_args.kwargs["leaving"], [expected])
+                native.windll.user32.MessageBoxW.assert_called_once_with(
+                    None, "\n".join([expected, i18n.t("remove_manual", "zh"), "busy"]), "Dot Bridge", 16)
 
     def test_dialog_says_what_uninstalling_does(self):
         # The temporary copy's place (r-install S10); letters not pushed yet go with data/; last, its one question,
@@ -646,6 +725,40 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(boxes, ["updated", "✓ " + str(self.root)])
         self.assertFalse(self.root.exists())
         self.assertEqual([p.parent for p in retired], [self.data / "update", self.base])
+
+    @unittest.skipUnless(sys.platform == "win32", "the worker runs on Windows")
+    def test_a_worker_that_fails_says_what_is_left_of_the_program(self):
+        # Before it deletes anything: closed, and how to open it again. Once a part is deleted, opening it is no way
+        # on: install it again.
+        import _winapi
+        import ctypes
+        import runpy
+        boxes = []
+
+        def popen(args, cwd=None, env=None, **kwargs):
+            if Path(args[0]).name == "pythonw.exe":
+                runpy.run_path(str(args[-1]), run_name="worker")["main"]()
+            return MagicMock(**{"poll.return_value": None})
+
+        cleanup, partly = i18n.t("remove_cleanup", "en"), i18n.t("remove_partly", "en")
+        closed = "\n".join(maintenance.closed_lines(self.root, "en"))
+        self.assertIn(str(self.root / "Dot Bridge.exe"), closed)
+        outside = self.root / "../x"
+        with self.assertRaises(TypeError) as broken:
+            self.root / None   # a name that breaks off the deleting itself
+        for refused, names, said, kept in (
+                (OSError(0, "refused", None, 5), ["main.py"], f"{cleanup} [WinError 5] refused\n{closed}", True),
+                (OSError(0, "ended", None, 87), ["main.py", "../x"], f"{cleanup} {outside}\n{partly}", False),
+                (OSError(0, "ended", None, 87), ["main.py", None], f"{cleanup} {broken.exception}\n{partly}", False)):
+            (self.root / "main.py").write_bytes(b"old")
+            with (self.subTest(names=names), patch("subprocess.Popen", side_effect=popen),
+                  patch.object(_winapi, "OpenProcess", side_effect=refused),
+                  patch.object(ctypes.windll.user32, "MessageBoxW",
+                               side_effect=lambda window, text, title, flags: boxes.append(text) or 1)):
+                maintenance.worker(self.root, "en", lines=["before"], names=names)
+                self.assertEqual(boxes.pop(), "before\n" + said)
+                self.assertEqual((self.root / "main.py").exists(), kept)
+        self.assertEqual(boxes, [])
 
     def test_kept_backup_and_user_keys_never_stop_the_uninstall(self):
         # r-install M1 and S1 (taken back by the hooks line): a backup that differs from the settings is kept and
