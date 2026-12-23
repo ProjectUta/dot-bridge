@@ -1151,17 +1151,19 @@ def group_head(repo):
     return f"[{group_label(repo)} · {group_key(repo)}]"
 
 
-def group_report(config, repo, store, *, borrowed=False, gh_runner=None):
+def group_report(config, repo, store, banners, *, borrowed=False, gh_runner=None):
     """session_report as one group's part of the report of a folder that several groups, or a group other than its
     repository's default one, work in: opened by group_head, without the steps for device cards (they are the same
-    for every group: the caller adds them once), and in one line for a group the user has muted (a warning of the wall
-    has its own all the same). borrowed: the folder is another project's (groupadmin.borrowed), which its session is
-    told not to put the group's letters in, also before the first scan; not of a muted group."""
-    report = session_report(config, repo, store, gh_runner=gh_runner, part=True, borrowed=borrowed)
+    for every group: the caller adds them once), and in one line for a group the user has muted. A warning of the wall,
+    a muted group's too, is added to banners instead: the caller says those of all groups before the parts, so that a
+    report cut for its length (main.REPORT_MAX) keeps them. borrowed: the folder is another project's
+    (groupadmin.borrowed), which its session is told not to put the group's letters in, also before the first scan;
+    not of a muted group."""
+    report = session_report(config, repo, store, gh_runner=gh_runner, part=True, borrowed=borrowed, banners=banners)
     return group_head(repo) + " " + report.removeprefix("[bridge] ")
 
 
-def session_report(config, repo, store, *, gh_runner=None, part=False, borrowed=False):
+def session_report(config, repo, store, *, gh_runner=None, part=False, borrowed=False, banners=None):
     git = Git(repo["path"])
     fetch_note = ""
     try:
@@ -1169,7 +1171,7 @@ def session_report(config, repo, store, *, gh_runner=None, part=False, borrowed=
     except (OSError, GitError):
         fetch_note = "本次未能核对远端。"  # i18n: cli
     try:
-        report = _snapshot_report(config, repo, store, git, gh_runner, part, borrowed)
+        report = _snapshot_report(config, repo, store, git, gh_runner, part, borrowed, banners)
     except (OSError, RuntimeError, ValueError) as error:
         if fetch_note:
             error.warning_banner = fetch_note + getattr(error, "warning_banner", "")
@@ -1178,7 +1180,7 @@ def session_report(config, repo, store, *, gh_runner=None, part=False, borrowed=
     return report + (joint + fetch_note if fetch_note else "")
 
 
-def _snapshot_report(config, repo, store, git, gh_runner, part=False, borrowed=False):
+def _snapshot_report(config, repo, store, git, gh_runner, part=False, borrowed=False, banners=None):
     from .handoff import card_instructions, send_steps, verification_steps
     from . import repoinfo
     lang = i18n.current(store.data)
@@ -1231,7 +1233,9 @@ def _snapshot_report(config, repo, store, git, gh_runner, part=False, borrowed=F
         report = "[bridge] " + i18n.t("session_muted_part", lang, me=me, unread=unread)
         if errors:
             report += " " + i18n.t("session_muted_errors", lang, errors=errors)
-        return report + ("\n[bridge] " + banner if banner else "")
+        if banner:
+            banners.append(banner)
+        return report
     report += elsewhere
     if me in members.muted:
         report += "\n[bridge] " + i18n.t("session_muted_self", lang)
@@ -1259,7 +1263,9 @@ def _snapshot_report(config, repo, store, git, gh_runner, part=False, borrowed=F
                             ("pending", "状态文件尚未通过安全墙检查，先不要读")):  # i18n: cli
         if issues[reason]:
             report += f"\n[bridge] {message}（{issues[reason]} 个，提交 {pin}）。"  # i18n: cli
-    if banner:
+    if banner and part:
+        banners.append(banner)
+    elif banner:
         report += "\n[bridge] " + banner
     return report + "\n[bridge] " + send_steps(repo, lang, card=not part)
 

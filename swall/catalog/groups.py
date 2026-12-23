@@ -410,7 +410,7 @@ DIAGNOSTICS = {
     "找不到该文件夹": ("Folder not found.", "フォルダーが見つかりません。"),
     "该文件夹不是 Git 工作树，它的下一层却有 Git 项目：写在这里的说明会被下面所有项目的会话读到。"
     "请选其中一个项目，或单独建一个文件夹": (
-        "This folder is not a Git working tree, but there are Git projects right below it: instructions written here "
+        "This folder is not a Git worktree, but there are Git projects right below it: instructions written here "
         "would be read by the sessions of all of them. Choose one of the projects, or make a folder of its own.",
         "このフォルダーは Git ワークツリーではなく、すぐ下に Git プロジェクトがあります。ここに書いた説明は、その下の"
         "すべてのプロジェクトのセッションに読まれます。いずれかのプロジェクトを選ぶか、専用のフォルダーを作成してください。",

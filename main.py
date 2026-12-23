@@ -435,8 +435,8 @@ def _unchecked_line(repo, data):
 
 
 def _folder_report(config, repos, path, store, gh_runner):
-    """一个文件夹挂着几个群、或挂着子群时的会话报告：每个群一段（scan.group_report），一个群出错不影响别的群；
-    各群都一样的设备交接步骤只在最后写一次。"""
+    """一个文件夹挂着几个群、或挂着子群时的会话报告：各群的告警在最前（报告太长时从后面截），然后每个群
+    一段（scan.group_report），一个群出错不影响别的群；各群都一样的设备交接步骤只在最后写一次。"""
     from swall import i18n
     from swall.groupadmin import borrowed
     from swall.groups import group_github
@@ -444,15 +444,18 @@ def _folder_report(config, repos, path, store, gh_runner):
     from swall.scan import group_head, group_report
     # 默认群关联的只能是本仓的克隆：它也在这里时就不是别的项目的文件夹。
     elsewhere = bool(repos[0].get("subgroup")) and borrowed(path, group_github(repos[0]))
+    parts, banners = [], []
     for repo in repos:
         try:
-            _say(group_report(config, repo, store, borrowed=elsewhere, gh_runner=gh_runner))
+            parts.append(group_report(config, repo, store, banners, borrowed=elsewhere, gh_runner=gh_runner))
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:   # 同 main() 的 except
-            _say(f"{group_head(repo)} 会话报告出错：{_report_error(e)}")
+            parts.append(f"{group_head(repo)} 会话报告出错：{_report_error(e)}")
             if elsewhere:
-                _say("[bridge] " + i18n.t("session_borrowed", i18n.current(store.data)))
+                parts.append("[bridge] " + i18n.t("session_borrowed", i18n.current(store.data)))
             if getattr(e, "warning_banner", None):
-                _say("[bridge] " + e.warning_banner)
+                banners.append(f"{group_head(repo)} {e.warning_banner}")
+    for line in [*("[bridge] " + banner for banner in banners), *parts]:
+        _say(line)
     _say("[bridge] " + card_instructions(i18n.current(store.data)))
 
 
