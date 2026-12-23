@@ -246,6 +246,10 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 只接受 `claude`、`codex`、`agy`，打开对应的官方下载页。JS 方法为 `setupOpenDesktop`。
 
+```json
+{"args":["codex"],"result":{"ok":true}}
+```
+
 ### `client_setup_open_cli(backend, action, confirmed=false, expected=null)`
 
 仅接受 `claude`、`codex`、`agy` 和 `install`、`login`。引导界面只对已安装但未登录的 CLI 使用 `login`。完整展示状态接口中对应命令，用户确认后传 true 和原样显示的命令。依赖缺失或命令变化时拒绝执行。后端按安装提示打开 PowerShell 或 Terminal，登录时启动该 CLI 并按终端提示操作。成功表示已请求打开终端，操作后需重新检测。
@@ -1677,9 +1681,17 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 
 JS 方法为 `apiFetchModels`。可省略模型字段。请求基础地址下的 `GET /models`，成功返回 `ok` 和模型名数组 `models`，不保存选择。失败时仍可手动添加。
 
+```json
+{"args":[{"label":"OpenAI","provider":"openai","format":"openai","base_url":"https://api.openai.com/v1"},"<输入的密钥>"],"result":{"ok":true,"models":["gpt-5.4-mini"]}}
+```
+
 ### `client_api_test(entry, key=null)`
 
 JS 方法为 `apiTest`。用所选模型发最小测试请求，不修改配置。成功返回 `{"ok":true}`。
+
+```json
+{"args":[{"label":"OpenAI","provider":"openai","format":"openai","models":["gpt-5.4-mini"],"model":"gpt-5.4-mini","base_url":"https://api.openai.com/v1"},"<输入的密钥>"],"result":{"ok":true}}
+```
 
 ### `client_api_delete(id)`
 

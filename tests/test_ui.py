@@ -1303,7 +1303,13 @@ const assert = require("node:assert/strict");
     assert.equal((await api.preferences()).global_instructions, true);
     assert.equal((await api.setPreferences({project_instructions: false, global_instructions: false})).ok, true);
     const options = await api.deviceCardContinueOptions(pending.id);
-    assert.deepEqual(options.targets.options.map(o => o.kind).slice(-3), ["file", "clipboard", "api"]);
+    assert.deepEqual(options.targets.options.map(o => o.kind).slice(-2), ["file", "clipboard"]);
+    assert.ok(!options.targets.options.some(o => o.kind === "api"));
+    const saved = await api.apiSave({format: "openai", provider: "custom", model: "demo",
+      models: ["demo"], base_url: "https://example.invalid/v1"}, "canary-demo");
+    assert.equal(saved.ok, true);
+    const configured = await api.deviceCardContinueOptions(pending.id);
+    assert.deepEqual(configured.targets.options.filter(o => o.kind === "api").map(o => o.id), [saved.id]);
     const args = [pending.id, "file", options.workspace];
     const plan = await api.deviceCardContinue(...args);
     const done = await api.deviceCardContinue(...args, plan.preview_hash, true);
@@ -2884,6 +2890,7 @@ function element() {
     removeAttribute(name) { delete this.attrs[name]; },
     querySelector(selector) { return selector === ".sheet-checkbox" ? element() : undefined; },   // a group to announce to
     get childNodes() { return this.children; },
+    append(...children) { this.children.push(...children); },
     querySelectorAll() { return []; }, appendChild(child) { this.children.push(child); },
     removeChild() {}, insertBefore() {}, contains() { return false; }, focus() {}
   };
