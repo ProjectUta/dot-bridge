@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
-from swall import handoff, i18n, migration, send, session_inbox, state as state_module, webui
+from swall import groupadmin, handoff, i18n, migration, send, session_inbox, state as state_module, webui
 from swall.analyze import SCHEMA_VERSION
 from swall.groups import delivery_guard
 from swall.locations import reviewed_copy
@@ -166,8 +166,10 @@ class NoteTests(unittest.TestCase):
         self.item = dict(repo="example-org/team-chat", filename="20260101-0900-plan.md", fingerprint="f" * 64,
                          blob_id="b" * 40, pinned="a" * 40, parsed={"sender": "Fern"}, raw="See .bridge/inbox/x.md\n",
                          analysis_version=SCHEMA_VERSION, analysis=VALID)
+        _clone(self.clone)
         with self.store.edit() as state:
-            state["repos"]["example-org/team-chat"] = dict(checked_sha="a" * 40, approved_sha="a" * 40)
+            state["repos"]["example-org/team-chat"] = dict(checked_sha="a" * 40, approved_sha="c" * 40)
+            state["managed_clones"] = {"example-org/team-chat": groupadmin._clone_identity(self.clone)}
 
     def fixed_part(self, text):
         # The letter's own text (quoted at the end) is the sender's: only what Dot Bridge wrote is checked.
@@ -199,17 +201,30 @@ class NoteTests(unittest.TestCase):
                 self.assertEqual(RELATIVE_BRIDGE.findall(device), [])
                 self.assertIn(i18n.t("device_local_paths", lang), device)
 
-    def test_the_working_folder_caution_only_when_it_is_another_folder(self):
-        i18n.save(self.store.data, "zh")
-        item = dict(self.item, analysis_language="zh")
-        caution = i18n.t("handoff_workdir_caution", "zh")
-        self.assertIn(caution, handoff.write_handoff(self.store, item, self.repo).read_text("utf-8"))
-        # An old whole-repository group working in its own clone: the letter named is in that very folder.
-        _clone(self.clone)
-        own = dict(self.repo, scope="repo")
-        text = handoff.write_handoff(self.store, item, own).read_text("utf-8")
-        self.assertIn(str(reviewed_copy(own) / "inbox" / self.item["filename"]), text)
-        self.assertNotIn(caution, text)
+    def test_a_clone_of_the_users_own_is_read_with_git(self):
+        # Dot Bridge never checks it out, so its files may not have been reviewed: one chosen when joining, and that
+        # of an old whole-repository group. The protocol is the reviewed one, the letter goes by its object ID: its
+        # name is the sender's. Control: Dot Bridge's own clone is read by path (test_single_batch_and_device_files).
+        name = "20260101-0900-$(echo x).md"
+        for lang in ("zh", "en", "ja"):
+            i18n.save(self.store.data, lang)
+            item = dict(self.item, analysis_language=lang, filename=name)
+            managed = handoff.write_handoff(self.store, item, self.repo).read_text("utf-8")
+            self.assertNotIn("git -C", managed)
+            with self.store.edit() as state:
+                known = state.pop("managed_clones")
+            for own in (self.repo, dict(self.repo, scope="repo")):
+                with self.subTest(lang=lang, scope=own["scope"]):
+                    text = self.fixed_part(handoff.write_handoff(self.store, item, own).read_text("utf-8"))
+                    commands = [line.partition("git -C ")[2] for line in text.splitlines() if "git -C " in line]
+                    self.assertEqual(len(commands), 2, text)
+                    self.assertIn("b" * 40, commands[0])
+                    self.assertIn("c" * 40 + ":.bridge/PROTOCOL.md", commands[1])
+                    self.assertNotIn("$(", "".join(commands))
+                    self.assertNotIn(str(reviewed_copy(own)), text)
+                    self.assertIn(i18n.t("handoff_workdir_caution", lang), text)
+            with self.store.edit() as state:
+                state["managed_clones"] = known
 
     def test_the_check_reports_a_relative_path(self):
         # Positive control: the pattern catches what the old file said ("信件路径：.bridge/inbox/…").

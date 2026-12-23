@@ -16,7 +16,7 @@ from . import apibackends, backends, i18n, session_inbox, settings as prefs, too
 from .analyze import END, START, cached_analysis, prior_risk, strip_letter_markers, translation_too_long
 from .bridgeroot import bridge_root, paths
 from .executable import ROOT
-from .gitio import Git
+from .gitio import Git, checked_sha
 from .groups import analysis_allowed, group_key
 from .locations import HANDOFF, group_clone, handoff_dir, interpreter, resolve_config_value, reviewed_copy, twin
 from .parser import FormatError, parse_letter, same_except_ticks, valid_filename
@@ -70,17 +70,24 @@ def handoff_note(store, item, repo, *, rebuilt=False):
     record = dict(repo=item["repo"], branch=branch, me=repo["me"], scope=repo.get("scope", "repo"),
                   filename=item["filename"], pinned=item["pinned"], blob_id=oid, fingerprint=item["fingerprint"])
     token = _record_id(record)
+    from .groupadmin import managed_clone
     copy = reviewed_copy(repo)
     letter = str(copy / "inbox" / item["filename"]) if valid_filename(item["filename"]) else filename
+    protocol = rules = str(copy / "PROTOCOL.md")
+    if not managed_clone(store, item["repo"], repo):
+        # The user's own clone, never checked out: its files may not have been reviewed. The letter goes by its object
+        # ID: its name is the sender's and stays out of a command.
+        known = store.read()["repos"].get(item["repo"], {})
+        reviewed = known.get("approved_sha") or checked_sha(known) or item["pinned"]
+        command = read_with_git(repo, f"{reviewed}:{paths(bridge_root(repo)).protocol}")
+        protocol, rules = t("read_with", lang, command=command), "PROTOCOL.md"
+        letter = f"{filename} ({t('read_with', lang, command=read_with_git(repo, oid))})"
     instructions = [t("instructions", lang), verification_steps(repo, lang, token),
-                    t("reply_approval", lang, protocol=copy / "PROTOCOL.md"),
+                    t("reply_approval", lang, protocol=rules),
                     t("receipt_note", lang, me=repo["me"], branch=branch)]
-    meta = t("handoff_meta", lang, repo=item["repo"], letter=letter, protocol=copy / "PROTOCOL.md",
+    meta = t("handoff_meta", lang, repo=item["repo"], letter=letter, protocol=protocol,
              sender=sender, pin=item["pinned"], oid=oid, branch=branch)
-    if workspace_for(repo, store.data) != group_clone(repo).resolve():
-        # Not when the working folder is the reviewed copy's own clone (an old whole-repository group): the letter
-        # named above is in that very folder.
-        meta += (" " if lang == "en" else "") + t("handoff_workdir_caution", lang)
+    meta += (" " if lang == "en" else "") + t("handoff_workdir_caution", lang)
     sections = [meta,
                 (" ".join(instructions) if lang == "en" else "".join(instructions)),
                 send_steps(repo, lang, filename=filename)]
@@ -153,6 +160,18 @@ def _record_id(record):
     return hashlib.sha256(payload).hexdigest()[:24]
 
 
+def _powershell(text):
+    return "'" + re.sub(r"['‘’‚‛]", lambda m: "'" + m[0], str(text)) + "'"
+
+
+def read_with_git(repo, name):
+    """The Git command that prints an object (its ID, or <commit>:<path>) of the group's clone. For an AI, where that
+    clone is the user's own (groupadmin.managed_clone has none): Dot Bridge never checks it out."""
+    if sys.platform == "win32":
+        return f"git -C {_powershell(group_clone(repo))} show {_powershell(name)}"
+    return shlex.join(["git", "-C", str(group_clone(repo)), "show", name])
+
+
 def _invocation(*args, runtime=False):
     windows = sys.platform == "win32"
     python = interpreter(ROOT)   # a portable install's own Python, else the venv's
@@ -162,10 +181,8 @@ def _invocation(*args, runtime=False):
             python = twin(python, windowed=False)
     script = ROOT / "main.py"
     if windows:
-        def ps(path):
-            return "'" + re.sub(r"['‘’‚‛]", lambda m: "'" + m[0], str(path)) + "'"
-        return f"& {ps(python)} -I {ps(script)} " + " ".join(
-            arg if re.fullmatch(r"[a-zA-Z0-9_/-]+", arg) else ps(arg) for arg in args)
+        return f"& {_powershell(python)} -I {_powershell(script)} " + " ".join(
+            arg if re.fullmatch(r"[a-zA-Z0-9_/-]+", arg) else _powershell(arg) for arg in args)
     return shlex.join([str(python), "-I", str(script), *args])
 
 
@@ -497,10 +514,6 @@ def workspace_view(repo, data, settings=None):
             and not (folder / ".git").exists()):
         folder = None   # a default group's working folder is a Git clone of its repository (groupadmin.check_workdir)
     return (folder, "linked") if folder is not None else (None, "invalid")
-
-
-def workspace_for(repo, data, *, settings=None):
-    return workspace_view(repo, data, settings)[0]
 
 
 def device_folder(store, item, settings=None):

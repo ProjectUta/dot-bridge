@@ -281,6 +281,7 @@ def group_clone(repo):
 def reviewed_copy(repo):
     """The reviewed, read-only copy of a group's folder in its repository (bridgeroot.bridge_root: .bridge), as an
     absolute path: in the group's own clone (checked out at the reviewed commit for a bridge group). Handoff files
-    and session reports point here, never at the .bridge folder of a working folder, whose version may differ."""
+    and session reports point here, never at the .bridge folder of a working folder, whose version may differ. A clone
+    of the user's own is never checked out: there they give a Git command instead (handoff.read_with_git)."""
     from .bridgeroot import bridge_root
     return group_clone(repo) / bridge_root(repo)

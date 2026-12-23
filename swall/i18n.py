@@ -476,6 +476,11 @@ _MESSAGES = {
         "# Safety-wall handoff\n\nRepository: {repo}\nLetter in the reviewed copy: {letter}\nProtocol: {protocol}\nSender (self-reported): {sender}\nPinned revision: {pin}\nOriginal fingerprint: {oid}\nBranch: {branch}\n\nThe original letter is attached at the end of this file, and this file is authoritative.",
         "# 安全ウォール引き継ぎメモ\n\nリポジトリ：{repo}\n確認済みコピー内の手紙：{letter}\nプロトコル：{protocol}\n送信者（自己申告）：{sender}\n固定リビジョン：{pin}\n原文のフィンガープリント：{oid}\nブランチ：{branch}\n\n手紙の原文はこのファイルの末尾にあり、このファイルを正とします。",
     ),
+    "read_with": (
+        "用命令读：{command}",
+        "read with: {command}",
+        "次のコマンドで読む：{command}",
+    ),
     "handoff_workdir_caution": (
         "不要读工作目录里的 .bridge 文件夹，那里的版本可能与已审版本不同。",
         "Do not read the .bridge folder in the working folder: its version may differ from the reviewed one.",
@@ -635,6 +640,20 @@ _MESSAGES = {
         "首次确认后才可读取已审只读副本（位于 Dot Bridge 克隆的 {folder}）。",
         "Confirm the initial review before reading the read-only copy in the Dot Bridge clone at {folder}.",
         "初回確認後に、Dot Bridge のクローン内の {folder} にある確認済みの読み取り専用コピーを参照できます。",
+    ),
+    "session_own_clone": (
+        "已审提交：{pin}。本群用的是用户自己的克隆，Dot Bridge 不检出它，里面的文件不一定审过：不要直接读 {folder}，用 Git 读已审提交里的，例如 {command}。",
+        "Reviewed commit: {pin}. This group uses a clone of the user's own. Dot Bridge never checks it out, so its files "
+        "may not have been reviewed: do not read {folder} directly, read the reviewed commit with Git, for example "
+        "{command}.",
+        "確認済みのコミット：{pin}。このグループはユーザー自身のクローンを使っています。Dot Bridge はチェックアウトしないため、その中のファイルは"
+        "確認済みとは限りません。{folder} を直接読まず、Git で確認済みのコミットから読んでください。例：{command}",
+    ),
+    "session_own_clone_wait": (
+        "首次确认后才可读取已审内容。本群用的是用户自己的克隆，不要直接读 {folder}。",
+        "Confirm the initial review before reading anything of this group. It uses a clone of the user's own: do not "
+        "read {folder} directly.",
+        "初回確認が済むまで、このグループの内容は読めません。ユーザー自身のクローンを使っているため、{folder} を直接読まないでください。",
     ),
     "session_send": (
         "本群回信只能通过 Dot Bridge 发信流程，预览并确认后发送。不要在工作分支提交桥文件。",
