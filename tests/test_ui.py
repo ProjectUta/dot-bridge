@@ -1132,6 +1132,7 @@ class ReviewTests(unittest.TestCase):
                     "client_handshake", "client_preferences", "client_set_preferences", "client_set_backend", "open_setup_wizard",
                     "client_setup_health", "client_group_project_folders", "client_open_project_folder", "client_link_workdir",
                     "client_add_group_check", "client_add_group", "client_write_request", "client_leave_group_preview", "client_leave_group_confirm",
+                    "client_discovered", "client_discovery_ignore",
                     "client_group_info_preview", "client_group_info_confirm", "client_mute_preview", "client_mute_confirm",
                     "client_setup_status", "client_setup_install", "client_setup_install_poll",
                     "client_setup_gh_login", "client_setup_gh_poll", "client_setup_gh_cancel", "client_setup_open_cli",
@@ -2091,6 +2092,7 @@ require("./mock.js");
 window.onpywebviewready();
 window.DotBridgeData.startCard = () => {};
 require("./workdir_field.js");   // as drawer.html, before drawer.js
+require("./discovered.js");
 require("./drawer.js");
 (async () => {
   await tick();
@@ -2294,6 +2296,7 @@ require("./mock.js");
 window.onpywebviewready();
 window.DotBridgeData.startCard = () => {};
 require("./workdir_field.js");   // as drawer.html, before drawer.js
+require("./discovered.js");
 require("./drawer.js");
 (async () => {
   await tick();
@@ -2823,6 +2826,7 @@ api.startCard = () => {};
 api.drawer = async () => JSON.parse(JSON.stringify(data));
 api.chatTarget = async () => null;
 require("./workdir_field.js");   // as drawer.html, before drawer.js
+require("./discovered.js");
 require("./drawer.js");
 (async () => {
   const hint = get("drawer-shortcut"), edge = get("edge-peek"), setting = get("hotkey-setting-val");
@@ -2912,6 +2916,7 @@ api.getSettings = async () => ({ok: true});
 api.notices = async () => ({ok: true, notices: [], unread: 0});
 api.adminGroups = async () => ({ok: true, groups: [{group: "o/a", label: "a", admin: true}]});
 require("./workdir_field.js");   // as drawer.html, before drawer.js
+require("./discovered.js");
 require("./drawer.js");
 const open = id => get(id).classes.has("is-open");
 const settle = async () => { for (let i = 0; i < 10; i += 1) await new Promise(resolve => setImmediate(resolve)); };
@@ -3087,6 +3092,7 @@ const api = window.DotBridgeData;
 api.startCard = () => {};
 api.chatTarget = api.drawer = async () => null;
 require("./workdir_field.js");   // as drawer.html, before drawer.js
+require("./discovered.js");
 require("./drawer.js");
 (async () => {
   const scan = () => window.DotBridgeV2.refresh({kinds: ["notices"]});

@@ -10,7 +10,7 @@ import time
 
 import install_snapshot as installer
 
-from . import bridgeroot, bridgetemplate, changes, history, hooks, i18n, locations, repoinfo
+from . import bridgeroot, bridgetemplate, changes, history, hooks, i18n, locations, repoinfo, settings as prefs
 from .executable import ROOT
 from .gitio import Git, GitError
 from .groups import delivery_guard, group_github, group_key, group_label, groups_of_repo, normalize
@@ -873,6 +873,8 @@ def _remove_plan(store, config, entry, *, include_clone=True):
     for field in PER_GROUP:
         for alias in aliases:
             settings.get(field, {}).pop(alias, None)
+    # Joined, it is no longer one to ignore; left later, it is found again (swall.discovery).
+    prefs.value(settings, "discovery_ignored").pop(key.casefold(), None)
     for alias in aliases:
         files.update((changes._directory(store, alias), history._cache_path(store.data, alias), store.handoff_dir(alias)))
     from .bridgeadmin import _receipt

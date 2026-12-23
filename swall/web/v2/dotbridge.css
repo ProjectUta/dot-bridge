@@ -359,6 +359,9 @@
   /* The group list's own height: past it the list scrolls in itself, so that what comes below it stays in a low
      window too. */
   --df-size-group-list-max: min(440px, 40vh);
+  /* That of the groups found on this device, right below it or at the top of the add panel: what a window has left
+     for it with the group list at its height, so that the add button stays in view in a low one. */
+  --df-size-found-groups-max: clamp(48px, 60vh - 320px, 200px);
 
   /* Menu placement also uses these lengths in viewport calculations. */
   --menu-pad: var(--df-sp-4);
@@ -1177,7 +1180,8 @@ html[data-theme="dark"] .drawer-collapse-handle:focus-visible {
 }
 
 /* The fold at the end of the group list ("quiet for a while (n)"): a row of the list, as high as a group's. */
-.nav-item.group-quiet-btn {
+.nav-item.group-quiet-btn,
+.nav-item.found-groups-toggle {
   color: var(--ink-muted);
 }
 .group-quiet-chevron {
@@ -1185,8 +1189,93 @@ html[data-theme="dark"] .drawer-collapse-handle:focus-visible {
   color: var(--ink-faint);
   transition: transform 0.18s ease;
 }
-.group-quiet-btn.is-open .group-quiet-chevron {
+.group-quiet-btn.is-open .group-quiet-chevron,
+.found-groups-toggle.is-open .group-quiet-chevron {
   transform: rotate(90deg);
+}
+
+/* The groups found on this device that are not added (discovered.js), under the group list and at the top of the add
+   panel: a line that opens. Past their height the rows scroll in themselves, so that what comes below stays in view.
+   A row has two lines; its buttons keep their places when what they do changes or is over. The settings list the
+   ignored ones in the same rows. */
+.found-groups {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.found-groups-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--df-sp-1);
+  min-width: 0;
+  height: var(--found-height, auto);
+  max-height: var(--df-size-found-groups-max);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.found-groups-list > * { flex-shrink: 0; }
+/* Rows that come while the panel is open are reached by scrolling: a scrollbar that comes with them moves nothing. */
+#add-found-groups-list {
+  scrollbar-gutter: stable;
+}
+.found-groups.is-hidden-el,
+.found-groups-list.is-hidden-el,
+#setting-found-ignored.is-hidden-el {
+  display: none;
+}
+.found-groups-row {
+  display: flex;
+  align-items: center;
+  gap: var(--df-sp-3);
+  min-width: 0;
+  padding: var(--df-sp-px-3) 0;
+}
+.found-groups-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.found-groups-name {
+  font-size: var(--df-fs-md);
+  font-weight: 550;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.found-groups-where,
+.found-groups-status {
+  height: var(--df-size-18);
+  font-size: var(--df-fs-sm);
+  line-height: var(--df-size-18);
+  color: var(--ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.found-groups-where .workdir-found-path {
+  color: inherit;
+}
+.found-groups-act {
+  flex-shrink: 0;
+  padding: var(--df-sp-2) var(--df-sp-5);
+}
+.found-groups-act[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: default;
+}
+.found-groups-ignore {
+  flex-shrink: 0;
+  width: var(--df-size-24);
+  height: var(--df-size-24);
+}
+.found-groups .found-groups-act:disabled,
+.found-groups .found-groups-ignore:disabled {
+  visibility: hidden;
+}
+.found-groups-more {
+  padding: var(--df-sp-px-3) 0;
+  font-size: var(--df-fs-sm);
+  color: var(--ink-muted);
 }
 
 /* Signature microinteraction: dot reveals + text nudges right + color transitions */

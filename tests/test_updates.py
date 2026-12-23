@@ -363,6 +363,7 @@ Object.assign(window.DotBridgeData, {
   updatePreview: () => new Promise(resolve => { finish = resolve; })
 });
 require("./workdir_field.js");   // as drawer.html, before drawer.js
+require("./discovered.js");
 require("./drawer.js");
 const body = get("app-update-modal-body");
 const rendered = () => body.children.flatMap(card => card.children)
@@ -399,6 +400,7 @@ Object.assign(api, {
   upgradeBridgeStatus: async group => statuses[group]
 });
 require("./workdir_field.js");   // as drawer.html, before drawer.js
+require("./discovered.js");
 require("./drawer.js");
 const banner = get("upgrade-banner-slot");
 const flatten = el => [el, ...el.children.flatMap(flatten)];

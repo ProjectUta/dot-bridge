@@ -14,6 +14,10 @@ folder in or around this installation other than its work folder, its data, a gr
 group being joined among them). The look is bounded: so many entries, about a second, so many results. Nothing is
 fetched: a file or folder whose content is not on this computer (a cloud drive's placeholder) is passed over before
 anything in it is read.
+
+The same look lists the groups of any repository instead (groups, for swall.discovery): in a clone of a repository on
+GitHub, which groups there are is told from the names in its .bridge/ (bridgeroot.folder_roots). Of its files only
+the Git configuration and .git/HEAD are read, never a letter, a status file or GROUP.md.
 """
 import json
 import os
@@ -23,11 +27,13 @@ import sys
 import threading
 import time
 
+from .bridgeroot import folder_roots, subgroup_name
 from .executable import ROOT
 from .groupadmin import _configured, github_repo, misplaced
 
 SOURCES = ("default", "claude", "sibling")
 RESULTS = 5                     # suggestions at most
+GROUPS = 20                     # groups found at most (groups)
 ENTRIES = 4000                  # directory entries, project names and folders looked at, all places together
 SECONDS = 1.0                   # and about the time the look may take
 CLAUDE_JSON = 64 * 1024 * 1024  # a larger .claude.json is not read
@@ -59,12 +65,33 @@ def candidates(key, repos, *, default=None, current=None, clone=None, data, home
     joining (the one chosen for it, or Dot Bridge's in its data), default the default working folder, data Dot
     Bridge's data folder. The look runs in a thread of its own: one that hangs (a drive that does not answer) costs
     the caller about `seconds`, never much more, and what was found until then is the answer."""
+    if not isinstance(key, str) or not key:
+        return []
+    return _look(_Search, key, repos, default, current, data, home, root, seconds, entries, clock, clone=clone)[0]
+
+
+def groups(repos, *, default=None, data, passed=lambda github, subgroup: False, home=None, root=ROOT, seconds=SECONDS,
+           entries=ENTRIES, clock=time.monotonic):
+    """(the groups found in the same places, in the order found, whether there are more than GROUPS, whether the look
+    got to its end or to that many): each once, {"github": owner/name as the clone's origin has it, "subgroup": its
+    folder name (None: the default group), "branch": the branch the clone is on (None: not known), "folder": the
+    clone}. passed(github, subgroup): one that will not be shown (added already, ignored) is in the list too, but
+    leaves room for GROUPS others."""
+    found, whole = _look(_Groups, None, repos, default, None, data, home, root, seconds, entries, clock, passed=passed)
+    shown = [row for row in found if not row.pop("passed")]
+    more = len(shown) > GROUPS
+    return [row for row in found if not (more and row is shown[-1])], more, whole
+
+
+def _look(kind, key, repos, default, current, data, home, root, seconds, entries, clock, **options):
+    """What the search finds in about `seconds`, in a thread of its own (candidates), and whether that is all it had
+    to look at."""
     try:
         home = Path(home or HOME or Path.home())
     except (KeyError, OSError, RuntimeError):
-        return []
-    search = _Search(key, repos, default, current, Path(data), home, Path(root), clock() + seconds, entries, clock,
-                     clone=clone)
+        return [], False
+    search = kind(key, repos, default, current, Path(data), home, Path(root), clock() + seconds, entries, clock,
+                  **options)
     worker = threading.Thread(target=search.run, name="workdir-suggestions", daemon=True)
     worker.start()
     worker.join(seconds + 0.25)
@@ -102,27 +129,31 @@ def _read(path, limit):
     return raw if len(raw) <= limit else None
 
 
-def git_config_path(folder):
-    """The configuration file of the Git repository whose work tree has its root at folder, found as Git finds it:
-    .git is the repository, or a file "gitdir: <path>" (relative to folder) names it; a linked work tree's
-    repository names the shared one in its commondir file (relative to it). None when folder has no .git."""
+def _git_dir(folder):
+    """The Git repository whose work tree has its root at folder, found as Git finds it: .git is the repository, or a
+    file "gitdir: <path>" (relative to folder) names it. None when folder has no .git."""
     dot = folder / ".git"
     try:
         info = os.lstat(dot)
         if not _here(info):
             return None
         if stat.S_ISDIR(info.st_mode):
-            gitdir = dot
-        elif stat.S_ISREG(info.st_mode):
+            return dot
+        if stat.S_ISREG(info.st_mode):
             raw = _read(dot, GIT_FILE)
             text = raw.decode("utf-8", "replace").rstrip("\r\n") if raw else ""
             target = text[len("gitdir: "):] if text.startswith("gitdir: ") else ""
-            if not target or "\n" in target:
-                return None
-            gitdir = folder / target
-        else:
-            return None
+            return folder / target if target and "\n" not in target else None
     except OSError:
+        pass
+    return None
+
+
+def git_config_path(folder):
+    """The configuration file of the Git repository of folder (_git_dir): a linked work tree's repository names the
+    shared one in its commondir file (relative to it). None when folder has no .git."""
+    gitdir = _git_dir(folder)
+    if gitdir is None:
         return None
     try:
         common = _read(gitdir / "commondir", GIT_FILE)
@@ -130,6 +161,19 @@ def git_config_path(folder):
         common = None
     line = common.decode("utf-8", "replace").strip() if common else ""
     return (gitdir / line if line else gitdir) / "config"
+
+
+def head_branch(folder):
+    """The branch the work tree at folder is on, from its repository's HEAD file; None when it is on none, or that
+    cannot be read."""
+    gitdir = _git_dir(folder)
+    try:
+        raw = _read(gitdir / "HEAD", GIT_FILE) if gitdir else None
+    except OSError:
+        raw = None
+    head = raw.decode("utf-8", "replace").rstrip("\r\n") if raw else ""
+    branch = head[len("ref: refs/heads/"):] if head.startswith("ref: refs/heads/") else ""
+    return branch if branch and branch.isprintable() and "\ufffd" not in branch else None
 
 
 def origin_url(text):
@@ -299,23 +343,38 @@ class _Search:
         self.found = []
         self.seen = set()
         self.done = False
+        self.whole = False   # it got to its end (or to its limit), with nothing passed over for want of time
+        self.cut = False
         self.drives = {}
 
     def result(self):
         with self.lock:
             self.done = True   # a look still running adds nothing from now on
-            return [dict(row) for row in self.found]
+            return [dict(row) for row in self.found], self.whole
 
     def spent(self):
         """Counts one more entry looked at. True once the look has to end."""
         self.left -= 1
         with self.lock:
-            full = self.done or len(self.found) >= RESULTS
-        return full or self.left < 0 or self.clock() > self.deadline
+            full = self.done or self.count() >= self.limit()
+        if full:
+            return True
+        self.cut = self.cut or self.left < 0 or self.clock() > self.deadline
+        return self.cut
+
+    def limit(self):
+        return RESULTS
+
+    def count(self):
+        return len(self.found)
 
     def run(self):
-        if not self.key:
-            return
+        ended = self.search()
+        with self.lock:
+            self.whole = ended and not self.cut and not self.done
+
+    def search(self):
+        """Adds what it finds; False when it could not start."""
         own, others, workdirs = None, [], []
         for entry in self.repos:
             for field in ("path", "workdir"):
@@ -339,16 +398,17 @@ class _Search:
             self.root_path = self.root.resolve()
             self.home_path = self.home.resolve()
         except (OSError, RuntimeError, ValueError):
-            return
+            return False
         self.own = os.path.normcase(str(own)) if own else None
         self.allowed = self.guarded_allowed(workdirs)
         for folder, source in self.places(workdirs):
             if self.spent():
-                return
+                break
             try:
                 self.consider(folder, source)
             except (OSError, RuntimeError, ValueError):
                 continue
+        return True
 
     def places(self, workdirs):
         if self.default:
@@ -418,6 +478,7 @@ class _Search:
         of the file is kept, logged or passed on. None when it is missing, too large or not such an object, or while
         another look is reading it."""
         if not _CLAUDE_LOCK.acquire(blocking=False):
+            self.cut = True
             return []
         try:
             raw = _read(self.home / ".claude.json", CLAUDE_JSON)
@@ -496,17 +557,26 @@ class _Search:
         config = git_config_path(folder)
         raw = _read(config, GIT_CONFIG) if config else None
         url = origin_url(raw.decode("utf-8-sig", "replace")) if raw else None
-        if (github_repo(url or "") or "").casefold() != self.key:
+        github = github_repo(url or "")
+        if not self.wanted(github):
             return
         path = folder.resolve(strict=True)
         mark = os.path.normcase(str(path))
         if mark == self.own or mark in self.seen or self.refuses(path):
             return
+        self.seen.add(mark)
+        self.take(path, source, github)
+
+    def wanted(self, github):
+        return (github or "").casefold() == self.key
+
+    def take(self, path, source, github):
+        self.add({"path": str(path), "source": source})
+
+    def add(self, row):
         with self.lock:
-            if self.done or len(self.found) >= RESULTS:
-                return
-            self.seen.add(mark)
-            self.found.append({"path": str(path), "source": source})
+            if not self.done and self.count() < self.limit():
+                self.found.append(row)
 
     def refuses(self, path):
         """What linking refuses for this group anyway (groupadmin.check_workdir): a misplaced folder (the home
@@ -516,3 +586,50 @@ class _Search:
         if misplaced(path, self.home_path, self.root_path):
             return True
         return any(path.is_relative_to(other) or other.is_relative_to(path) for other in self.refused)
+
+
+class _Groups(_Search):
+    """The look for the groups of any repository (groups). The owner/name folder in the default working folder is one
+    for a group that is known, so it is not looked at (nested: key is None)."""
+    def __init__(self, *args, passed, **options):
+        super().__init__(*args, **options)
+        self.passed = passed
+        self.listed = set()
+
+    def limit(self):
+        return GROUPS + 1   # one more tells that there are more
+
+    def count(self):
+        return sum(not row["passed"] for row in self.found)
+
+    def wanted(self, github):
+        return bool(github)
+
+    def take(self, path, source, github):
+        if not str(path).isprintable():   # it is written to state.json and shown
+            return
+        roots = folder_roots(path, self.kind, self.names)
+        branch = head_branch(path) if roots else None
+        for root in roots:
+            subgroup = subgroup_name(root)
+            mark = (github.casefold(), subgroup)
+            if mark not in self.listed:
+                self.listed.add(mark)
+                self.add(dict(github=github, subgroup=subgroup, branch=branch, folder=str(path),
+                              passed=bool(self.passed(github, subgroup))))
+
+    def kind(self, path):
+        """"folder" or "file" for one that is neither a link nor away (its content not on this computer), "other"
+        for anything else, None for nothing there. Looks at the name only, and counts as an entry."""
+        if self.spent():
+            return None
+        try:
+            info = os.lstat(path)
+        except OSError:
+            return None
+        if _link(info) or not _here(info):
+            return "other"
+        return "folder" if stat.S_ISDIR(info.st_mode) else "file" if stat.S_ISREG(info.st_mode) else "other"
+
+    def names(self, folder):
+        return [child.name for child in self.children(folder)]

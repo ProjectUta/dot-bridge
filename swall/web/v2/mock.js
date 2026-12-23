@@ -393,6 +393,30 @@
                         { path: "E:\\Archive\\reed-songs", source: "claude" }]
   };
 
+  // What the preview has found on this device: a group of a repository that has one added, the two of another
+  // repository, and a public one (looked at in the panel first).
+  var MOCK_DISCOVERED = [
+    { key: "moonfen/trail-map/chat", github: "moonfen/trail-map", subgroup: "chat", branch: "develop", folder: null },
+    { key: "moonfen/tide-log", github: "moonfen/tide-log", subgroup: null, branch: "main", folder: "D:\\Projects\\tide-log" },
+    { key: "moonfen/tide-log/side-proj", github: "moonfen/tide-log", subgroup: "side-proj", branch: "main",
+      folder: "D:\\Projects\\tide-log" },
+    { key: "demo/public-almanac", github: "demo/public-almanac", subgroup: null, branch: "main",
+      folder: "E:\\Archive\\Observatory\\public-almanac" }
+  ];
+
+  function mockDiscovered() {
+    var ignored = mockState.discovery_ignored || [];
+    return {
+      items: MOCK_DISCOVERED.filter(function (item) {
+        return ignored.indexOf(item.key) === -1 && !findMockGroupCasefold(item.key);
+      }),
+      more: false,
+      ignored: ignored.slice().sort().map(function (key) {
+        return MOCK_DISCOVERED.find(function (item) { return item.key === key; });
+      }).filter(Boolean)
+    };
+  }
+
   // A repository the preview "has a clone of" (its name has "clone" in it) is found in two places when joining;
   // not the one chosen as the clone folder (linking would refuse it).
   function mockCheckCandidates(slug, cloneDir) {
@@ -3055,6 +3079,7 @@
         pending: computeMockPending(),
         starred: mockState.starred,
         group_list_quiet_open: mockState.group_list_quiet_open === true,
+        discovered: mockDiscovered(),
         reminder_mode: mockState.reminder_mode,
         hotkey: mockState.hotkey,
         hotkey_ready: getQueryParam("tray") !== "0",
@@ -4074,6 +4099,20 @@
         body: "sage-join-request v1\n" + key + "\n我已安装 Dot Bridge，请求写权限"}});  // i18n: preview (the request as posted)
     },
 
+    // The groups found on this device that are not added (drawer_data.discovered has the same); refresh: looks in the
+    // folders of this device first.
+    discovered: function (refresh) {
+      if (isPywebviewPresent()) return callApi("client_discovered", [refresh === true]);
+      return Promise.resolve(Object.assign({ ok: true }, mockDiscovered()));
+    },
+
+    discoveryIgnore: function (key, on) {
+      if (isPywebviewPresent()) return callApi("client_discovery_ignore", [key, on === true]);
+      mockState.discovery_ignored = (mockState.discovery_ignored || []).filter(function (k) { return k !== key; });
+      if (on) mockState.discovery_ignored.push(key);
+      return Promise.resolve({ ok: true, item: key, ignored: on === true });
+    },
+
     // group: another group of the repository (its folder in .bridge/groups/); without it, a repository with more
     // than its default group answers with the list of them (code "groups").
     addGroupCheck: function (link, branch, cloneDir, group) {
@@ -4098,7 +4137,7 @@
         }
         return Promise.resolve({ok: true, key: groupKey, group: group, status: "将加入", reason: "",  // i18n: wire
           code: "ready", path: "/demo/moonfen/groups/mock-new/repo", workdir: null, exposure: mockExposure(slug),
-          me: mockState.me, branch: branch || "develop", scope: "bridge"});
+          one_click: mockExposure(slug) === "private", me: mockState.me, branch: branch || "develop", scope: "bridge"});
       }
       if (/multi/i.test(slug)) {
         // A repository with another group beside its default one: its rows, GROUP.md as the remote has it.
@@ -4155,7 +4194,7 @@
         status: "将加入",  // i18n: wire
         reason: "",
         code: "ready", path: cloneDir || "/demo/moonfen/groups/mock-new/repo",
-        workdir: null, exposure: mockExposure(slug),
+        workdir: null, exposure: mockExposure(slug), one_click: mockExposure(slug) === "private",
         workdir_candidates: mockCheckCandidates(slug, cloneDir),
         me: mockState.me,
         branch: branch || "develop",

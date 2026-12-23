@@ -22,10 +22,25 @@
     "sibling": "groupadmin.workdir_found_from_sibling"
   };
 
+  // A folder's path on one line: its name stays whole and what is in front of it is cut short; the whole path is its
+  // tip.
+  function pathLine(path) {
+    var pathEl = document.createElement("span");
+    pathEl.className = "workdir-found-path";
+    pathEl.title = path;
+    var cut = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/")) + 1;
+    [["workdir-found-head", path.slice(0, cut)], ["workdir-found-name", path.slice(cut)]].forEach(function (part) {
+      var el = document.createElement("span");
+      el.className = part[0];
+      el.textContent = part[1];
+      pathEl.appendChild(el);
+    });
+    return pathEl;
+  }
+
   // The rows of the folders found (client_add_group_check's workdir_candidates, client_workdir_candidates) in boxEl,
   // whose list is #<its id>-list: a path and "Use this"; nothing found, nothing shown. They are drawn once, when their
-  // field appears, and stay as they are, so pressing "Use this" moves nothing. A path takes one line: its folder's
-  // name stays whole and what is in front of it is cut short; the whole path is its tip.
+  // field appears, and stay as they are, so pressing "Use this" moves nothing.
   function renderFound(boxEl, found, use) {
     var listEl = document.getElementById(boxEl.id + "-list");
     while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
@@ -39,19 +54,8 @@
         rowEl.setAttribute("data-i18n-attr", "title:" + FOUND_FROM[row.source]);
         rowEl.setAttribute("title", T(FOUND_FROM[row.source]));
       }
-      var pathEl = document.createElement("span");
-      pathEl.className = "workdir-found-path";
+      var pathEl = pathLine(row.path);
       pathEl.id = boxEl.id + "-path-" + i;
-      pathEl.title = row.path;
-      var cut = Math.max(row.path.lastIndexOf("\\"), row.path.lastIndexOf("/")) + 1;
-      var headEl = document.createElement("span");
-      headEl.className = "workdir-found-head";
-      headEl.textContent = row.path.slice(0, cut);
-      var nameEl = document.createElement("span");
-      nameEl.className = "workdir-found-name";
-      nameEl.textContent = row.path.slice(cut);
-      pathEl.appendChild(headEl);
-      pathEl.appendChild(nameEl);
       var useEl = document.createElement("button");
       useEl.type = "button";
       useEl.className = "btn-soft workdir-found-use";
@@ -181,5 +185,5 @@
     };
   }
 
-  window.DotBridgeWorkdirField = { attach: attach };
+  window.DotBridgeWorkdirField = { attach: attach, pathLine: pathLine };
 })();

@@ -83,6 +83,8 @@ SCHEMA = {
     "drawer_on_top": Key(bool, True),
     # Whether the sidebar's "quiet for a while" fold of the group list is open (clientapi.group_order).
     "group_list_quiet_open": Key(bool, False),
+    # Groups found on this device that the user does not want listed (swall.discovery): key, casefolded → key.
+    "discovery_ignored": Key(dict, {}),
     # Where the windows were left: swall.placement checks them.
     "drawer_bounds": Key(list, None),
     "drawer_docked": Key((dict, bool), None),

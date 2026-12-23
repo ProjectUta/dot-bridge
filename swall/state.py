@@ -32,12 +32,12 @@ HANDOFF_REMIND_SECONDS = 24 * 3600
 # Tables by group key. group_info (groupinfo.refresh) and own_commits (send.push_own) are the group's information and
 # this device's own pushes; muted (parser.refresh_muted), quiet_names (the scan) and mute_prev_cell (bridgeadmin.mute)
 # are who has muted the group, in effect here, the letters that came while this device's user had, and their own
-# platform cell before muting.
+# platform cell before muting. repo_groups (discovery.note): the groups there are in the group's repository.
 GROUP_STATE_FIELDS = (
     "repos", "managed_clones", "farewells", "join_requests", "pending_invites", "invite_checks", "member_events",
     "group_notices", "roster_retry", "query_dates", "announcement_ids", "announcement_outbox", "admin_groups",
     "joined_members", "departures", "send_previews", "send_receipts", "published", "activity_at",
-    "group_info", "muted", "quiet_names", "mute_prev_cell", "own_commits")
+    "group_info", "muted", "quiet_names", "mute_prev_cell", "own_commits", "repo_groups")
 # Tables by Store.key(group key, ...): one entry for each letter, mention or status file.
 GROUP_ITEM_FIELDS = (
     "handled", "handed_off_at", "handoff_backends", "handoffs", "plans", "mentions", "mention_retries", "seen",
