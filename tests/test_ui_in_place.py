@@ -2279,12 +2279,12 @@ run(async () => {
   assert.ok(text(one(".device-msg-card")).includes("Whole text"));
   page.fire(button(), "click");
   await page.settle();
-  assert.equal(one(".device-modal"), null);
+  assert.ok(!one(".device-modal"), "a box asks again");
   assert.deepEqual([toast(), button().disabled], ["Scan again", false]);          // refused: it can be pressed again
   refuse = false;
   page.fire(button(), "click");
   await page.settle();
-  assert.equal(one(".device-modal"), null);
+  assert.ok(!one(".device-modal"), "a box asks again");
   assert.deepEqual(calls.slice(2), [["preview", "read", ID(7)], ["confirm", "read", ID(7), "h"]]);
   assert.ok(button().disabled);
   assert.ok(text(one(".device-msg-card")).includes("Syncing"));
