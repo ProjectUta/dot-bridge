@@ -350,6 +350,7 @@ class ShellTests(WindowTests):
         else:
             process = self.sidebar(resident, chat=False)
             self.close(process, 0, "button")
+            wait_until(lambda: not process.window(0).visible, "still there")
             self.assertTrue(desktop.queue_ui_request(self.store.data, self.lock(), "scan", focus))
             wait_until(lambda: process.window(1).visible, "the chat card did not open")
         self.assertFalse(process.window(0).visible)
