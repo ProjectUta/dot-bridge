@@ -359,22 +359,22 @@ class HandoffFlowTests(_Flow):
             self.assertTrue(self.hand([A], "codex")[1]["results"][0]["read"])
         self.assertEqual(recorded, [["prefilled"]])
 
-    def test_undone_in_its_window_it_waits_again_quietly_and_can_go_again(self):
+    def test_its_receipt_taken_back_it_waits_again_quietly_and_can_go_again(self):
         key = self.queue(A)
         self.store.snapshot(tray_repos=[GROUP])
         self.assertEqual(pending_keys(self.store.read()), {key})   # it does blink before
-        with patch("swall.outbox.UNDO_SECONDS", 10):
+        with patch("swall.outbox.UNDO_SECONDS", 10):   # a letter's window (OutboxFixture turns it off): not a receipt's
             result = self.hand([A], "codex")[1]
-            self.assertAlmostEqual(result["undo_until"], time.time() + 10, delta=5)
-            self.assertFalse(self.drain())   # nothing goes out in the window
-            self.assertTrue(self.api.client_cancel_outbox([result["tasks"][0]["id"]])["ok"])
-            state = self.store.read()
-            self.assertEqual((state["outbox"], pending_keys(state)), ({}, set()))   # nothing new: it does not blink
-            message = self.message(A)
-            self.assertEqual((message["pending"], [r["outcome"] for r in message["handoffs"]]), (True, ["prefilled"]))
-            preview, result = self.hand([A], "codex")
-            self.assertEqual((preview["letters"][0]["source"], result["results"][0]["read"]), ("pending", True))
-        # Undone again, the day after it is reminded of; not while its receipt waits to go out (no network).
+        self.assertEqual((result["queued"], "undo_until" in result), (True, False))
+        self.assertFalse({"undo_until", "next_attempt"} & set(self.store.read()["outbox"][result["tasks"][0]["id"]]))
+        self.assertTrue(self.api.client_cancel_outbox([result["tasks"][0]["id"]])["ok"])
+        state = self.store.read()
+        self.assertEqual((state["outbox"], pending_keys(state)), ({}, set()))   # nothing new: it does not blink
+        message = self.message(A)
+        self.assertEqual((message["pending"], [r["outcome"] for r in message["handoffs"]]), (True, ["prefilled"]))
+        preview, result = self.hand([A], "codex")
+        self.assertEqual((preview["letters"][0]["source"], result["results"][0]["read"]), ("pending", True))
+        # Taken back again, the day after it is reminded of; not while its receipt waits to go out (no network).
         later = time.time() + handoff.REMIND_SECONDS + 60
         self.assertEqual(handoff.remind(self.store, [self.repo], later), 0)
         self.assertTrue(self.api.client_cancel_outbox([result["tasks"][0]["id"]])["ok"])

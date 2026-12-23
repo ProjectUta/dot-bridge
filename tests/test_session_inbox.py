@@ -652,7 +652,7 @@ class WithdrawTests(_On):
 
     def test_marking_it_read_takes_it_back_at_once(self):
         self.running()
-        self.assertTrue(self.api.client_mark_read(GROUP, A)["ok"])   # the receipt only queued (its undo window)
+        self.assertTrue(self.api.client_mark_read(GROUP, A)["ok"])   # the receipt only queued
         self.assertEqual(self.prompt("later-session"), "")
         self.assertEqual(self.outcomes(), [("unclaimed", "withdrawn")])
         # Read here again (unread here only before): taken back as well.

@@ -434,8 +434,6 @@ class DevicesJourney(unittest.TestCase):
         message = self.send(self.a, self.b, TEXT, "08-text-queued")
         self.shot(self.b.chat, "09-manual-review")
         message.get_by_text("标为已读", exact=True).click()
-        expect(self.b.chat.locator(".device-raw-pre")).to_contain_text(TEXT, timeout=30000)
-        self.confirm(self.b.chat, "确认标为已读")
         expect(message.locator(".device-delivery-pill")).to_have_text("已读 · 同步中", timeout=30000)
         self.sync(self.b)
         self.assertTrue(self.origin.objects("main", device_repo.RECEIPTS))

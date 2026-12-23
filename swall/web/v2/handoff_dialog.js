@@ -7,9 +7,9 @@
  *   folder, a letter that cannot go, several letters at once), and where going straight there failed. Nothing is
  *   preselected for a saved target this device no longer has. A card's picker also lists each API that is set up
  *   ("api"): it is only sent the handoff file for advice, as its hint says before anything is sent.
- * Once an AI has got a letter (opened with it, or taken in by a running session), the backend marks it as read, with
- * the same time to undo as "Mark as read". The handoff folder or a copied prompt does not: nobody knows whether an
- * AI got it, so the letter stays. Either way it can go again, elsewhere. A group letter can also go to a Claude Code
+ * Once an AI has got a letter (opened with it, or taken in by a running session), the backend marks it as read, as
+ * "Mark as read" does. The handoff folder or a copied prompt does not: nobody knows whether an AI got it, so the
+ * letter stays. Either way it can go again, elsewhere. A group letter can also go to a Claude Code
  * session already running in its working folder (the next one to speak there, or one chosen): only where the user
  * ticked the hooks that take it in. Linking a folder from here offers the working folder card's reminder tick.
  * Copied for letters of several repositories, each repository's prompt has its own button: they never go into one

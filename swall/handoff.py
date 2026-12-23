@@ -872,7 +872,7 @@ def withdraw_folder(store, folder, now=None, *, group=None):
 
 def finish_handoff(config, repo, store, config_path, key):
     """A running session took this letter in: it is marked as read as the user does it (webui._mark_read, which marks
-    the ones handoff_confirm opened): the receipt is queued with its undo window; one unread here only is read here
+    the ones handoff_confirm opened): the receipt is queued to go out at once; one unread here only is read here
     again. One not waiting any more (read, ignored, answered, changed by its sender) is left alone. A refusal (a
     read-only group, another version) leaves the letter to review: the session has it all the same."""
     from . import outbox
@@ -1143,7 +1143,8 @@ def rebuild_note(store, config, repo, key):
 
 def remind(store, repos, now=None):
     """One notice for each letter handed off REMIND_SECONDS ago and still not marked as read: only its folder was opened
-    or its prompt copied, or marking it did not work or was undone. One whose receipt has yet to go out is read."""
+    or its prompt copied, or marking it did not work, or its receipt was given up. One whose receipt has yet to go out
+    is read."""
     from . import notices
     now = time.time() if now is None else now
     state, pending = store.snapshot()

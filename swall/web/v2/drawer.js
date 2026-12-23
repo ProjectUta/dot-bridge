@@ -1219,56 +1219,12 @@
   function showToast(text, duration) {
     if (!text) return;
     toastEl.textContent = String(text);
-    toastEl.classList.remove("has-action");
     window.DotBridgeData.placeToast(toastEl, toastAnchors());
     toastEl.classList.add("is-show");
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () {
       toastEl.classList.remove("is-show");
     }, typeof duration === "number" && duration > 0 ? duration : 2400);
-  }
-
-  // A toast with Undo for read receipts just queued (their undo window): it stays while the window lasts, and so
-  // does a docked sidebar, a toast being a hold (critic S9). Undo takes back each (client_cancel_outbox).
-  function showUndoToast(text, tasks) {
-    var ids = tasks.map(function (task) { return task.id; });
-    var until = Math.max.apply(null, tasks.map(function (task) { return task.undo_until || 0; }));
-    var left = until - Date.now() / 1000;
-    if (!ids.length || !(left > 0)) {
-      showToast(text, 3800);
-      return;
-    }
-    toastEl.textContent = String(text) + " ";
-    var undoBtn = document.createElement("button");
-    undoBtn.type = "button";
-    undoBtn.className = "toast-action";
-    undoBtn.textContent = T("shell.batch_undo_btn");
-    undoBtn.addEventListener("click", function () {
-      undoBtn.disabled = true;
-      Promise.resolve(window.DotBridgeData.cancelOutbox(ids)).then(function (res) {
-        var rows = res && Array.isArray(res.results) ? res.results : [];
-        function count(outcome) {
-          return rows.filter(function (row) { return row.outcome === outcome; }).length;
-        }
-        // Being pushed right now is not pushed already: its result is not known yet. Gone ones were taken back.
-        var busy = count("busy"), late = count("already_delivered");
-        showToast(!res || res.ok === false ? ((res && res.error) || T("shell.batch_read_failed"))
-          : busy ? TN("shell.batch_undo_busy", busy)
-          : late ? TN("shell.batch_undo_partial", late) : T("shell.batch_undone"), 3800);
-        refresh();
-      }).catch(function () {
-        showToast(T("shell.batch_read_failed"), 3800);
-      });
-    });
-    toastEl.appendChild(undoBtn);
-    toastEl.classList.add("has-action");
-    window.DotBridgeData.placeToast(toastEl, toastAnchors());
-    toastEl.classList.add("is-show");
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () {
-      toastEl.classList.remove("is-show");
-      toastEl.classList.remove("has-action");
-    }, Math.ceil(left * 1000));
   }
 
   // What keeps a docked sidebar out while the pointer is away (client_drawer_hold): typing in a field, an input
@@ -1369,7 +1325,7 @@
     }
   }
 
-  // reason held until promise settles (an undo window, for one).
+  // reason held until promise settles.
   function holdWhile(reason, promise) {
     holdCounts[reason] = (holdCounts[reason] || 0) + 1;
     sendHolds();
@@ -2719,8 +2675,7 @@
       onDone: function (res) {
         clearPendingSelection();
         refresh();
-        // Got by an AI it is marked as read: taken back from here, as after "Mark as read".
-        showUndoToast(window.DotBridgeHandoff.outcomeText(res), Array.isArray(res.tasks) ? res.tasks : []);
+        showToast(window.DotBridgeHandoff.outcomeText(res), 3800);
       },
       onSettled: refresh
     }).then(function (res) {
@@ -2750,7 +2705,7 @@
   }
 
   // Several letters at once: one confirmation that says how many, and which of them are archived (the last to read
-  // them). One letter is not asked: its undo window stands in for that.
+  // them). One letter is not asked: it is marked at once.
   var readAskHost = null;
   function askBatchRead(keys) {
     var rows = getVisiblePendingLetters(state.data, state.pendingLead).filter(function (p) {
@@ -2796,8 +2751,7 @@
         (Array.isArray(res.failed) && res.failed.length > 0)
       );
       var message = formatBatchToast(action, res, keys.length);
-      if (res && Array.isArray(res.tasks) && res.tasks.length) showUndoToast(message, res.tasks);
-      else showToast(res && res.queued ? T("shell.batch_queued", { message: message }) : message, hasFailure ? 3800 : 2400);
+      showToast(res && res.queued ? T("shell.batch_queued", { message: message }) : message, hasFailure ? 3800 : 2400);
       clearPendingSelection();
       if (!res || !res.queued) refresh();
     }).catch(function () {

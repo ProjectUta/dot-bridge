@@ -70,22 +70,17 @@ class LetterTests(PageTest):
         super().node(CHAT + BACK + SPLIT + script)
 
     def test_one_press_goes_to_the_default_and_the_letter_is_read_where_it_stands(self):
-        # Got by the AI, the letter is read: the countdown stands where "Mark as read" was, taken back there, and the
+        # Got by the AI, the letter is read at once: "Mark as read" goes grey where it is, with nothing to undo, and the
         # button stays in its place and goes again. With nothing saved the same press opens the dialog (the control).
         self.node(r"""
-const waiting = {pending: true, unread: true, queue_key: "q2", read_by_me: false, read_pending: false, outbox_id: null, undo_until: null};
 const buttons = () => all(".msg-actions .btn-soft").map(b => [text(b), b.disabled]);
 const page = card(backend({
   handoff_confirm: (_token, id) => {
     steps.push(id);
     Object.assign(chat.messages[1], {pending: false, unread: false, queue_key: null, read_by_me: true, read_pending: true,
-      outbox_id: "t2", undo_until: Date.now() / 1000 + 9.5,
+      outbox_id: "t2", attempts: 0,
       handoffs: [{id: "r1", at: 1767315600, target: id, label: label(id), mode: "new", outcome: "started", note: true}]});
     return handed(id);
-  },
-  client_cancel_outbox: ids => {
-    Object.assign(chat.messages[1], waiting);
-    return {ok: true, results: [{id: ids[0], outcome: "cancelled", group: "o/g", filename: "2.md", kind: "read"}], groups: ["o/g"]};
   }}));
 run(async () => {
   await page.ready;
@@ -97,17 +92,13 @@ run(async () => {
   assert.deepEqual(steps, ["preview", "claude-cli"]);
   assert.equal(dialog(), null);
   assert.equal(toast(), "Started Claude Code CLI in a new terminal");
-  const after = [["Read · Undo (10s)", false], ["Hand off again to Claude Code CLI", false], ["Ignore", true], ["Add reply", false]];
+  const after = [["Mark as read", true], ["Hand off again to Claude Code CLI", false], ["Ignore", true], ["Add reply", false]];
   assert.deepEqual(buttons(), after);
   assert.ok(text(one(".msg-handoff-text")).startsWith("Handed off to Claude Code CLI · "));
-  page.fire(one(".msg-actions [data-undo-until]"), "click");
-  await page.settle();
-  assert.deepEqual(buttons().slice(0, 2), [["Mark as read", false], ["Hand off to Claude Code CLI", false]]);
+  assert.equal(text(all(".msg-card").find(c => c.querySelector(".msg-actions")).querySelector(".msg-meta .pill-read")), "Read · Syncing");
   page.fire(main(), "click");                                          // and again, from the letter that was read
   await page.settle();
-  page.fire(main(), "click");
-  await page.settle();
-  assert.deepEqual(steps, ["preview", "claude-cli", "preview", "claude-cli", "preview", "claude-cli"]);
+  assert.deepEqual(steps, ["preview", "claude-cli", "preview", "claude-cli"]);
   assert.deepEqual(buttons(), after);
 
   saved = null;
@@ -760,11 +751,9 @@ run(async () => {
 
     def test_one_letter_of_the_review_list_goes_straight_and_several_are_asked_about(self):
         self.node(r"""
-const task = {id: "t1", group: "o/a", filename: "1.md", kind: "read", undo_until: 4e9};
-const cancelled = [];
+const task = {id: "t1", group: "o/a", filename: "1.md", kind: "read"};
 let answer = defer();
-const page = bar({handoff_confirm: (_token, id) => { steps.push(id); return answer.promise; },
-                  client_cancel_outbox: ids => { cancelled.push(ids); return {ok: true, results: [{id: ids[0], outcome: "cancelled"}]}; }});
+const page = bar({handoff_confirm: (_token, id) => { steps.push(id); return answer.promise; }});
 const says = () => text($("ctx-handoff-label"));
 const shown = () => $("pending-context-menu").classList.contains("is-open");
 run(async () => {
@@ -779,10 +768,7 @@ run(async () => {
   answer.resolve(handed("claude-cli", {tasks: [task]}));
   await page.settle();
   assert.deepEqual([steps, shown(), dialog()], [["preview", "claude-cli"], false, null]);
-  assert.ok(toast().startsWith("Started Claude Code CLI in a new terminal"), toast());
-  page.fire(one("#toast .toast-action"), "click");                     // read: taken back from the toast
-  await page.settle();
-  assert.deepEqual(cancelled, [["t1"]]);
+  assert.deepEqual([toast(), one("#toast button")], ["Started Claude Code CLI in a new terminal", null]);   // read: only said
 
   // Two of them: one question for both, with the default chosen.
   steps = [];
@@ -819,29 +805,24 @@ const devices = over => openPage("chat.html", {api: Object.assign({
     const got = !["file", "clipboard"].includes(values.target);
     Object.assign(message, {handoffs: [{id: "r1", at: 1767315600, target: values.target, label: label(values.target), mode: "new",
                                         outcome: OUTCOMES[values.target], note: true}]},
-                  got ? {receipt: "pending", outbox_id: "job1", undo_until: Date.now() / 1000 + 9.5, attempts: 0} : {});
+                  got ? {receipt: "pending", outbox_id: "job1", attempts: 0} : {});
     return {ok: true, queued: false, groups: [], launched: got, outcome: OUTCOMES[values.target], read: got};
   }}, over)});
 const buttons = () => all(".device-msg-card .msg-actions .btn-soft").map(b => [text(b), b.disabled]);
 """ + script)
 
     def test_a_message_goes_by_the_same_rule(self):
-        # What stands where "Mark as read" is keeps one width with the countdown: in a narrow window it would go to
-        # another line.
+        # Got by the AI, the message is read at once: "Mark as read" goes grey where it is.
         self.node(r"""
-const widths = () => all(".device-msg-card .msg-actions .btn-soft").map(b => b.getAttribute("data-widest"));
 run(async () => {
   let page = devices();
   await page.ready;
   await page.settle();
-  const kept = widths();
-  assert.equal(kept[1], "Mark as read\nRead · Undo (10s)");
   assert.deepEqual(buttons(), [["Hand off to Claude Code CLI", false], ["Mark as read", false]]);
   page.fire(main(), "click");
   await page.settle();
   assert.deepEqual([steps, dialog(), toast()], [["preview claude-cli", "claude-cli"], null, "Started Claude Code CLI in a new terminal"]);
-  assert.deepEqual(buttons(), [["Hand off again to Claude Code CLI", false], ["Read · Undo (10s)", false]]);
-  assert.deepEqual(widths(), kept);
+  assert.deepEqual(buttons(), [["Hand off again to Claude Code CLI", false], ["Mark as read", true]]);
   // The menu is the letters' one; another place this once is the dialog.
   page.fire(more(), "click");
   assert.deepEqual(items().slice(0, 2), ["Somewhere else this time…", "* Claude Code CLI"]);
@@ -851,7 +832,7 @@ run(async () => {
   page.fire(dialog().querySelector(".device-modal-controls .btn-soft"), "click");
 
   // No folder for it, the saved target gone, or nothing saved: asked, with the default chosen where there is one.
-  ["receipt", "outbox_id", "undo_until", "attempts"].forEach(k => delete message[k]);
+  ["receipt", "outbox_id", "attempts"].forEach(k => delete message[k]);
   message.handoffs = [];
   for (const [save, state, picked] of [["claude-cli", "missing", "claude-cli"], ["agy-cli", "linked", ""], [null, "linked", "claude-cli"]]) {
     [saved, folder, steps] = [save, state, []];
@@ -874,7 +855,7 @@ const CASES = [[false, {}, ["codex"], ""], [true, {}, ["codex", "save codex"], "
                 " (not saved as the default: Settings are locked)"]];
 run(async () => {
   for (const [ticked, api, asked, unsaved] of CASES) {
-    ["receipt", "outbox_id", "undo_until", "attempts"].forEach(k => delete message[k]);
+    ["receipt", "outbox_id", "attempts"].forEach(k => delete message[k]);
     message.handoffs = [];
     [saved, steps] = [null, []];
     const page = devices(Object.assign({set_handoff_default: backend().set_handoff_default}, api));
@@ -1029,7 +1010,7 @@ const preview = async (name, more) => {
   await page.settle();
   return page;
 };
-const slot = () => text(all(".msg-actions .btn-soft")[0]);
+const slot = () => { const b = all(".msg-actions .btn-soft")[0]; return [text(b), b.disabled]; };
 run(async () => {
   for (const [name, words, asks, said] of [
       ["ask", "Hand off to AI…", "claude", ""], ["cli", "Hand off to Claude Code CLI", null, ""],
@@ -1046,9 +1027,9 @@ run(async () => {
       assert.deepEqual(dialog().querySelector("select").options.map(o => o.value).filter(Boolean), ["file", "clipboard"]);
       page.fire(dialog().querySelector(".device-modal-confirm"), "click");
       await page.settle();
-      assert.deepEqual([slot(), says()], ["Mark as read", [words, false]]);          // opened only: it still waits
+      assert.deepEqual([slot(), says()], [["Mark as read", false], [words, false]]);   // opened only: it still waits
     }
-    if (name === "cli") assert.deepEqual([slot(), says()], ["Read · Undo (10s)", ["Hand off again to Claude Code CLI", false]]);
+    if (name === "cli") assert.deepEqual([slot(), says()], [["Mark as read", true], ["Hand off again to Claude Code CLI", false]]);
   }
   // A device's messages have the same default; without a folder for them it asks.
   const device = await preview("cli", "&devices=active&device=desk");
