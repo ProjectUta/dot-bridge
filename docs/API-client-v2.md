@@ -1924,7 +1924,7 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 {
   "args": ["codex-cli"],
   "result": {
-    "ok": true, "message": "转交时会先选好 Codex CLI",
+    "ok": true, "message": "转交默认转到 Codex CLI",
     "targets": {
         "options": [
           {"id": "codex-cli", "label": "Codex CLI", "kind": "cli", "folder": "yes", "modes": ["new"], "logged_in": null},

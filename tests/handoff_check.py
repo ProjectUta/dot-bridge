@@ -212,7 +212,7 @@ class HandoffJourney(RepositoryFixture):
         code = session_inbox.run(["handoff-inbox", "--repo", str(self.work.resolve())], self.store.data, stdin=stdin,
                                  stdout=out)
         self.said.append(out.getvalue())
-        settled = handoff.settle_sessions(self.store, self.api._config["repos"])
+        settled = handoff.settle_sessions(self.store, self.api._config, config_path=self.config_path)
         self.api._refresh(groups=[GROUP], kinds=["history", "pending"])
         return {"ok": code == 0 and settled, "said": out.getvalue()}
 

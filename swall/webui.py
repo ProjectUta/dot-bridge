@@ -807,7 +807,7 @@ class Api(ClientApi):
 
     @_persist
     def set_handoff_default(self, id):
-        """The only writer of the target the handoff dialog preselects. None: none saved, it suggests one."""
+        """The only writer of the default target, where a handoff goes at once. None: none saved, it asks each time."""
         if id is not None:
             _string(id, 32, self._lang())
         handoff.save_default(self._config, self._store.data, id, available=self._available_targets(fresh=True))

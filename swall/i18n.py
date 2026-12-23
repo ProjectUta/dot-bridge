@@ -245,9 +245,9 @@ _MESSAGES = {
         "今後の分析には {label} を使用します。",
     ),
     "handoff_set": (
-        "转交时会先选好 {label}",
-        "{label} will be preselected for handoffs.",
-        "引き継ぎのときに {label} をあらかじめ選択します。",
+        "转交默认转到 {label}",
+        "Handoffs go to {label} by default.",
+        "既定の引き継ぎ先を {label} にしました。",
     ),
     "handoff_set_file": (
         "之后“转到”只打开交接单所在文件夹，由你自己交给 AI",

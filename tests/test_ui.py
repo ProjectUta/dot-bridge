@@ -463,7 +463,7 @@ class ReviewTests(unittest.TestCase):
             _, result, _, _ = self.hand()
             self.assertTrue(result["ok"], result)
             text = Path(result["note_path"]).read_text("utf8")
-            self.assertTrue(text.startswith(notice))
+            self.assertIn(notice, text.split("\n\n", 2)[:2])
             self.assertIn("verify-handoff --id ", text)
             self.assertNotIn(webui.t("analysis_title", lang), text)
         self.store.put(dict(item, format_error="bad"))
@@ -546,10 +546,10 @@ class ReviewTests(unittest.TestCase):
         updated = dict(self.item, analysis_backend="agy")
         self.store.put(updated)
         work = self.link_work()
+        self.assertEqual(self.api.get_state()["letter"]["analysis_backend_label"], "Antigravity")
         _, result, opener, _ = self.hand(target="codex")
         self.assertEqual(result["results"][0]["outcome"], "prefilled")
         self.assertIn("path=" + quote(str(work), safe=""), opener.call_args.args[0])
-        self.assertEqual(self.api.get_state()["letter"]["analysis_backend_label"], "Antigravity")
         self.assertEqual(self.store.read()["handoffs"][self.key][-1]["target"], "codex")
 
     def test_suggestion_follows_the_backend_until_a_default_is_saved(self):

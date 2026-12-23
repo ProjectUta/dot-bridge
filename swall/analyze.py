@@ -118,7 +118,8 @@ def data_block(name, text, limit=None):
 
 
 def reviewed_letters(handled, repo, shown):
-    """本机 state["handled"] 里人亲手处理过、且 state["shown"] 记着审核窗口显示过全文（当时分析已完成）的信，
+    """本机 state["handled"] 里已读（人标的，或转交后 AI 拿到时自动标的）、且
+    state["shown"] 记着审核窗口显示过全文（当时分析已完成）的信，
     返回 {(文件名, 指纹)}。两者的键都是 Store.key(仓库, 文件名, 指纹)。"""
     reviewed = set()
     for key, status in handled.items():
