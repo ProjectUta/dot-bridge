@@ -1272,7 +1272,7 @@ def classify(exc):
     if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EACCES, errno.EROFS):
         return "disk"
     text = str(exc)
-    folded = text.casefold()
+    folded = re.sub(r"https?://\S+", "", text).casefold()   # a repository may be called ssl
     if (isinstance(exc, ConnectionResetError) or text.startswith(TIMEOUTS)
             or re.search(r"\b(?:open)?ssl\b", folded) or any(s.casefold() in folded for s in NETWORK)):
         return "network"

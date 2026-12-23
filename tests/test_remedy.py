@@ -509,7 +509,7 @@ class IgnoreTests(RemedyFixture):
     def test_unignore_after_another_recipient_ticks(self):
         key = self.queue_key(A)
         self.api.ignore(key)
-        letter = self.peer.repo / send.INBOX / A
+        letter = self.peer.repo / ".bridge/inbox" / A
         letter.write_bytes(letter.read_bytes().replace(b"- [ ] Moss", b"- [x] Moss"))
         self.peer.run("commit", "-am", "Moss read it")
         self.peer.run("push", "origin", "main")
@@ -521,7 +521,7 @@ class IgnoreTests(RemedyFixture):
         self.assertEqual(self.waiting().get(A), key)
         self.assertTrue(self.message(A)["pending"])
         self.assertEqual(kept["pinned"], self.tip())
-        self.assertEqual(kept["blob_id"], self.remote.objects("main", send.INBOX)[A][2])
+        self.assertEqual(kept["blob_id"], self.remote.objects("main", ".bridge/inbox")[A][2])
         self.assertIn("- [x] Moss", kept["raw"])
 
     def test_ignored_and_read_elsewhere_meanwhile_leaves_the_queue(self):

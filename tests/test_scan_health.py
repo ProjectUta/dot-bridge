@@ -96,6 +96,11 @@ class ClassifyTests(unittest.TestCase):
                 "Git 操作超时（fetch，180 秒）", "Git 操作超时（ls-remote，120 秒）",
             ],
             "auth": [
+                # The address names the repository: one called ssl is not a network problem.
+                "Git 操作失败（fetch）：remote: Repository not found.\n"
+                "fatal: repository 'https://github.com/example-org/ssl-tools/' not found",
+                "Git 操作失败（fetch）：fatal: unable to access 'https://github.com/example-org/ssl/': "
+                "The requested URL returned error: 403",
                 "请先登录 GitHub", "missing credentials", "could not read Password", "not logged into GitHub",
                 "无法解密凭据，请重新输入密钥或重新登录",
                 "Git 操作失败（fetch）：remote: Invalid username or password.\n"
