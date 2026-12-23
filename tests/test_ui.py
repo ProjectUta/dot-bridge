@@ -1115,7 +1115,7 @@ class ReviewTests(unittest.TestCase):
         binding = Mock(screens=[])  # macOS 分支读 webview.screens，替身要像真的一样是列表
         platforms = Mock()
         platforms.winforms.renderer = "edgechromium"
-        expected = {"select", "get_state", "send", "mark_read", "handoff_preview", "handoff_confirm",
+        expected = {"select", "get_state", "send", "mark_read", "handoff_preview", "handoff_confirm", "handoff_sessions",
                     "client_open_handoff_note", "client_set_device_handoff_folder", "set_handoff_default", "ignore",
                     "open_letter", "ack",
                     "mark_read_many", "client_retry_outbox", "client_cancel_outbox", "client_outbox_draft",
@@ -1132,7 +1132,7 @@ class ReviewTests(unittest.TestCase):
                     "client_notices", "client_mark_notices_read", "client_notice_history", "client_pending_invites",
                     "client_devices_status", "client_devices_discover", "client_devices_start_preview", "client_devices_start_confirm",
                     "client_devices_messages", "client_devices_preview", "client_devices_confirm", "open_device_chat",
-                    "client_devices_send", "client_devices_dismiss_notice",
+                    "client_devices_send", "client_devices_mark_read", "client_devices_dismiss_notice",
                     "client_remote_status", "client_remote_messages", "client_remote_change",
                     "client_device_file_action", "client_device_files_list", "client_device_files_delete",
                     "client_device_pick_files", "client_devices_choose_folder", "client_device_choose_save_path",
@@ -1157,6 +1157,7 @@ class ReviewTests(unittest.TestCase):
                     "client_mark_seen", "client_mark_shown", "client_mark_read", "client_compose_preview", "client_compose_send",
                     "drawer_data", "chat_data", "open_chat", "close_chat", "toggle_drawer", "star_topic",
                     "client_window_drag", "client_window_moved", "client_drawer_on_top", "set_drawer_on_top",
+                    "client_drawer_auto_hide", "set_drawer_auto_hide",
                     "client_drawer_minimize", "client_drawer_close", "client_chat_minimize", "client_drawer_hold"}
 
         def start(worker, **options):
@@ -1306,7 +1307,10 @@ const assert = require("node:assert/strict");
     assert.ok(data.project_instructions_status.includes("CLAUDE.local.md"));
     assert.ok(data.project_instructions_status.includes("Codex"));
     assert.ok(data.project_instructions_status.includes("Antigravity"));
-    // Both off until the user turns them on; the global files only with what the window showed.
+    // Both on until the user turns them off; turning the global files on again needs what the window showed.
+    assert.equal((await api.preferences()).project_instructions, true);
+    assert.equal((await api.preferences()).global_instructions, true);
+    assert.equal((await api.setPreferences({project_instructions: false, global_instructions: false})).ok, true);
     assert.equal((await api.preferences()).project_instructions, false);
     assert.equal((await api.setPreferences({project_instructions: true})).ok, true);
     assert.equal((await api.preferences()).project_instructions, true);
@@ -1327,14 +1331,13 @@ const assert = require("node:assert/strict");
       const row = (await api.devicesMessages(peer)).messages.find(m => m.id === pending.id);
       assert.deepEqual([row.handoffs.length, row.card_state, row.read], [records, "continued", false]);
     }
-    // Marked as read and taken back in its undo window: unread, and it can be continued as before.
-    const readPlan = await api.devicesPreview("read", {id: pending.id});
-    assert.equal((await api.devicesConfirm("read", {id: pending.id}, readPlan.preview_hash, true)).queued, true);
-    let marked = (await api.devicesMessages(peer)).messages.find(m => m.id === pending.id);
-    assert.deepEqual([marked.receipt, marked.handoff_ready], ["pending", true]);
-    assert.equal((await api.cancelOutbox([marked.outbox_id])).results[0].outcome, "cancelled");
-    marked = (await api.devicesMessages(peer)).messages.find(m => m.id === pending.id);
-    assert.deepEqual([marked.receipt, marked.read, marked.handoff_ready], [undefined, false, true]);
+    // Marked as read: at once, with nothing waiting to go out, and the card can still be continued.
+    assert.equal((await api.devicesMarkRead(pending.id)).queued, true);
+    assert.equal((await api.devicesMarkRead(pending.id)).ok, false);
+    assert.equal((await api.devicesPreview("read", {id: pending.id})).ok, false);
+    const marked = (await api.devicesMessages(peer)).messages.find(m => m.id === pending.id);
+    assert.deepEqual([marked.receipt, marked.outbox_id, marked.read, marked.handoff_ready], [undefined, undefined, true, true]);
+    assert.equal((await api.cancelOutbox(["any"])).results[0].outcome, "gone");
     const paste = await api.deviceCardPreview(peer, JSON.stringify(pending.card));
     assert.ok((await api.deviceCardConfirm(paste.preview_hash)).ok);
     assert.ok(rows.some(m => m.read));
@@ -3236,7 +3239,7 @@ const assert = require("node:assert/strict");
                                     r"|setAttribute\(\s*[\"']style")
 
     def test_setup_says_what_could_not_be_saved_beside_each_preference(self):
-        # 第 1 步每一项都是选了就存，没有保存按钮，存好了也不说（选中的就在眼前）；存不了的原因写在各自的卡片里，不在三张卡之后。
+        # 第 1 步每一项都是选了就存，没有保存按钮，存好了也不说（选中的就在眼前）；存不了的原因写在各自的卡片里，不在几张卡之后。
         class Tree(HTMLParser):
             VOID = {"meta", "link", "input", "br", "img", "hr"}
 
@@ -3260,13 +3263,14 @@ const assert = require("node:assert/strict");
         tree = Tree()
         tree.feed((WEB / "v2/setup.html").read_text("utf-8"))
         self.assertEqual(tree.stack, [])
-        self.assertEqual(tree.children["pane-prefs"], ["setup-card", "setup-card", "setup-card"])
+        self.assertEqual(tree.children["pane-prefs"], ["setup-card", "setup-card", "setup-card", "pref-rules-card"])
         self.assertNotIn("pref-save-btn", tree.parents)
 
         def card(element_id):
             return next(i for i, node in enumerate(tree.parents[element_id]) if node.get("class") == "setup-card")
 
-        for item, control in (("handoff", "pref-handoff-list"), ("workdir", "pref-workdir-input")):
+        for item, control in (("handoff", "pref-handoff-list"), ("workdir", "pref-workdir-input"),
+                              ("rules", "pref-proj-rules-btn"), ("rules", "pref-global-rules-btn")):
             at = card(control)
             self.assertIs(tree.parents[f"pref-{item}-error"][at], tree.parents[control][at], item)
             self.assertNotIn(f"pref-{item}-badge", tree.parents)
@@ -3680,6 +3684,8 @@ function load(platform, hash, search = "") {
                 self.assertEqual(card.motion.docked(), "right")
                 self.api._drawer_side = "left"     # it slides past the edge it is docked to
                 self.assertEqual(card.motion.docked(), "left")
+                self.api._drawer_auto_hide = False  # also where it does not tuck itself away
+                self.assertEqual(card.motion.docked(), "left")
                 card.name = "chat"
                 webui._windows_surface(window, self.api, card)
                 resize.assert_called_once_with(window.native, overlay=True)
@@ -3916,9 +3922,9 @@ function load(platform, hash, search = "") {
             webui._watch_devices(self.api, stop)
         refresh.assert_called_once_with(groups=[], kinds=["devices"])
 
-    def test_device_worker_wakes_when_a_read_receipts_undo_window_ends(self):
-        # A device message's read receipt goes out once its undo window is over, not up to the worker's usual sleep
-        # later; a letter's receipt (the groups' worker) does not wake it.
+    def test_device_worker_wakes_when_a_read_receipt_is_due_again(self):
+        # A device message's read receipt that did not go out is tried again when it is due, not up to the worker's
+        # usual sleep later; a letter's receipt (the groups' worker) does not wake it.
         import time
         self.api._drawer_open = self.api._chat_open = False
         for kind, low, high in (("device", 1, 2.5), ("read", 5, 5), (None, 5, 5)):
@@ -4523,6 +4529,183 @@ function load(platform, hash, search = "") {
             self.assertEqual((api._drawer_open, api._chat_open, api._dock.phase), (False, False, "closed"))
             api.toggle_drawer(True)
             self.assertEqual(api.toggle_drawer(), {"ok": True, "drawer_open": False})   # and so does the page's
+
+    class _Form:
+        """A form for _watch_drawer_drop: ResizeBegin and ResizeEnd keep their handlers, drag() raises them."""
+        class Hook(list):
+            def __iadd__(self, handler):
+                self.append(handler)
+                return self
+
+        def __init__(self):
+            self.ResizeBegin, self.ResizeEnd = self.Hook(), self.Hook()
+
+        def drag(self, rect):
+            self.ResizeBegin[0](self, None)
+            self.rect = rect
+            self.ResizeEnd[0](self, None)
+
+    def _docked_at(self, side):
+        """The sidebar, open and docked at side of the only display, and the step for pointer samples there."""
+        api = self.api
+        card, native = Mock(visible=True, closing=False, motion=Mock(origin=None)), self._Native()
+        api._drawer_card, api._present_chat, api._dock_native = card, Mock(), native
+        api._drawer_open, api._chat_open, api._drawer_inner = True, True, None
+        api._drawer_rect = [0 if side == "left" else 960, 0, 320, 752]
+        api._drawer_dock, api._drawer_side = [0, 0, 1280, 800], side
+        api._dock = webui.DockState(api._dock.docked)
+        api._dock.opened()
+        displays = [((0, 0, 1280, 800), (0, 0, 1280, 752))]
+
+        def leave(at):
+            """The pointer comes onto the sidebar and leaves it: the state a second later."""
+            native.samples = [(True, False, False)] + [(False, False, False)] * 10
+            with patch.object(webui, "_monitors", return_value=displays):
+                for step in range(11):
+                    webui._dock_step(api, at + step * 0.1)
+            return api._dock.phase
+        return card, native, displays, leave
+
+    def test_auto_hide_is_a_switch_that_is_kept_and_applies_at_once(self):
+        api = self.api
+        self.assertEqual(api.client_drawer_auto_hide(), {"ok": True, "auto_hide": True})   # on by default
+        for bad in ("false", 0, None):
+            self.assertFalse(api.set_drawer_auto_hide(bad)["ok"])
+        self.assertNotIn("drawer_auto_hide", webui.backends.read_settings(self.store.data))
+        for side in ("right", "left"):
+            with self.subTest(side=side):
+                self.assertTrue(api.set_drawer_auto_hide(True)["ok"])
+                card, native, displays, leave = self._docked_at(side)
+                self.assertEqual(leave(10.), "collapsing")          # on: as before there was a switch
+                card.visible = False
+                with patch.object(webui, "_monitors", return_value=displays):
+                    webui._dock_step(api, 12.)
+                self.assertEqual((api._dock.phase, len(native.tabs)), ("collapsed", 1))
+                card.request.reset_mock()
+                # Off while it is tucked away: it comes out, without the keyboard, and stays.
+                self.assertEqual(api.set_drawer_auto_hide(False), {"ok": True, "auto_hide": False})
+                self.assertIs(webui.backends.read_settings(self.store.data)["drawer_auto_hide"], False)
+                self.assertEqual(api.client_drawer_auto_hide(), {"ok": True, "auto_hide": False})
+                card.request.assert_called_once_with(True, started_ms=None)
+                self.assertEqual((native.tabs[-1], api._drawer_quiet, api._dock.phase), (None, True, "expanding"))
+                card.visible = True
+                webui._dock_step(api, 13.)
+                self.assertEqual(leave(14.), "shown")
+                self.assertEqual(webui._dock_step(api, 16.), webui._DOCK_IDLE)   # the pointer is not looked at
+                self.assertEqual(webui._docked_side(api), side)     # it still opens and closes past its edge
+                card.request.assert_called_once()
+                # On again, docked: it waits for the pointer to come onto it and leave, then it goes.
+                self.assertEqual(api.set_drawer_auto_hide(True), {"ok": True, "auto_hide": True})
+                native.samples = [(False, False, False)] * 9
+                with patch.object(webui, "_monitors", return_value=displays):
+                    for step in range(9):
+                        webui._dock_step(api, 20. + step * 0.1)
+                self.assertEqual(api._dock.phase, "shown")
+                self.assertEqual(leave(30.), "collapsing")
+                # Set to what it is: a sidebar tucked away stays so.
+                card.request.reset_mock()
+                self.assertTrue(api.set_drawer_auto_hide(True)["ok"])
+                self.assertEqual(api._dock.phase, "collapsing")
+                card.request.assert_not_called()
+
+    def test_auto_hide_that_cannot_be_saved_stays_as_it_was(self):
+        _, _, _, leave = self._docked_at("right")
+        with patch.object(webui.backends, "update_setting", side_effect=OSError("disk")):
+            self.assertFalse(self.api.set_drawer_auto_hide(False)["ok"])
+        self.assertEqual(self.api.client_drawer_auto_hide(), {"ok": True, "auto_hide": True})
+        self.assertEqual(leave(10.), "collapsing")
+
+    def test_with_auto_hide_off_the_tray_and_the_shortcuts_close_a_docked_sidebar_as_a_floating_one(self):
+        api = self.api
+        toggles = {"tray": lambda: webui._toggle_requested(api, None),
+                   "hotkey": lambda: webui._toggle_requested(api, None, hotkey=True),
+                   "page": api.toggle_drawer}
+        for on, after in ((True, (True, True, "collapsing")), (False, (False, False, "closed"))):
+            for name, toggle in toggles.items():
+                with self.subTest(auto_hide=on, toggle=name), patch.object(webui, "_drawer_buried", return_value=False), \
+                        patch.object(webui, "_drawer_elsewhere", return_value=False):
+                    self.assertTrue(api.set_drawer_auto_hide(on)["ok"])
+                    self._docked_at("left")
+                    self.assertTrue(toggle()["ok"])
+                    self.assertEqual((api._drawer_open, api._chat_open, api._dock.phase), after)
+                    self.assertEqual(api._drawer_dock, [0, 0, 1280, 800])    # where it opens again
+                    toggle()
+                    self.assertTrue(api._drawer_open)
+                    self.assertNotIn(api._dock.phase, ("closed", "collapsing"))
+
+    def test_no_drag_changes_auto_hide(self):
+        # The place where it is let go decides the side it docks to, however far it was dragged out, and nothing else.
+        api = self.api
+        start = {"right": [960, 0, 320, 752], "left": [0, 0, 320, 752]}
+        for on, after in ((True, "collapsing"), (False, "shown")):
+            for side, home in start.items():
+                other = start["left" if side == "right" else "right"]
+                out = 1 if side == "right" else -1
+                ends = {"not moved": [home], "1 px sideways": [[home[0] - out, 0, 320, 752]],
+                        "1 px down": [[home[0], 1, 320, 752]], "down and up": [[home[0], 60, 320, 752], home],
+                        "far out": [[home[0] + out * 200, 0, 320, 752]],
+                        "away and back": [[500, 100, 320, 600], home], "other side and back": [other, home]}
+                for name, places in ends.items():
+                    with self.subTest(auto_hide=on, side=side, drag=name):
+                        self.assertTrue(api.set_drawer_auto_hide(on)["ok"])
+                        card, _, displays, leave = self._docked_at(side)
+                        form = self._Form()
+                        with patch.object(webui, "_form_rect", side_effect=lambda form: list(form.rect)), \
+                                patch.object(webui, "_set_form_rect", side_effect=lambda f, r: setattr(f, "rect", r)), \
+                                patch.object(webui, "_monitors", return_value=displays):
+                            form.rect = home
+                            webui._watch_drawer_drop(form, api, card)
+                            for place in places:
+                                form.drag(place)
+                        self.assertEqual((api._drawer_dock, api._drawer_side, api._drawer_rect),
+                                         ([0, 0, 1280, 800], side, home))
+                        self.assertIs(webui.backends.read_settings(self.store.data)["drawer_auto_hide"], on)
+                        self.assertEqual(leave(10.), after)
+
+    def test_a_start_takes_the_saved_auto_hide_on_both_sides(self):
+        # drawer_auto_hide may also have been written by the versions that set it with each drag: it counts as it is.
+        import json
+        from unittest.mock import MagicMock
+        displays = [((0, 0, 1280, 800), (0, 0, 1280, 752))]
+        for side in ("right", "left"):
+            for saved, after in (({}, "collapsing"), ({"drawer_auto_hide": True}, "collapsing"),
+                                 ({"drawer_auto_hide": False}, "shown"), ({"drawer_auto_hide": "off"}, "collapsing")):
+                with self.subTest(side=side, saved=saved):
+                    settings = {"drawer_docked": {"monitor": [0, 0, 1280, 800], "side": side}, **saved}
+                    (self.store.data / "settings.json").write_text(json.dumps(settings), "utf-8")
+                    self.api._drawer_auto_hide = after == "shown"      # what must not be left from before
+                    binding = Mock(screens=[])
+                    binding.create_window.side_effect = [MagicMock(), MagicMock()]
+                    with FileLock(self.store.data / "ui.lock", None) as lock, patch.object(sys, "platform", "linux"), \
+                            patch.object(webui, "_monitors", return_value=displays):
+                        webui._start_shell(binding, self.api, lock.token, None, None)
+                    self.assertEqual((self.api._drawer_dock, self.api._drawer_side), ([0, 0, 1280, 800], side))
+                    self.assertEqual(self._docked_at(side)[3](10.), after)
+
+    def test_a_display_that_comes_and_goes_leaves_auto_hide_as_it_is(self):
+        from types import SimpleNamespace as NS
+        api = self.api
+        beside = {"right": ((1280, 0, 2560, 1024), (1280, 0, 2560, 976)),
+                  "left": ((-1920, 0, 0, 1080), (-1920, 0, 0, 1040))}
+        for on, after in ((True, "collapsing"), (False, "shown")):
+            for side, display in beside.items():
+                with self.subTest(auto_hide=on, side=side):
+                    self.assertTrue(api.set_drawer_auto_hide(on)["ok"])
+                    card, _, displays, leave = self._docked_at(side)
+                    api._window = Mock()
+                    api._window.native.WindowState = "Normal"
+                    api._window.native.Invoke.side_effect = lambda action: action()
+                    with patch.object(sys, "platform", "win32"), patch.object(webui, "_set_form_rect"), \
+                            patch.object(webui, "_display_list", side_effect=lambda: list(displays)), \
+                            patch.dict(sys.modules, {"System": NS(Action=lambda fn: fn)}):
+                        displays.append(display)
+                        webui._redock(api)
+                        self.assertEqual((api._drawer_dock, api._drawer_inner), (None, [0, 0, 1280, 800]))
+                        self.assertEqual(leave(10.), "shown")               # floating beside it
+                        displays.remove(display)
+                        webui._redock(api)
+                    self.assertEqual((api._drawer_dock, api._drawer_side), ([0, 0, 1280, 800], side))
+                    self.assertEqual(leave(20.), after)
 
     def test_in_another_space_one_click_brings_a_docked_sidebar_out(self):
         # macOS, the user in a full-screen app and the docked sidebar on the desktop: tucking it away there, where
@@ -5454,9 +5637,19 @@ require("./handoff_dialog.js"); require("./chat.js");
   click();
   await tick();
   assert.equal(text(), "text 3");
+  // Another group opens its letter anew: its original is closed under key points, though this one's was open, and
+  // open without them (the control).
   chat.group = "other";
+  letter.key_points = ["A point"];
   await scan();
+  await tick();
+  assert.ok(feed.querySelector(".body-toggle"));
   assert.equal(feed.querySelector(".msg-full-body"), undefined);
+  chat.group = "third";
+  delete letter.key_points;
+  await scan();
+  await tick();
+  assert.match(text(), /^text \d$/);
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
         subprocess.run(["node", "-e", i18n_prelude() + script], cwd=WEB / "v2", check=True, timeout=10)
@@ -5464,7 +5657,7 @@ require("./handoff_dialog.js"); require("./chat.js");
     def test_v2_records_a_pending_letter_as_shown_only_after_drawing_its_full_text(self):
         script = (WEB / "v2/chat.js").read_text("utf-8")
         load = script[script.index("function loadFullBody("):script.index("function buildDigestBox(")]
-        # A pending letter is not drawn from the cache here: each 查看全文 reads it again, draws it, then records it
+        # A pending letter is not drawn from the cache here: each 查看原文 reads it again, draws it, then records it
         # with the commit that read returned.
         self.assertIn("if (state.bodyCache[cacheKey] && !msg.pending) {", load)
         self.assertIn("renderFeed({ preserveAnim: true });\n"

@@ -355,7 +355,7 @@ def handed_keys(state):
 
 
 def queued_reads(state):
-    """Letters and device messages marked as read whose receipt has not gone out yet (its undo window, no network):
+    """Letters and device messages marked as read whose receipt has not gone out yet (about to, or no network):
     they are read for the user, and the windows list them so. One whose receipt was refused waits again."""
     return {read_key(task) for task in state.get("outbox", {}).values()
             if isinstance(task, dict) and task.get("status") == "pending"} - {None}

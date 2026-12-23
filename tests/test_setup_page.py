@@ -1143,5 +1143,72 @@ for (const [lang, ask] of [["zh", "每次询问"], ["en", "Ask each time"], ["ja
 """)
 
 
+@unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
+class RulesTests(unittest.TestCase):
+    """The switches of the AI instructions, on the first page as in the sidebar's settings."""
+
+    def test_both_are_on_and_off_is_saved_at_once(self):
+        node(self, PAGE + r"""
+const page = await open("step=prefs"), D = window.DotBridgeData, sent = [], real = D.setPreferences.bind(D);
+D.setPreferences = values => { sent.push(values); return real(values); };
+const buttons = [$("pref-proj-rules-btn"), $("pref-global-rules-btn")];
+const on = () => buttons.map(el => el.getAttribute("aria-checked"));
+assert.deepEqual(on(), ["true", "true"]);
+const card = $("pref-rules-card").textContent;
+for (const said of ["CLAUDE.local.md", "all projects on this device", "repository names and local paths", "stays on this device"]) {
+  assert.ok(card.includes(said), said);
+}
+const before = elements();
+await page.press(buttons[0]);
+await page.press(buttons[1]);
+assert.deepEqual(sent, [{project_instructions: false}, {global_instructions: false}]);
+assert.deepEqual(on(), ["false", "false"]);
+assert.ok(!$("setup-dialog-backdrop").classList.contains("is-open"));
+same(before, "nothing around the switches is drawn anew");
+""")
+
+    def test_the_global_files_are_turned_on_again_only_after_they_were_shown(self):
+        node(self, PAGE + r"""
+const page = await open("step=prefs"), D = window.DotBridgeData, sent = [], real = D.setPreferences.bind(D);
+const button = $("pref-global-rules-btn"), on = () => button.getAttribute("aria-checked");
+const opened = () => $("setup-dialog-backdrop").classList.contains("is-open");
+await page.press(button);
+D.setPreferences = values => { sent.push(values); return real(values); };
+await page.press(button);
+assert.ok(opened());
+assert.equal(on(), "false");
+const shown = (await D.preferences()).global_instructions_preview, words = $("setup-dialog-body").textContent;
+for (const said of [...shown.files, shown.body, "all projects on this device"]) assert.ok(words.includes(said), said);
+await page.press($("setup-dialog-cancel"));
+assert.deepEqual([sent, on(), opened()], [[], "false", false]);
+await page.press(button);
+await page.confirm();
+assert.deepEqual([sent, on(), opened()], [[{global_instructions: true, global_confirm: shown.confirm}], "true", false]);
+// Refused: the switch goes back and why is said under it.
+D.setPreferences = () => Promise.resolve({ok: false, error: "Settings are locked"});
+await page.press(button);
+assert.equal(on(), "true");
+assert.equal($("pref-rules-error").textContent, "Settings are locked");
+assert.ok(!$("pref-rules-error").classList.contains("is-hidden-el"));
+""")
+
+    def test_what_the_dialog_says(self):
+        # The same lines on both pages. Files a commit would take along are named; nothing to agree to without a preview.
+        node(self, PAGE + r"""
+await open("step=prefs");
+const {lines} = window.DotBridgeRulesDialog;
+assert.equal(lines(null), null);
+assert.equal(lines({files: ["a"], body: "b"}), null);
+const all = lines({files: ["/h/CLAUDE.md"], in_git: ["/h/AGENTS.md"], linked: ["/h/GEMINI.md"], missing: ["Antigravity"],
+  body: "SECTION", confirm: "x"});
+assert.ok(all[0].endsWith("\n/h/CLAUDE.md"));
+assert.ok(all[1].includes("Git") && all[1].endsWith("\n/h/AGENTS.md"));
+assert.equal(all[2], DotBridgeI18n.T("rules.global_linked") + "\n/h/GEMINI.md");
+assert.ok(all[3].includes("Antigravity"));
+assert.equal(all.at(-1), "SECTION");
+assert.equal(lines({files: [], in_git: [], linked: [], missing: [], body: "", confirm: "x"}).length, 2);
+""")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -8,17 +8,17 @@ the terminal launcher, the clipboard and the system folder picker are recorders.
 HANDOFF_CHECK_OUT (default build/handoff-check).
 
 The journey: Hand off to AI… on a waiting letter of a group without a working folder; an AI target cannot go until a
-folder is linked from the dialog; linked, it opens there; the card shows where the letter went and that it is read,
-and undone it waits again; a default chosen from the button's menu, then one press hands it off there, without the
-dialog; from "Somewhere else this time…", a handoff that only opens the handoff folder (no read); the same letter
-handed to the Claude Code session running in the working folder (the dialog's tick writes the folder's hooks for
-running sessions, with the reminder that was off; the session recorded there is chosen; the driver then lets that
-session take a prompt: test_prompt), and the card says a session picked it up; a letter read before (an older
-version marked it read when it handed it off) goes again from its record. Then the ways back: marked as read, it shows
-Undo with a countdown, and undone it waits again with nothing pushed; read since a session picked it up and pushed (the
-driver lets the undo window pass: test_push), unread here, it stays through a full scan (test_scan), and read here again
-nothing more is pushed; ignored, Stop ignoring brings it back; marked as new from its record, it stays new while the
-card stays open and after it is closed.
+folder is linked from the dialog; linked, it opens there; the card shows where the letter went and that it is read
+at once, with nothing to undo; its receipt cannot go out (test_offline) and is given up, and it waits again; a default
+chosen from the button's menu, then one press hands it off there, without the dialog; from "Somewhere else this
+time…", a handoff that only opens the handoff folder (no read); the same letter handed to the Claude Code session
+running in the working folder (the dialog's tick writes the folder's hooks for running sessions, with the reminder that
+was off; the session recorded there is chosen; the driver then lets that session take a prompt: test_prompt), and the
+card says a session picked it up; a letter read before (an older version marked it read when it handed it off) goes
+again from its record. Then the ways back: read since a session picked it up and pushed at once (test_push), unread
+here, it stays through a full scan (test_scan), and read here again nothing more is pushed; marked as read, its button
+goes grey where it is, and given up offline it waits again; ignored, Stop ignoring brings it back; marked as new from
+its record, it stays new while the card stays open and after it is closed.
 """
 import io
 import json
@@ -34,7 +34,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, quote, urlsplit
 
 from swall import backends, desktop, handoff, i18n, outbox, scan, send, session_inbox, webui
-from swall.gitio import Git
+from swall.gitio import Git, GitError
 from swall.parser import parse_letter
 from swall.state import Store, write_json
 from tests.git_fixture import RepositoryFixture
@@ -185,7 +185,8 @@ class HandoffJourney(RepositoryFixture):
             self.addCleanup(target.stop)
         _Bridge.api, _Bridge.calls = self.api, []
         _Bridge.methods = set(webui._METHODS)
-        _Bridge.extra = {"test_push": self.push, "test_scan": self.scan, "test_prompt": self.prompt}
+        _Bridge.extra = {"test_push": self.push, "test_offline": self.offline, "test_scan": self.scan,
+                         "test_prompt": self.prompt}
         self.said = []
         # The session's SessionStart hook recorded it there (the folder gets linked from the dialog).
         session_inbox.register(self.store.data, self.work.resolve(), SESSION, source="startup", started=time.time())
@@ -197,12 +198,16 @@ class HandoffJourney(RepositoryFixture):
         OUT.mkdir(parents=True, exist_ok=True)
 
     def push(self):
-        """What the delivery worker does once the undo windows are over."""
-        with patch("swall.outbox.time.time", return_value=time.time() + outbox.UNDO_SECONDS + 60):
-            changed = outbox.drain_group(self.api._config, self.api._repos[GROUP], self.store)
+        """What the delivery worker does as soon as something is queued."""
+        changed = outbox.drain_group(self.api._config, self.api._repos[GROUP], self.store)
         self.api._refresh(groups=[GROUP], kinds=["history", "pending"])   # as the worker does after a drain
         rows = [[r["status"], r.get("last_error")] for r in self.store.read()["outbox"].values()]
         return {"ok": True, "changed": changed, "tip": self.remote.text("rev-parse", "main"), "outbox": rows}
+
+    def offline(self):
+        """The same without a network: what is queued was tried, and stays."""
+        with patch.object(Git, "fetch", side_effect=GitError("offline")):
+            return self.push()
 
     def prompt(self):
         """The user says something in the running session: its UserPromptSubmit hook, then what the window's
@@ -268,7 +273,7 @@ class HandoffJourney(RepositoryFixture):
         self.assertEqual(files[1], own)
         for _, cwd in self.launched:
             self.assertFalse(Path(cwd).is_relative_to(self.store.data.resolve()))
-        # Every attempt recorded. FIRST was read (twice handed to an AI, once by its button) and undone each time,
+        # Every attempt recorded. FIRST was read (twice handed to an AI, once by its button) and given up each time,
         # then ignored and back: it waits. SECOND was pushed once, unread here, then read here again.
         second = self.store.key(GROUP, SECOND, parse_letter(SECOND, self.reader.blob(self.sha, f"{INBOX}/{SECOND}")
                                                             .decode(), self.reader.roster(self.sha)).fingerprint)
@@ -294,10 +299,10 @@ class HandoffJourney(RepositoryFixture):
         self.assertEqual((record["mode"], record["session"], record["claimed_by"]),
                          ("running", session_inbox.session_key(SESSION), session_inbox.session_key(SESSION)))
         settings = json.loads((self.work / ".claude/settings.local.json").read_text("utf-8"))
-        self.assertEqual(sorted(settings["hooks"]), ["SessionEnd", "SessionStart", "UserPromptSubmit"])
+        self.assertEqual(sorted(settings["hooks"]), ["FileChanged", "SessionEnd", "SessionStart", "UserPromptSubmit"])
         note = self.store.handoff_dir(GROUP) / record["note"].split("/")[-1]
-        self.assertEqual([line.strip() for line in self.said], [f"[Dot Bridge] 新交接单：请读 {note}（编号 "
-                                                                f"{record['delivery'][-13:-5]}）"])
+        self.assertEqual([line.strip() for line in self.said],
+                         [handoff.t("handoff_inbox_line", "zh", path=note)])
         # The read letter went again with its own handoff file, from the group's folder, as one prompt.
         prompt, = self.copied
         self.assertIn(str(self.store.handoff_path(dict(repo=GROUP, filename=THIRD,

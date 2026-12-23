@@ -370,6 +370,7 @@
   --menu-fallback-height: 84px;
   --menu-viewport-width: 320px;
   --menu-viewport-height: 600px;
+  --handoff-title-min: 4em;   /* a session's title in the record line is not cut shorter */
 
   /* Stacking order */
   --df-z-raised: 1;
@@ -1974,6 +1975,14 @@ html:not([data-preview="1"]) .edge-peek { display: none; }
 .chat-feed > * {
   margin-right: calc(100% + var(--df-sp-px-48) - 100cqw);
 }
+/* Room at the end of the feed that holds the line just pressed in its place (chat.js setFeedRoom). It is not padding:
+   the buttons of a long letter would stick above it. */
+.chat-feed.has-room::after {
+  content: "";
+  flex: none;
+  height: var(--feed-room);
+  margin-top: calc(-1 * var(--df-sp-7));
+}
 
 .jump-latest-btn {
   position: absolute;
@@ -2218,8 +2227,8 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
 .pill-read.is-all {
   color: var(--ink-secondary);
 }
-/* A badge that can be pressed (Undo, Retry now, Cancel): the box of the badge it takes the place of, so the title
-   row keeps its height when it comes. */
+/* A badge that can be pressed (Undo, for a letter on its way out): the box of the badge it takes the place of, so the
+   title row keeps its height when it comes. */
 .pill-action {
   flex-shrink: 0;
   padding: var(--df-sp-1) var(--df-sp-px-7);
@@ -2426,17 +2435,31 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
   flex-wrap: wrap;
   gap: var(--df-sp-4);
 }
-/* A letter's buttons come after its text. While the text runs on below the feed's lower edge, they stay at that edge
-   (a bar over the text, on the digest's own background and as wide as it) until their place after the text scrolls
-   into view; a letter that fits shows them in their place. Sticky insets count from inside the feed's padding, so
-   bottom takes back its padding below (.chat-feed). The padding above is the old margin, and as much below. */
-.ai-digest > .msg-actions {
-  position: sticky;
-  bottom: calc(-1 * var(--df-sp-10));
-  z-index: var(--df-z-raised);
+/* A letter's buttons, on the digest's own background and as wide as it. The padding above is the old margin, and as
+   much below. */
+.ai-digest .msg-actions {
   margin: 0 calc(-1 * var(--df-sp-px-15));
   padding: var(--df-sp-2) var(--df-sp-px-15);
   background: var(--surface-subtle);
+}
+/* The original, open, with the buttons after it. While the text runs on below the feed's lower edge, they stay at that
+   edge (a bar over the text) until their place after the text scrolls into view; a letter that fits shows them in
+   their place. Sticky insets count from inside the feed's padding, so bottom takes back its padding below
+   (.chat-feed). They never cover the first lines: a text opened just above the feed's lower edge takes their place, and
+   they go down out of view until there is room for both. (A sticky box stays inside its parent with its margin; the
+   text's own margin takes that back, so nothing is placed differently.) With the text closed they are in their place
+   under the line that opens it, or they would cover that line. */
+.msg-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--df-sp-4);
+}
+.msg-text > .msg-full-body { margin-bottom: calc(-1 * var(--df-size-72)); }
+.msg-text > .msg-actions {
+  position: sticky;
+  bottom: calc(-1 * var(--df-sp-10));
+  z-index: var(--df-z-raised);
+  margin-top: var(--df-size-72);
 }
 /* Where a letter or a device message was handed off last, under its buttons (handoff_dialog.js recordText). */
 .msg-handoff {
@@ -2454,10 +2477,51 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
    going again moves nothing below. */
 @media (max-width: 560px) {
   .ai-digest > .msg-record-status + .msg-handoff,
-  .ai-digest > .msg-actions + .msg-handoff:not(.msg-record-status) {
+  .ai-digest > .msg-actions + .msg-handoff:not(.msg-record-status),
+  .ai-digest > .msg-text + .msg-handoff:not(.msg-record-status) {
     min-height: calc(2 * var(--df-size-18) + var(--df-sp-2));
     align-content: flex-start;
   }
+}
+/* A letter that went to a running session (handoff_dialog.js paintLine): one line whatever it comes to say, as wide as
+   the longest of it ([data-widest]). Where that does not fit, the session's title is cut short to about four
+   characters, then the time after the words, then the words after the title. The two ways on (another session, a new
+   one) have their place from the start: unseen, no pointer, key or screen reader gets to them. */
+.msg-handoff.is-session { flex-wrap: nowrap; }
+.msg-handoff.is-session > * {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.msg-handoff.is-session > .msg-handoff-text {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+.msg-handoff-words {
+  display: flex;
+  white-space: pre;
+}
+.msg-handoff-name {
+  flex: 1 0 var(--handoff-title-min);
+  max-width: max-content;
+}
+.msg-handoff-rest { flex-shrink: 0; }
+.msg-handoff-name ~ .msg-handoff-rest { flex-shrink: 1; }
+.msg-handoff-name ~ .msg-handoff-rest.is-when { flex-shrink: 10000; }   /* all of it before any of the words */
+.msg-handoff-name,
+.msg-handoff-name ~ .msg-handoff-rest {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.msg-handoff-ways {
+  display: inline-flex;
+  gap: var(--df-sp-5);
+}
+.msg-handoff-way.is-unseen { visibility: hidden; }
+@media (max-width: 560px) {
+  .msg-handoff.is-session { flex-wrap: wrap; }
+  .msg-handoff.is-session > .msg-handoff-text { flex-basis: 100%; }
 }
 /* The record's status: one line (a long error is cut short, whole in its title), its links whole after it. */
 .msg-record-status { flex-wrap: nowrap; }
@@ -2554,8 +2618,38 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
 .handoff-split-more.is-expanded .handoff-split-caret { transform: rotate(180deg); }
 .handoff-split-main[aria-busy="true"] { cursor: progress; }
 
+/* The line that opens and closes a letter's original text, under the AI's key points: as wide as they are, so that its
+   words can change and nothing beside it moves. */
+.body-toggle {
+  width: 100%;
+  padding: var(--df-sp-2) 0;
+  display: flex;
+  align-items: center;
+  gap: var(--df-sp-2);
+  font-size: var(--df-fs-md);
+  font-weight: 550;
+  color: var(--blue);
+  text-align: left;
+  border-radius: var(--df-rad-xs);
+}
+.body-toggle:hover {
+  text-decoration: underline;
+  text-underline-offset: var(--df-sp-1);
+}
+.body-toggle:focus-visible {
+  outline: none;
+  box-shadow: var(--df-shadow-inset-focus);
+}
+.body-toggle-arrow {
+  width: var(--df-size-12);
+  flex-shrink: 0;
+  font-size: var(--df-fs-lg);
+  line-height: 1;
+  text-align: center;
+  transition: transform 0.18s ease;
+}
+.body-toggle[aria-expanded="true"] .body-toggle-arrow { transform: rotate(90deg); }
 .msg-full-body {
-  margin-top: var(--df-sp-4);
   padding: var(--df-sp-5) var(--df-sp-6);
   border-radius: var(--df-rad-md);
   background: var(--surface-solid);
@@ -3540,11 +3634,13 @@ html[data-theme="dark"] .setting-select.remark-group-select:focus-visible {
 }
 
 /* The list of the default handoff target (handoff_dialog.js toggleMenu), the same on the chat card and the sidebar. A
-   target's name is whole, on two lines when it is long; a small window scrolls the list. Its first item gets the focus
-   as it opens: it is visible at once (.context-menu fades visibility in, and what is hidden takes no focus). */
+   target's name is whole, on two lines when it is long; the list scrolls where the room on its side of the button is
+   too small for it (placeMenu). Its first item gets the focus as it opens: it is visible at once (.context-menu fades
+   visibility in, and what is hidden takes no focus). */
 .handoff-menu {
-  max-height: calc(100vh - var(--df-size-16));
+  max-height: min(var(--menu-room, 100vh), calc(100vh - var(--df-size-16)));
   overflow-y: auto;
+  overscroll-behavior: contain;   /* the end of the list scrolls nothing behind it, which would close the menu */
   transition: opacity 0.14s ease, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .handoff-menu-list {
@@ -3554,6 +3650,26 @@ html[data-theme="dark"] .setting-select.remark-group-select:focus-visible {
 }
 .handoff-menu .context-menu-label {
   white-space: normal;
+}
+/* A running session in that menu: its title on one line, under it when it last spoke. */
+.handoff-session-name,
+.handoff-session-about {
+  display: block;
+}
+.handoff-session-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.handoff-session-about {
+  font-size: var(--df-fs-xs);
+  color: var(--ink-muted);
+}
+.handoff-session-tag {
+  flex-shrink: 0;
+  font-size: var(--df-fs-xs);
+  font-weight: 600;
+  color: var(--ink-muted);
 }
 
 .toast.is-anchored {
@@ -3582,18 +3698,6 @@ html[data-theme="dark"] .setting-select.remark-group-select:focus-visible {
   transition: opacity 0.2s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .toast.is-show { opacity: 1; transform: translateX(-50%) translateY(0); }
-/* A toast with Undo (read receipts in their undo window): its button can be pressed. */
-.toast.has-action.is-show { pointer-events: auto; }
-.toast-action {
-  margin-left: var(--df-sp-3);
-  padding: 0 var(--df-sp-1);
-  font: inherit;
-  font-weight: 650;
-  color: inherit;
-  text-decoration: underline;
-  text-underline-offset: var(--df-sp-1);
-}
-.toast-action:disabled { opacity: 0.6; }
 .toast:lang(ja) { line-break: strict; word-break: auto-phrase; overflow-wrap: anywhere; }
 .device-banner:lang(ja),
 .device-modal-body:lang(ja),
@@ -8815,7 +8919,7 @@ html[data-theme="dark"] .device-btn-danger {
   min-height: var(--df-size-1p5em);
 }
 
-/* "Always hand off here", greyed while a running session is chosen. */
+/* "Always hand off here", greyed while a running session other than the default one is chosen. */
 .handoff-always.is-off,
 .handoff-always.is-off > .sheet-checkbox {
   cursor: default;

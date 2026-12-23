@@ -382,9 +382,9 @@ _MESSAGES = {
         "この手紙はまだ既読にしていません。",
     ),
     "unread_here_queued": (
-        "这封信的已读确认还没推送，可以直接撤销",
-        "Its read receipt has not been pushed yet. Undo that instead.",
-        "この手紙の既読確認はまだプッシュしていません。そちらを取り消してください。",
+        "这封信的已读确认还没推送，请等同步完成后再标为未读",
+        "Wait for the read receipt to sync before marking this letter unread.",
+        "既読確認の同期が完了してから、この手紙を未読に戻してください。",
     ),
     "unread_here_ignored": (
         "这封信已忽略，请用“取消忽略”",
@@ -505,10 +505,28 @@ _MESSAGES = {
         "Safety wall handoff: please read {path} and follow its instructions.",
         "安全ウォールからの引き継ぎです。{path} を読み、記載の手順に従ってください。",
     ),
+    # What a running session is told as it takes a handoff file in (one letter, several in one file, a message from
+    # another device of the user's), and as it is woken for one. An AI reads them as a hook's words, not the user's:
+    # they say what the user did, and enough for it to see why it should read the file.
     "handoff_inbox_line": (
-        "[Dot Bridge] 新交接单：请读 {path}（编号 {id}）",
-        "[Dot Bridge] New handoff file: please read {path} (ID {id})",
-        "[Dot Bridge] 新しい引き継ぎファイル：{path} を読んでください（番号 {id}）",
+        "[Dot Bridge] 用户刚在 Dot Bridge 里点了“转到”，把一封群友的信交给你。请读交接单 {path}，向用户说清要点和你打算怎么做；改文件、回信之前先等用户点头。",
+        "[Dot Bridge] The user just clicked “Hand off” in Dot Bridge and is handing you a letter from a member of their group. Please read the handoff file {path}, then tell the user its main points and what you plan to do. Wait for the user to agree before you change any files or reply to the letter.",
+        "[Dot Bridge] ユーザーがたった今 Dot Bridge で「引き継ぐ」を押し、グループのメンバーからの手紙を 1 通あなたに渡しました。引き継ぎファイル {path} を読み、要点とこれからどう進めるつもりかをユーザーに説明してください。ファイルの変更や返信は、ユーザーの了承を得てからにしてください。",
+    ),
+    "handoff_inbox_many": (
+        "[Dot Bridge] 用户刚在 Dot Bridge 里点了“转到”，把 {n} 封群友的信交给你，合在一份交接单里。请读交接单 {path}，逐封向用户说清要点和你打算怎么做；改文件、回信之前先等用户点头。",
+        "[Dot Bridge] The user just clicked “Hand off” in Dot Bridge and is handing you {n} letters from members of their group, together in one handoff file. Please read the handoff file {path}, then tell the user the main points of each letter and what you plan to do. Wait for the user to agree before you change any files or reply to a letter.",
+        "[Dot Bridge] ユーザーがたった今 Dot Bridge で「引き継ぐ」を押し、グループのメンバーからの手紙 {n} 通を 1 つの引き継ぎファイルにまとめてあなたに渡しました。引き継ぎファイル {path} を読み、手紙ごとに要点とこれからどう進めるつもりかをユーザーに説明してください。ファイルの変更や返信は、ユーザーの了承を得てからにしてください。",
+    ),
+    "handoff_inbox_device": (
+        "[Dot Bridge] 用户刚在 Dot Bridge 里点了“转到”，把自己另一台设备发来的一条消息交给你。请读交接单 {path}，向用户说清要点和你打算怎么做；改文件、回复之前先等用户点头。",
+        "[Dot Bridge] The user just clicked “Hand off” in Dot Bridge and is handing you a message sent from another device of their own. Please read the handoff file {path}, then tell the user its main points and what you plan to do. Wait for the user to agree before you change any files or reply.",
+        "[Dot Bridge] ユーザーがたった今 Dot Bridge で「引き継ぐ」を押し、自分の別の端末から届いたメッセージを 1 件あなたに渡しました。引き継ぎファイル {path} を読み、要点とこれからどう進めるつもりかをユーザーに説明してください。ファイルの変更や返信は、ユーザーの了承を得てからにしてください。",
+    ),
+    "handoff_wake_line": (
+        "[Dot Bridge] 用户刚在 Dot Bridge 里点了“转到”，有新的交接单。",
+        "[Dot Bridge] The user just clicked “Hand off” in Dot Bridge: there is a new handoff file.",
+        "[Dot Bridge] ユーザーがたった今 Dot Bridge で「引き継ぐ」を押しました。新しい引き継ぎファイルがあります。",
     ),
     "handoff_prompt_many": (
         "安全墙交接：请依次读下面 {n} 份交接单，每份按其中说明处理：\n{paths}",

@@ -574,17 +574,19 @@ def _unasked_scan():
     return sys.platform == "win32" and sys.stdin is None and sys.stdout is None and sys.stderr is None
 
 
-SESSION_HOOKS = ("session-start", "handoff-inbox", "session-end")
+SESSION_HOOKS = ("session-start", "handoff-inbox", "session-end", "handoff-wake")
 
 
 def _session_hook(args, data):
     """The Claude Code hooks of a working folder that hand letters to a running session (swall.session_inbox): taken
     here, before argparse and config.json (and, run as a script, before the portable layout is prepared), and always
-    0, whatever goes wrong (an exit code 2 of the UserPromptSubmit hook would block what the user is sending).
+    0, whatever goes wrong (an exit code 2 of the UserPromptSubmit hook would block what the user is sending), but for
+    handoff-wake with a handoff for this session: 75, which its hook command turns into the 2 that wakes the session.
     Standard library only."""
     try:
         from swall import session_inbox
-        return session_inbox.run(args, data)
+        code = session_inbox.run(args, data)
+        return code if args[0] == session_inbox.WAKE and code == session_inbox.RUNG else 0
     except BaseException:
         return 0
 
@@ -593,7 +595,7 @@ def entry(argv=None, *, data=None, config=None, store=None, gh_runner=None):
     """命令行入口。scan 在导入其他 swall 模块、读 config 前记录开始，持扫描锁发布结束结果。
 
     health 判定独立于 config。session-report 先匹配项目，再用 health 和 verdict 生成首行，配置读不出时只报本体。
-    会话钩子（session-start、handoff-inbox、session-end）最先分流，不经 argparse，一律以 0 退出。"""
+    会话钩子（SESSION_HOOKS）最先分流，不经 argparse，一律以 0 退出（只有 handoff-wake 要叫醒会话时是 75）。"""
     args = sys.argv[1:] if argv is None else list(argv)
     if data is None:
         data = store.data if store is not None else ROOT / "data"
@@ -942,8 +944,9 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
             from swall.groups import write_refusal
             failed = False
             for repo in repos:
-                # Every group: one that nothing can be pushed to, however often it is tried, is skipped and said
-                # (the uninstall dialog lists them first: maintenance.skipped_groups). A group named is tried.
+                # Every group: one that nothing can be pushed to, however often it is tried, is skipped and said, and so
+                # is one whose roster does not list the user: nothing to leave there (the uninstall dialog lists them
+                # first: maintenance.skipped_groups). A group named is tried.
                 refusal = None if args.repo is not None else write_refusal(repo, store)
                 if refusal and refusal[1]:
                     print(i18n.t("grp_bye_skipped", lang, group=group_key(repo),
@@ -954,6 +957,10 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
                                    note=args.note, dry_run=args.dry_run, gh_runner=gh_runner, lang=lang,
                                    keep=args.keep))
                 except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
+                    if args.repo is None and getattr(e, "ui_code", None) == "not_in_roster":
+                        print(i18n.t("grp_bye_not_listed", lang, group=group_key(repo),
+                                     detail=i18n.diagnostic(str(e), lang)))
+                        continue
                     failed = True
                     # A --keep that matches nothing is said in the dry run too: it is what to correct.
                     said = not args.dry_run or getattr(e, "ui_code", None) == "keep_unmatched"

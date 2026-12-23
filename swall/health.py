@@ -492,6 +492,9 @@ def install_hash(data):
     return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:8]
 
 
+EPOCH = 11644473600   # seconds from 1601 (Windows FILETIME, created) to 1970
+
+
 def created(pid):
     """进程创建时间（Windows FILETIME，100 ns 为单位的整数）；取不到时 None（macOS 在 F 之前也是 None）。"""
     if sys.platform != "win32":
@@ -568,6 +571,40 @@ def alive(entry):
         return current is not None and abs(current - then) <= 10 ** 7
     except Exception:
         return False
+
+
+def started(pid):
+    """When this process started, as time.time() counts, or None: gone, not ours to ask, or no such question here."""
+    if sys.platform == "win32":
+        born = created(pid)
+        return None if born is None else born / 10 ** 7 - EPOCH
+    if sys.platform != "darwin":
+        return None
+    try:
+        import ctypes
+        info = (ctypes.c_uint32 * 34)()   # proc_bsdinfo of <sys/proc_info.h>, 136 bytes: pid at 12, start time at 120
+        size = ctypes.CDLL("/usr/lib/libproc.dylib").proc_pidinfo(
+            ctypes.c_int(pid), ctypes.c_int(3), ctypes.c_uint64(0), info, ctypes.c_int(ctypes.sizeof(info)))
+        if size != ctypes.sizeof(info) or info[3] != pid:   # 3: PROC_PIDTBSDINFO
+            return None
+        seconds, micros = (ctypes.c_uint64 * 2).from_buffer(info, 120)
+        return seconds + micros / 10 ** 6
+    except Exception:
+        return None
+
+
+def still_running(pid, seen, slack=60):
+    """Whether the process seen under this number at that time (time.time()) is there now: True; False, it is gone, or
+    the number is another process's, which started later (slack: seconds, the clock may have been set meanwhile); None,
+    it cannot be told. No program is started to ask."""
+    try:
+        there = _pid_alive(pid)
+        born = started(pid) if there is not False else None
+        if there is False or born is not None and born > seen + slack:
+            return False
+        return True if there and born is not None else None
+    except Exception:
+        return None
 
 
 # ---- 卡在哪一行 ----

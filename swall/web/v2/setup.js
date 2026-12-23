@@ -56,7 +56,7 @@
         "安装检查与完成"
       ],
       step_descs: [
-        "设置界面语言、转交的默认去处与工作文件夹，之后随时可以修改。",
+        "设置界面语言、转交去处、工作文件夹与 AI 说明，随时可以修改。",
         "Dot Bridge 使用独立的私有 Git 与 GitHub CLI，不修改全局 Git 配置。",
         "登录 GitHub 账号以便收发群聊信件，并确认用于提交的署名信息。",
         "选择本机已有的 AI 命令行工具，或模型 API。",
@@ -322,7 +322,7 @@
         "Summary and finish"
       ],
       step_descs: [
-        "Choose your interface language, default handoff target and default working folder. You can change them anytime later.",
+        "Choose your interface language, default handoff target, default working folder and AI instructions. You can change them anytime later.",
         "Dot Bridge uses isolated private copies of Git and GitHub CLI without modifying your global Git config.",
         "Sign in to GitHub to send and receive group letters, and verify your Git commit identity.",
         "Choose an AI command-line tool on this device, or a model API.",
@@ -586,7 +586,7 @@
         "確認と完了"
       ],
       step_descs: [
-        "表示言語、既定の引き継ぎ先、デフォルト作業フォルダーを設定します。後からいつでも変更できます。",
+        "表示言語、既定の引き継ぎ先、デフォルト作業フォルダー、AI 説明を設定します。後からいつでも変更できます。",
         "Dot Bridge 専用の Git と GitHub CLI を利用します。グローバル Git 設定は変更しません。",
         "グループの手紙の送受信に必要な GitHub ログインとコミット作成者情報を確認します。",
         "この端末にある AI のコマンドラインツールか、モデル API を選びます。",
@@ -851,6 +851,15 @@
   var prefWorkdirClearBtnEl = document.getElementById("pref-workdir-clear-btn");
   var prefWorkdirHintEl = document.getElementById("pref-workdir-hint");
   var prefWorkdirPickerNoteEl = document.getElementById("pref-workdir-picker-note");
+  var prefRulesErrorEl = document.getElementById("pref-rules-error");
+  var prefRulesBtnEls = {   /* the switch of each of the two settings, and the words for it (i18n/rules.js) */
+    project_instructions: { btn: document.getElementById("pref-proj-rules-btn"),
+      label: document.getElementById("pref-proj-rules-label"), labelKey: "rules.label",
+      desc: document.getElementById("pref-proj-rules-desc"), descKey: "rules.desc" },
+    global_instructions: { btn: document.getElementById("pref-global-rules-btn"),
+      label: document.getElementById("pref-global-rules-label"), labelKey: "rules.global_label",
+      desc: document.getElementById("pref-global-rules-desc"), descKey: "rules.desc_global" }
+  };
   var prefErrorEls = {
     handoff: document.getElementById("pref-handoff-error"),
     workdir: document.getElementById("pref-workdir-error")
@@ -1753,8 +1762,86 @@
       savePreferences();
     });
 
+    renderRules();
     renderPrefStatus();
   }
+
+  /* ====== The two switches of the AI instructions ====== */
+
+  var rulesBusy = false;
+  var rulesError = "";
+
+  function renderRules() {
+    Object.keys(prefRulesBtnEls).forEach(function (key) {
+      var row = prefRulesBtnEls[key];
+      var on = Boolean(state.prefs && state.prefs[key] === true);
+      row.label.textContent = DotBridgeI18n.T(row.labelKey);
+      row.desc.textContent = DotBridgeI18n.T(row.descKey);
+      row.btn.classList.toggle("is-on", on);
+      row.btn.setAttribute("aria-checked", on ? "true" : "false");
+      row.btn.disabled = rulesBusy || !state.prefs;
+    });
+    setText(prefRulesErrorEl, rulesError);
+    prefRulesErrorEl.classList.toggle("is-hidden-el", !rulesError);
+  }
+
+  /* Saved on the click, like the other choices of this page. Resolves once the preferences are as the backend has them
+     now, saved or refused (the switch goes back then, and why is said under it). */
+  function saveRules(key, on, confirm) {
+    var values = {};
+    values[key] = on;
+    if (confirm) values.global_confirm = confirm;
+    choicesMade += 1;
+    rulesBusy = true;
+    rulesError = "";
+    state.prefs[key] = on;
+    renderRules();
+    return queueWrite(function () { return window.DotBridgeData.setPreferences(values); }).then(function (res) {
+      if (!res || res.ok === false) {
+        choicesRefused += 1;
+        rulesError = (res && res.error) || t("pref_save_fail");
+        if (state.prefs) state.prefs[key] = !on;
+      }
+      return reloadPrefs();
+    }).then(function () {
+      rulesBusy = false;
+      renderRules();
+      if (rulesError) reveal(prefRulesErrorEl);
+    });
+  }
+
+  /* The global files, turned on again: first which files get what, as they would be written now. Agreeing sends that
+     preview's value (the backend refuses anything else), as the sidebar's settings do. */
+  function askGlobalRules() {
+    rulesBusy = true;
+    rulesError = "";
+    renderRules();
+    reloadPrefs().then(function () {
+      var shown = state.prefs && state.prefs.global_instructions_preview;
+      rulesBusy = false;
+      if (!window.DotBridgeRulesDialog.lines(shown)) rulesError = DotBridgeI18n.T("rules.toggle_fail");
+      renderRules();
+      if (rulesError) return;
+      openDialog({
+        title: DotBridgeI18n.T("rules.global_title"),
+        confirmLabel: DotBridgeI18n.T("rules.global_confirm"),
+        buildBody: function (body) { window.DotBridgeRulesDialog.fill(body, shown); },
+        onConfirm: function () {
+          setDialogBusy(true);
+          saveRules("global_instructions", true, shown.confirm).then(function () { closeDialog(true); });
+        }
+      });
+    });
+  }
+
+  Object.keys(prefRulesBtnEls).forEach(function (key) {
+    prefRulesBtnEls[key].btn.addEventListener("click", function () {
+      if (rulesBusy || !state.prefs) return;
+      var on = state.prefs[key] !== true;
+      if (on && key === "global_instructions") askGlobalRules();
+      else saveRules(key, on);
+    });
+  });
 
   /* What could not be saved, and the folder field. Nothing is said of a choice that was saved: it is on screen.
      A save starts when the folder field is left, which is the press on the next button or chip; drawing those anew

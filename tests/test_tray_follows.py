@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import ANY, Mock, call, patch
 
-from swall import desktop, health, outbox, scan, send
+from swall import desktop, health, scan, send
 from swall.gitio import Git, GitError
 from swall.handoff import add_records, new_record, settle_sessions
 from swall.state import Store, known_keys, pending_keys, read_json, write_json
@@ -189,7 +189,7 @@ class KnownTests(Waiting):
         self.assertEqual(set(self.store.read()["known"]), {self.a})
         task = self.mark(A)
         self.assertEqual(self.store.read()["known"], {})
-        with self.later(outbox.UNDO_SECONDS + 1), patch.object(send, "push_candidate", side_effect=ValueError("no")):
+        with patch.object(send, "push_candidate", side_effect=ValueError("no")):
             self.drain()
         self.assertEqual(self.store.read()["outbox"][task["id"]]["status"], "failed")
         self.assertEqual(self.news(), {self.a, self.b})           # its receipt was refused: that is news
@@ -198,7 +198,7 @@ class KnownTests(Waiting):
 
     def test_waiting_offline_it_stays_quiet(self):
         self.mark(A)
-        with self.later(outbox.UNDO_SECONDS + 1), patch.object(Git, "fetch", side_effect=GitError("offline")):
+        with patch.object(Git, "fetch", side_effect=GitError("offline")):
             self.drain()
         row, = self.store.read()["outbox"].values()
         self.assertEqual((row["status"], row["attempts"]), ("pending", 1))

@@ -1179,8 +1179,12 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
         _hook("note_failure", "run", error)
         return failures + [str(error)]
     # 信件扫描和提醒已完成并释放 scan.lock。慢速 GitHub 查询只占用所属群的发送锁。
-    from . import updates
+    from . import hooks, updates
     from .invites import follow_up
+    try:
+        hooks.tell(locations.root_of_data(store.data), store)   # the first global AI files written since the last one
+    except (OSError, ValueError, RuntimeError):
+        pass   # the next scan tries again
     try:
         if not _quitting():
             updates.check(store, config)

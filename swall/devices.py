@@ -440,7 +440,7 @@ def change(config, store, action, values, token=None, runner=None):
     allowed = {"enable": {"name", "repository"}, "join": {"key", "name", "tail"},
                "reset": {"key", "name", "tail"}, "approve": {"id", "request_hash"},
                "reject": {"id", "request_hash"}, "rename": {"id", "name"}, "remove": {"id"},
-               "send": {"to", "body"}, "read": {"id"}, "handoff": {"id", "target"},
+               "send": {"to", "body"}, "handoff": {"id", "target"},
                "continue": {"id", "target", "workspace"}}
     p.require(action in allowed and values.keys() <= allowed[action], "无效的设备操作")
     if token is None and action in ("approve", "reject"):
@@ -468,7 +468,7 @@ def change(config, store, action, values, token=None, runner=None):
                 # Persist every verified advance, including a removal seen during a preview.
                 remember(store, data, snap, config=config)
                 data = store.read()["devices"]
-            if action in ("send", "read", "handoff", "continue"):
+            if action in ("send", "handoff", "continue"):
                 p.require(data.get("status") == "active", STALE)
                 plan, item = device_mail.plan(config, store, data, snap, action, values, preview=token is None)
                 preview = _preview(store, plan, token)

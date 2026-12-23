@@ -65,7 +65,7 @@ class WorkdirFixture(GroupAdminFixture):
 
     def all_ours(self, folder, running=False):
         """This installation's hooks for folder as hooks() lists them: the session report (the reminder), then
-        with running the three for running sessions (the handoff dialog's tick)."""
+        with running the four for running sessions (the handoff dialog's tick)."""
         return [installer.hook_command(self.config.parent.resolve(), folder, sub) for sub in installer.HOOK_SUBCOMMANDS
                 if running or sub not in installer.RUNNING]
 

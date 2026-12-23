@@ -126,15 +126,15 @@
 }
 ```
 
-返回的 `project_instructions` 为工作目录里的交接说明（`CLAUDE.local.md`）开关，`global_instructions` 为全局 AI 说明开关，两者都只在用户打开后为 true。`global_instructions_preview` 是打开全局说明时会写什么、写到哪：`files`（各工具现有的全局说明文件）、`missing`（未安装而跳过的工具）、`body`（要写的那一段，没有群也没有别的设备时为空）和 `confirm`（打开时要带回的确认值）。`project_instructions_status` 是本地化说明，说明写入位置、未安装的工具、Git 已跟踪而没写的文件夹和更新失败情况。`project_instructions_files` 是当前含本安装的说明段、Git 排除文件里本安装加的行或本安装 Claude 会话钩子的文件绝对路径数组，去重排序，无写入时为 `[]`。这些全部经 `swall/hooks.py` 一处写、一张登记表（`data/hook_folders.json`）记、按同一套规则撤。
+返回的 `project_instructions` 为工作目录里的交接说明（`CLAUDE.local.md`）开关，`global_instructions` 为全局 AI 说明开关，两者默认都是 true。没存过 `global_instructions` 时跟随存着的 `project_instructions`（只有一个开关的旧版存的“关”对两处都算）。`global_instructions_preview` 是打开全局说明时会写什么、写到哪：`files`（各工具的全局说明文件）、`in_git`（在 Git 仓库里又没被忽略、或那个仓库 Dot Bridge 的 Git 读不了，因此跳过的文件）、`linked`（本身是链接、因此跳过的文件）、`missing`（未安装而跳过的工具）、`body`（要写的那一段，没有群也没有别的设备时为空）和 `confirm`（打开时要带回的确认值）。`project_instructions_status` 是本地化说明，说明写入位置、未安装的工具，以及没写或没更新的文件和原因：Git 已跟踪、Git 没忽略、文件是链接、标记里的内容被改过、是另一个安装写的、更新失败（含 Dot Bridge 的 Git 读不了所在的仓库）。`project_instructions_files` 是当前含本安装的说明段、Git 排除文件里本安装加的行或本安装 Claude 会话钩子的文件绝对路径数组，去重排序，无写入时为 `[]`。这些全部经 `swall/hooks.py` 一处写、一张登记表（`data/hook_folders.json`）记、按同一套规则撤。
 
 ### `client_set_preferences(values)`
 
 写锁。传入一个非空对象，可单独或一起修改下列字段。全部通过校验后一次保存，其他字段保持原值。
 
 - `language` 允许 zh、en、ja，保存后立即生效：窗口标题换成新语言，托盘收到通知后重画提示。
-- `project_instructions` 仅接受布尔值，默认关。打开时在各关联工作目录和「接着做」的文件夹写 `CLAUDE.local.md` 里的交接说明段（先写进该仓库自己的 Git 排除文件；Git 已跟踪它时不写，状态里说明），之后关联的文件夹也写；关闭时只删这一段，用户自己的内容不动。会话钩子不归它管，是各群“工作目录…”卡片上的勾选（见 `client_link_workdir`）。
-- `global_instructions` 仅接受布尔值，默认关。打开时必须同时带 `global_confirm`（`client_preferences` 的 `global_instructions_preview.confirm`），即窗口已经给用户看过写什么、写到哪；内容已变时返回 `code: "preview_changed"`，什么都不写。打开后只写当时给看的那些文件（Claude Code 全局 `CLAUDE.md`、Codex CLI 全局 `AGENTS.md`、Antigravity 全局 `GEMINI.md` 中存在的），以后才装的工具要重新打开才写。关闭时只删这一段。启动、升级、换语言、设备名单变化只更新已写的段，不新写。
+- `project_instructions` 仅接受布尔值，默认开。打开时在各关联工作目录和「接着做」的文件夹写 `CLAUDE.local.md` 里的交接说明段（先写进该仓库自己的 Git 排除文件；Git 已跟踪它或忽略不了它时不写，状态里说明），之后关联的文件夹也写；关闭时只删这一段，用户自己的内容不动，标记里的内容被改过时留着。只改它时，还没存过的 `global_instructions` 按原来的值一并存下，不跟着变。会话钩子不归它管，是各群“工作目录…”卡片上的勾选（见 `client_link_workdir`）。
+- `global_instructions` 仅接受布尔值，默认开。从关到开时必须同时带 `global_confirm`（`client_preferences` 的 `global_instructions_preview.confirm`），即窗口已经给用户看过写什么、写到哪；内容已变时返回 `code: "preview_changed"`，什么都不写。开着时写进已装工具的全局说明文件（Claude Code 的 `CLAUDE.md`、Codex CLI 的 `AGENTS.md`、Antigravity 的 `GEMINI.md`），以后才装的工具在下次启动或内容变化时补写；没有群也没有别的设备时不写。用户没存过这个值而第一次自动写时，通知信箱里加一条 `instructions`（哪些文件、在哪里关），只此一次。关闭时只删这一段，标记里的内容被改过时留着。用户手工删掉的段落在启动、升级、换语言、换后端、设备名单变化时都不写回，关掉再打开才写。
 - `group_list_quiet_open` 仅接受布尔值，默认 false：侧边栏群列表末尾“较久没有动静”是否展开，随 `drawer_data` 返回。
 - `default_workdir` 未设置时为安装目录下的 `work`，显式传 null 清除建议。接受现有目录或父目录存在的新目录的绝对路径。保存不会创建目录。添加群组和群的“工作目录…”卡片在本机找工作目录时看它本身、它下一层的文件夹和它的 `owner/name` 子目录，找到的只列出来让用户选，不自动填（见 `client_add_group_check`）。读取和保存偏好成功返回 `code: "ok"`，目录不合法返回 `workdir_invalid`，其余未分类失败为 `preferences_failed`。
 
@@ -440,7 +440,7 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 抽屉和引导复用此接口。两参数调用保持原有行为。显式传第三个参数时只接受布尔值 true，否则返回 `confirm_required`。关联和解除关联分别返回 `code=linked`、`code=unlinked`，保留 `group` 和 `workdir`，另带 `project_folder`。群行文件夹按钮打开的卡片要选文件夹时转到“工作目录…”卡片；引导先展示群名、路径、与“工作目录…”卡片相同的信件提醒勾（初始值取 `client_group_project_folders` 该行的 `session_hooks`，确认时作为 `session_hooks` 传入）和“工作目录里的 AI 交接说明”是否打开（它只管 `CLAUDE.local.md`），用户确认后再关联。转交对话框里关联文件夹时同样给这个勾（初始值取 `handoff_preview` 该群的 `session_hooks`），选择文件夹后作为 `session_hooks` 传入。
 
-写锁。把本机的一个文件夹关联为该群的工作目录，已关联别的文件夹时改成这个：先照 `client_unlink_workdir` 撤掉旧文件夹里的项，再关联新的。只读群也能用，它只改本机的配置和该文件夹里的设置，不碰仓库。`folder` 须是绝对路径。默认群的是该群仓库在本机的克隆根目录（`origin` 指向同一个 `owner/name`）；仓库里另外的群（键有三段）可以是任意文件夹，别的项目的、不是 Git 仓库的都行，但它自己不是 Git 工作树、下一层里却有 Git 项目时不收（`workdir_too_broad`）。都不能是用户主目录或磁盘根目录，不能与 Dot Bridge 的安装目录、数据目录（含各群的 Dot Bridge 克隆）或别的群的目录重叠，与加群时选工作目录的规则相同。例外是同一个仓库的几个群可以关联同一个文件夹（`locations.linked_groups`；旧的整仓群自己的克隆也算），本人在这些群里的成员名须相同（不分大小写）：另一个仓库的群已经在用时返回 `workdir_repo_conflict`，成员名不同时返回 `workdir_me_conflict`，仍不能一个套着另一个。一个文件夹有几个群时，信件提醒、`BRIDGE_ME` 和带进交接单的钩子是这个文件夹的，不是某个群的：不传勾选时保持文件夹现有的样子，勾掉对几个群都生效，返回的 `session_hooks`、`running_hooks` 照文件夹里实际有的给。`session_hooks` 是卡片上“在这个文件夹的 Claude Code 会话开头提醒信件”的勾选：`true` 时按 [SPEC-auto-setup](specs/SPEC-auto-setup.md) §2 往该文件夹的 `.claude/settings.local.json` 合并 `env.BRIDGE_ME` 和会话开头的 session-report 钩子（原文件先备份为 `settings.local.json.bak`，已有这个名字的文件时不覆盖；写之前先把这两个文件写进该仓库自己的 Git 排除文件，Git 已跟踪它们时返回 `workdir_tracked`）；对现在关联的文件夹传 `false` 撤掉它们，照 `client_unlink_workdir` 的规则（借用的文件夹关联以后不再合规则的，例如里面放进了 Git 项目，也能这样关掉；关掉 `running_hooks` 同样）；不传时现在关联的文件夹保持原样，别的文件夹在分析后端是 Claude 时写。`running_hooks` 是“在这个文件夹的会话里带进交接单”的勾选，只有转交对话框选“交给正在运行的会话”时给它写入（工作目录卡片在文件夹已有这些钩子时给同一个勾，用来关掉）：`true` 时另外合并三条钩子（SessionStart 的 session-start、UserPromptSubmit 的 handoff-inbox、SessionEnd 的 session-end），信件提醒没开的一并打开；`false` 时只从现在关联的这个文件夹撤掉这三条，信件提醒和 `BRIDGE_ME` 不动；省略或 `null`：维持原样，别的文件夹不写。不能同时传 `session_hooks: false` 和 `running_hooks: true`。升级、重装、启动和切换分析后端从不新加这三条，已经有的照旧重写。钩子的写法跟着 Claude Code 会用的 shell：Windows 上找得到 Git Bash（与 Claude Code 的找法相同：`CLAUDE_CODE_GIT_BASH_PATH`，再看 Git for Windows 的默认位置和 PATH 上第一个 git 所在安装的 `bin\bash.exe`；MinGit 没有）时写 sh 写法、不写 `shell` 字段，找不到时写 PowerShell 写法并写明 `"shell": "powershell"`；安装、升级、切换分析后端和程序启动时重新判断，只重写本安装自己的条目。`running_hooks` 传了 `true` 而设置已被 Git 跟踪时同样返回 `workdir_tracked`。返回的 `session_hooks` 是文件夹里现在有没有信件提醒，`running_hooks` 是有没有带进交接单的钩子。这个文件夹不再带进交接单时（换了文件夹、关掉提醒或这三条、解除关联），那里还没被会话领取的投递当场撤回（见 `handoff_confirm` 的 `running`）。命令行 `main.py link-workdir <键> <目录> [--session-hooks on|off]` 走同一段逻辑。成功后窗口照常刷新，`drawer_data` 里该群的 `workdir` 随之变化。失败时配置和设置文件都不变，按原因带 `code`（见[失败代码](#失败代码)）。
+写锁。把本机的一个文件夹关联为该群的工作目录，已关联别的文件夹时改成这个：先照 `client_unlink_workdir` 撤掉旧文件夹里的项，再关联新的。只读群也能用，它只改本机的配置和该文件夹里的设置，不碰仓库。`folder` 须是绝对路径。默认群的是该群仓库在本机的克隆根目录（`origin` 指向同一个 `owner/name`）；仓库里另外的群（键有三段）可以是任意文件夹，别的项目的、不是 Git 仓库的都行，但它自己不是 Git 工作树、下一层里却有 Git 项目时不收（`workdir_too_broad`）。都不能是用户主目录或磁盘根目录，不能与 Dot Bridge 的安装目录、数据目录（含各群的 Dot Bridge 克隆）或别的群的目录重叠，与加群时选工作目录的规则相同。例外是同一个仓库的几个群可以关联同一个文件夹（`locations.linked_groups`；旧的整仓群自己的克隆也算），本人在这些群里的成员名须相同（不分大小写）：另一个仓库的群已经在用时返回 `workdir_repo_conflict`，成员名不同时返回 `workdir_me_conflict`，仍不能一个套着另一个。一个文件夹有几个群时，信件提醒、`BRIDGE_ME` 和带进交接单的钩子是这个文件夹的，不是某个群的：不传勾选时保持文件夹现有的样子，勾掉对几个群都生效，返回的 `session_hooks`、`running_hooks` 照文件夹里实际有的给。`session_hooks` 是卡片上“在这个文件夹的 Claude Code 会话开头提醒信件”的勾选：`true` 时按 [SPEC-auto-setup](specs/SPEC-auto-setup.md) §2 往该文件夹的 `.claude/settings.local.json` 合并 `env.BRIDGE_ME` 和会话开头的 session-report 钩子（原文件先备份为 `settings.local.json.bak`，已有这个名字的文件时不覆盖；写之前先把这两个文件写进该仓库自己的 Git 排除文件，Git 已跟踪它们时返回 `workdir_tracked`）；对现在关联的文件夹传 `false` 撤掉它们，照 `client_unlink_workdir` 的规则（借用的文件夹关联以后不再合规则的，例如里面放进了 Git 项目，也能这样关掉；关掉 `running_hooks` 同样）；不传时现在关联的文件夹保持原样，别的文件夹在分析后端是 Claude 时写。`running_hooks` 是“在这个文件夹的会话里带进交接单”的勾选，只有转交对话框选“交给正在运行的会话”时给它写入（工作目录卡片在文件夹已有这些钩子时给同一个勾，用来关掉）：`true` 时另外合并四条钩子（SessionStart 的 session-start、UserPromptSubmit 的 handoff-inbox、SessionEnd 的 session-end、FileChanged 的 handoff-wake），信件提醒没开的一并打开；`false` 时只从现在关联的这个文件夹撤掉这四条，信件提醒和 `BRIDGE_ME` 不动；省略或 `null`：维持原样，别的文件夹不写。不能同时传 `session_hooks: false` 和 `running_hooks: true`。升级、重装、启动和切换分析后端从不给没勾过的文件夹加这四条；勾过的照旧重写，缺 handoff-wake 的（旧版写的）补上。钩子的写法跟着 Claude Code 会用的 shell：Windows 上找得到 Git Bash（与 Claude Code 的找法相同：`CLAUDE_CODE_GIT_BASH_PATH`，再看 Git for Windows 的默认位置和 PATH 上第一个 git 所在安装的 `bin\bash.exe`；MinGit 没有）时写 sh 写法、不写 `shell` 字段，找不到时写 PowerShell 写法并写明 `"shell": "powershell"`；安装、升级、切换分析后端和程序启动时重新判断，只重写本安装自己的条目。`running_hooks` 传了 `true` 而设置已被 Git 跟踪时同样返回 `workdir_tracked`。返回的 `session_hooks` 是文件夹里现在有没有信件提醒，`running_hooks` 是有没有带进交接单的钩子。这个文件夹不再带进交接单时（换了文件夹、关掉提醒或这四条、解除关联），那里还没被会话领取的投递当场撤回（见 `handoff_confirm` 的 `running`）。命令行 `main.py link-workdir <键> <目录> [--session-hooks on|off]` 走同一段逻辑。成功后窗口照常刷新，`drawer_data` 里该群的 `workdir` 随之变化。失败时配置和设置文件都不变，按原因带 `code`（见[失败代码](#失败代码)）。
 
 ```json
 {"args":["example-org/team-chat","D:\\Projects\\team-chat",true,true],"result":{"ok":true,"group":"example-org/team-chat","workdir":"D:\\Projects\\team-chat","session_hooks":true,"running_hooks":false}}
@@ -528,7 +528,7 @@ Dot Bridge 自己写的通知另带下列字段，存的是怎么写这句话，
 
 这样的通知存进 `data/state.json` 的 `title` 和 `text` 是中文原文，供旧版本读取。没有这些键的旧通知按原文对照固定句式翻译，对不上的照原样返回。
 
-`at` 为 Unix 秒，公告的 `sender` 为 GitHub login，正文按纯文本显示。类型为 `invite_accepted`、`invite_declined`、`member_joined`、`member_left`、`member_muted`、`member_unmuted`、`write_granted`、`joined_group`、`announcement`、`delivery_failed`、`handoff`（转交后 24 小时还没标为已读，或没有会话领取）、`update`（客户端或桥更新）、`repo_public`（已添加的群所在的仓库从私有或企业内可见变成了公开：哪一次查询先看到就由它记一条，同一次变化只记一次；第一次查到的结果只作基准，公开变回私有不记）。`repo_public` 不受免打扰和静音影响，照常进气泡。本人已静音的群，其余通知（`delivery_failed` 除外）记为已读，不进气泡，也不算进 `unread`。投递失败标题为“已读未同步”或“信件未发出”，text 含文件名和原因。管理员可在通知面板[预览并发送公告](multigroup.md#管理员公告)，也可使用 CLI `main.py announce <群组键> --file <UTF-8 文件> [--confirm <预览哈希>]`。
+`at` 为 Unix 秒，公告的 `sender` 为 GitHub login，正文按纯文本显示。类型为 `invite_accepted`、`invite_declined`、`member_joined`、`member_left`、`member_muted`、`member_unmuted`、`write_granted`、`joined_group`、`announcement`、`delivery_failed`、`handoff`（转交后 24 小时还没标为已读，或没有会话领取）、`update`（客户端或桥更新）、`instructions`（第一次在全局 AI 说明文件里写了说明：哪些文件、在哪里关）、`repo_public`（已添加的群所在的仓库从私有或企业内可见变成了公开：哪一次查询先看到就由它记一条，同一次变化只记一次；第一次查到的结果只作基准，公开变回私有不记）。`repo_public` 不受免打扰和静音影响，照常进气泡。本人已静音的群，其余通知（`delivery_failed` 除外）记为已读，不进气泡，也不算进 `unread`。投递失败标题为“已读未同步”或“信件未发出”，text 含文件名和原因。管理员可在通知面板[预览并发送公告](multigroup.md#管理员公告)，也可使用 CLI `main.py announce <群组键> --file <UTF-8 文件> [--confirm <预览哈希>]`。
 
 ### `client_notice_history(offset=0, limit=50)`
 
@@ -724,7 +724,7 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 ### `chat_data(group, groups=null, version=null)`
 
-返回指定群的数据。groups 给出本次变更的群，目标群不在范围内时复用缓存。messages 的 blob 标识当前原信版本。read_pending 表示本地已读同步中，send_pending 表示发送中，mention_pending 表示提醒待发送。还没推送的行带 outbox_id、`undo_until`（撤销窗口到期的时刻，秒；过了这个时刻才推送）和 `attempts`；试过还没推出去时另有 `last_error` 和 `next_attempt`（下次重试的时刻）。delivery_failed 为 read 或 compose 时可使用 outbox_id 操作失败任务，last_error 为原因。失败的回执是这封信旧的一版的（或旧版转交时自动排的）时另有 `receipt_replaceable: true`：现在这一版照样可以标为已读，新回执换掉它。发布成功到扫描追上之间会显示本地补充记录。
+返回指定群的数据。groups 给出本次变更的群，目标群不在范围内时复用缓存。messages 的 blob 标识当前原信版本。read_pending 表示本地已读同步中，send_pending 表示发送中，mention_pending 表示提醒待发送。还没推送的行带 outbox_id 和 `attempts`，窗口里发的信另带 `undo_until`（撤销窗口到期的时刻，秒；过了这个时刻才推送）；试过还没推出去时另有 `last_error` 和 `next_attempt`（下次重试的时刻）。delivery_failed 为 read 或 compose 时可使用 outbox_id 操作失败任务，last_error 为原因。失败的回执是这封信旧的一版的（或旧版转交时自动排的）时另有 `receipt_replaceable: true`：现在这一版照样可以标为已读，新回执换掉它。发布成功到扫描追上之间会显示本地补充记录。
 
 信件行另有：`archives`（我未读时：我是最后一个没读的人，标为已读会把信移入 archive/）；`handled`（不在待审时，本机对它做过什么：`{status, at}`，status 为 `ignored`、`marked_read`、`read_elsewhere` 或旧数据的 `replied`，at 为时刻，旧数据为 null）；`local_unread`（本机标为未读、远端仍是已读：`{at}`；这时 `pending` 为 true，信可能已在 archive/；只给队列里的这一版，已忽略的不给）。
 
@@ -736,7 +736,7 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 `messages[].seen` 表示本机已打开当前 inbox 信件的这个 blob。归档行返回 false。`unread` 由本人回执决定，展开信件后仍可为 true。
 
-`messages[].handoffs` 是这封信的转交记录（从早到晚，见 `handoff_confirm`）。`outcome` 另有交给正在运行的会话的三种：`queued_for_session`（等会话领取）、`claimed`（已被会话领取，`claimed_at` 是领取的时刻）、`unclaimed`（24 小时没有会话领取，`code` 为 `expired`；或指定的会话没领取就结束了，`code` 为 `session_ended`；或会话领取前撤回了，`code` 为 `withdrawn`（这封信又转到了别处、标为已读、回复、忽略、在别处已读、被发信人改了、随群静音离开待审或要重做分析）或 `withdrawn_other`（同一份交接单里的另一封信这样了，这封又没能重新投递，回到待审、可以再转），或 `withdrawn_folder`（工作目录不再带进交接单：解除关联、换了文件夹、关掉提醒或带进交接单的钩子、退群、卸载；回到待审、可以再转））。还在待审的信只列待审的这一版的记录：发信人改了信以后，转出去的是旧版，新版的卡片上不写“已转给”。不在待审的信列出各版的记录。
+`messages[].handoffs` 是这封信的转交记录（从早到晚，见 `handoff_confirm`）。`outcome` 另有交给正在运行的会话的三种：`queued_for_session`（等会话领取）、`claimed`（已被会话领取，`claimed_at` 是领取的时刻）、`unclaimed`（24 小时没有会话领取，`code` 为 `expired`；或指定的会话没领取就结束了，`code` 为 `session_ended`；或会话领取前撤回了，`code` 为 `withdrawn`（这封信又转到了别处、标为已读、回复、忽略、在别处已读、被发信人改了、随群静音离开待审或要重做分析）或 `withdrawn_other`（同一份交接单里的另一封信这样了，这封又没能重新投递，回到待审、可以再转），或 `withdrawn_folder`（工作目录不再带进交接单：解除关联、换了文件夹、关掉提醒或带进交接单的钩子、退群、卸载；回到待审、可以再转））。交给会话的记录另有 `session`（`{short, title}`，发送那一刻的样子；没有指明会话时为 null）、`can_wake`（那一刻它能不能被叫醒，没有指明时为 null）和 `rung_at`（叫醒它的钩子跑过的时刻，还没有时为 null）：`queued_for_session` 加 `rung_at` 就是已经叫过、它还没腾出手来领。别的记录这三项都为 null。还在待审的信只列待审的这一版的记录：发信人改了信以后，转出去的是旧版，新版的卡片上不写“已转给”。不在待审的信列出各版的记录。
 
 有效信件的 `read_by` 按原信回执顺序列出已勾选的在群成员 ID，`readers` 按原顺序列出在群的收件人（已静音的也在，聊天卡片把他的小框标成灰色的“已静音”），`readers_total` 是其中要等的人数（不算已静音的）；有已静音的收件人时另带 `muted_readers`。`read_by_me` 与 `unread` 只看本人那一格回执。`reply_default` 是回复这封信默认发给谁（原发件人，已静音的也是；原发件人已退出或还没入群时为空，只能回复全部），`reply_all_default` 是回复全部时发给谁（再加上原收件人中不是自己、不在群里也没静音的人）；本人自己的信两者都是原收件人中在群、没静音的人（都已静音时是其中还在群里的人），发件箱里还没扫描到的本人信件也带这两项。界面和命令行都只读这两个字段。静音期间到的信 `seen` 为 true（不标新，解除后也不），另带 `quiet: true`（没有“标为新信”）。格式错误项省略这些字段。
 
@@ -864,7 +864,7 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 ### `toggle_drawer(force=null)`
 
-不占用写锁。省略或 null 切换，true 显示，false 完全隐藏原生抽屉（关进托盘）。贴边并缩在屏幕边上的侧边栏（见 `client_window_drag`）仍算开着：true 和省略都让它滑回来，false 关进托盘并撤掉边上的细条；贴边且在屏上时，省略或 null 让它缩到边上，同托盘左键和全局快捷键（页面里的快捷键这样调用）。收起后屏幕边缘可正常点击其他应用。托盘、Dot Bridge 入口和已注册的全局快捷键可再次呼出同一抽屉，群聊卡片保留原有状态。
+不占用写锁。省略或 null 切换，true 显示，false 完全隐藏原生抽屉（关进托盘）。贴边并缩在屏幕边上的侧边栏（见 `client_window_drag`）仍算开着：true 和省略都让它滑回来，false 关进托盘并撤掉边上的细条；贴边且在屏上时，省略或 null 让它缩到边上（自动收起关着时同浮动，关进托盘），同托盘左键和全局快捷键（页面里的快捷键这样调用）。收起后屏幕边缘可正常点击其他应用。托盘、Dot Bridge 入口和已注册的全局快捷键可再次呼出同一抽屉，群聊卡片保留原有状态。
 
 ```json
 {
@@ -901,6 +901,8 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 不占用 UI 写锁。`name` 取 `"drawer"`（侧边栏）或 `"chat"`（群聊卡片）。Windows 页面在拖动区按下左键时调用：窗口可见且不在开合动效中时，交给系统的移动循环，窗口随指针移动，松手时保存。其他平台或动效进行中返回 `moving: false`，窗口不动。侧边栏的拖动区是顶栏空白处，群聊卡片的是头部空白处，按钮不触发拖动。
 
 群聊卡片松手（或从边缘调整大小）后，位置和大小有变化就存进 `chat_bounds`（逻辑像素 `[x, y, 宽, 高]`），不吸附。侧边栏松手时，左边缘离所在显示器工作区的左边不到 8 逻辑像素（再往左也算），或右边缘离工作区的右边不到 8 逻辑像素（再往右也算），就贴到那一边（两边都这么近时取近的那边）：宽 320，上下贴满工作区，不留缝。只贴外侧边：那一边紧挨着另一块显示器（与工作区上下有重叠）就不贴，留在松手处。所以贴边的侧边栏放回原处或只是上下拖动后仍贴边；否则留在松手处，高于工作区时截到工作区高度，顶栏移出工作区时挪回到能抓住的地方。位置和贴边的显示器存本机 `settings.json` 的 `drawer_bounds`（逻辑像素 `[x, y, 宽, 高]`）和 `drawer_docked`（`{"monitor": [左, 上, 右, 下], "side": "left" 或 "right"}`，浮动时为 false；旧版存的没有 `side`，按右边算），另存 `drawer_side`（最近贴过的一边，浮动时也留着；旧版没存，按右边算）。下次启动沿用：贴边的回到那块显示器的那一边，那块显示器不在时贴主屏的同一边；那一边已不是外侧边时（旁边接了显示器，或主屏那一边挨着别的显示器）就浮在原来贴边的位置；浮动的顶栏不在任何工作区里时贴主屏的 `drawer_side` 那一边；那一边在主屏上挨着别的显示器时照旧贴主屏右边（右边也挨着就浮在那里）。贴边时工作区变化（任务栏、程序坞、分辨率、缩放、显示器拔插）会重新贴边：Windows 和 macOS 开着时都每 2 秒查一次。那一边因为旁边接了显示器成了内侧边时，侧边栏改为浮在原处；那块显示器拔掉、那一边又是外侧边时贴回去。`drawer_docked` 不因此改动，重启后也一样；用户这期间把它拖到别处，就照拖放的规则。
+
+松手只决定贴在哪一边或浮动，贴边以后收不收由“个性化”里的“贴边时自动收起”开关定（`set_drawer_auto_hide`，左右两边都一样，默认开），拖动、上下挪都不改它。关着时，贴边的侧边栏一直显示，托盘左键和快捷键同浮动时一样把它关进托盘，群聊卡片一起收回；开合动效仍从贴着的那一边滑出、滑入。以下是开着时：
 
 贴边的侧边栏在鼠标进过它、又离开它（和群聊卡片）满 0.5 秒后（只算看得见的部分：被别的程序的窗口盖住的地方不算在里面；最小化、在别的桌面空间里时不算离开，再回到屏上后要鼠标再进过它才会缩），向那一边滑出屏幕（同收起的动效），只在工作区边上留一条 4 逻辑像素宽、强调色的细条；鼠标在细条上停满 0.15 秒就滑回来，不抢键盘焦点，点它才激活。这是开着的第三种状态：页面照常收到 refresh，群聊卡片不动，托盘图标也照常。以下情况不滑出：鼠标键按着（拖动、选字）；页面报告有输入框在打字、输入法在组字、下拉列表、菜单、对话框或卡片、提示条开着（`client_drawer_hold`）；选文件夹对话框开着。托盘左键、全局快捷键、点通知、扫描弹出群聊卡片都让缩着的侧边栏滑回来，被挡住或最小化的提到前面，并且鼠标进过它之前不再滑出；托盘左键（及托盘菜单「展开或收起侧边栏」）和全局快捷键这样把它拉出来，同打开一样立即扫一轮，鼠标停在细条上滑回来的不扫；贴边且在屏上时，托盘左键和全局快捷键改为让它缩到边上（不关进托盘，群聊卡片不动），浮动时照旧关进托盘。顶栏的关闭键照旧关进托盘或退出。Windows 上那块显示器前台是别的程序的全屏窗口时，细条隐藏，鼠标碰边也不滑回；macOS 的细条不进全屏程序的空间。macOS 没有全局快捷键；侧边栏有焦点时，页面里的快捷键对贴边的侧边栏同样是缩到边上。缩着的状态不保存，下次打开都是在屏上。
 
@@ -961,6 +963,36 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 }
 ```
 
+### `client_drawer_auto_hide()`
+
+不占用 UI 写锁。贴边的侧边栏是否自动收起到屏幕边上（见 `client_window_drag`），即“个性化”里的“贴边时自动收起”开关的状态。存在本机 `settings.json` 的 `drawer_auto_hide`，不是 false 时为 true，默认开；窗口启动时读一次，之后只由 `set_drawer_auto_hide` 改。
+
+```json
+{
+  "args": [],
+  "result": {
+    "ok": true,
+    "auto_hide": true
+  }
+}
+```
+
+### `set_drawer_auto_hide(auto_hide)`
+
+不占用 UI 写锁。`auto_hide` 是布尔值，存入 `drawer_auto_hide` 并当场生效，左右两边都一样，浮动时也能改，贴边时起作用。关掉时正缩在边上的滑出来留着，不抢键盘焦点；打开后，贴边的在鼠标进过它、又离开后照常收。拖动不改这个值。
+
+```json
+{
+  "args": [
+    false
+  ],
+  "result": {
+    "ok": true,
+    "auto_hide": false
+  }
+}
+```
+
 ### `client_drawer_minimize()`
 
 不占用 UI 写锁。侧边栏顶栏的最小化键：只把侧边栏窗口最小化，群聊卡片不动。Windows 在窗口线程把 WindowState 设为最小化，任务栏按钮保留；macOS 在主线程把窗口收进程序坞。请求排进侧边栏的动效队列，在已排的显示或收起之后执行。侧边栏不可见、正在开合时不做事，返回 `minimizing: false`；排队期间开始开合的同样不做事。其他平台返回 `minimizing: false`。最小化的侧边栏从任务栏或程序坞点回来即可；托盘左键、全局快捷键和 Dot Bridge 入口也会先还原并提到最前，不会把它收起；刚被它们提到最前、随即最小化的也是这样。
@@ -1005,7 +1037,7 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 ### `client_drawer_hold(reasons, generation, sequence)`
 
-不占用 UI 写锁。侧边栏的页面报告此刻有哪些东西开着，开着时贴边的侧边栏在鼠标离开后也不滑出（见 `client_window_drag`）。`reasons` 是全部原因的数组，每次报全：`"input"` 输入框在打字（焦点在输入框、多行文本或可编辑区，且窗口有焦点）、`"ime"` 输入法在组字、`"select"` 下拉列表打开、`"menu"` 菜单开着、`"dialog"` 卡片、面板或对话框开着（也包括页面自己弹的确认框，在它弹出之前报）、`"toast"` 提示条在显示；空数组表示都没有。下拉列表在页面又看到指针移动（列表开着时指针归它）、选定、Enter、Esc、Tab、别处按下、失焦或开了 15 秒后算关上。`generation` 是页面载入的时刻（毫秒整数），`sequence` 是这个页面的第几份报告（从 1 起，每份加一）：每次调用在各自的线程里执行，先发的可能后到，所以只采用 `[generation, sequence]` 比后端已采用的大的那份。比它小的来自已被替换的页面或晚到，不采用，返回 `current: false`；页面每次载入都先报一次，上一个页面留下的原因随之清掉。结果里的 `generation`、`sequence` 是后端现在认的那份；页面的报告没被采用，而后端认的 `generation` 比自己的大、或相同但 `sequence` 比自己发过的大时（时钟往回拨过），页面改用那个 `generation` 加一、`sequence` 从 1 起再报。原因不认识或参数类型不对时返回 `ok: false`。
+不占用 UI 写锁。侧边栏的页面报告此刻有哪些东西开着，开着时贴边的侧边栏在鼠标离开后也不滑出（自动收起开着时，见 `client_window_drag`）。`reasons` 是全部原因的数组，每次报全：`"input"` 输入框在打字（焦点在输入框、多行文本或可编辑区，且窗口有焦点）、`"ime"` 输入法在组字、`"select"` 下拉列表打开、`"menu"` 菜单开着、`"dialog"` 卡片、面板或对话框开着（也包括页面自己弹的确认框，在它弹出之前报）、`"toast"` 提示条在显示；空数组表示都没有。下拉列表在页面又看到指针移动（列表开着时指针归它）、选定、Enter、Esc、Tab、别处按下、失焦或开了 15 秒后算关上。`generation` 是页面载入的时刻（毫秒整数），`sequence` 是这个页面的第几份报告（从 1 起，每份加一）：每次调用在各自的线程里执行，先发的可能后到，所以只采用 `[generation, sequence]` 比后端已采用的大的那份。比它小的来自已被替换的页面或晚到，不采用，返回 `current: false`；页面每次载入都先报一次，上一个页面留下的原因随之清掉。结果里的 `generation`、`sequence` 是后端现在认的那份；页面的报告没被采用，而后端认的 `generation` 比自己的大、或相同但 `sequence` 比自己发过的大时（时钟往回拨过），页面改用那个 `generation` 加一、`sequence` 从 1 起再报。原因不认识或参数类型不对时返回 `ok: false`。
 
 ```json
 {
@@ -1196,7 +1228,7 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 
 ### `client_chat_focus(group, focus=null)`
 
-写锁。群组、文件名和 `warning:<完整 SHA>` 的校验与 `open_chat` 相同。传 null 清除群内定位。待审信件成为当前审核项。成功时仅刷新一次可见侧边栏，窗口保持原有位置和开关状态。参数错误时保留原目标。
+不占用写锁：正在转交、发信时点开另一封，也照样记下。群组、文件名和 `warning:<完整 SHA>` 的校验与 `open_chat` 相同。传 null 清除群内定位。待审信件成为当前审核项。成功时仅刷新一次可见侧边栏，窗口保持原有位置和开关状态。参数错误时保留原目标。
 
 ```json
 {
@@ -1394,15 +1426,15 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 
 ### `mark_read(key)`
 
-校验待审项、群写权限和已检查版本的原信 blob 后持久入队。成功时待审列表移除此项，聊天显示“已读 · 撤销（N 秒）”：信打开着时倒数在按钮行“标为已读”的位置，标题行这时已经是窗口过后的“已读 · 同步中”（同一屏只有一个倒数）；信收起着时倒数在标题行。回执先等 10 秒撤销窗口（`undo_until`），期间 `client_cancel_outbox` 可以撤回，之后才推送。后台推送成功后才写入 handled 并记审计。本机标为未读的信（`local_unread`）再标已读只改本机：远端早已勾上，不排任务，返回 `local: true`。
+校验待审项、群写权限和已检查版本的原信 blob 后持久入队。成功时待审列表移除此项，回执马上推送，推完之前标题行显示“已读 · 同步中”；信打开着时“标为已读”在原处变灰。试过还没推出去的、推送失败的，可以用 `client_cancel_outbox` 撤回。后台推送成功后才写入 handled 并记审计。本机标为未读的信（`local_unread`）再标已读只改本机：远端早已勾上，不排任务，返回 `local: true`。
 
 ```json
-{"args":["队列键"],"result":{"ok":true,"queued":true,"groups":["example-org/team-chat"],"undo_until":1800000010.0,"tasks":[{"id":"回执任务编号","group":"example-org/team-chat","filename":"YYYYMMDD-0900-接口.md","kind":"read","undo_until":1800000010.0}]}}
+{"args":["队列键"],"result":{"ok":true,"queued":true,"groups":["example-org/team-chat"],"tasks":[{"id":"回执任务编号","group":"example-org/team-chat","filename":"YYYYMMDD-0900-接口.md","kind":"read"}]}}
 ```
 
 ### `mark_read_many(keys)`
 
-接受 1–50 个互异的非空队列键。按输入顺序返回本地校验失败明细，通过的条目在同一事务入队。至少一封入队时返回 `queued: true` 和各自的 `tasks`（同 `mark_read`，共用一个撤销窗口），`done` 是本地接受数。全部失败时返回 `ok: false` 和 `error`。后台逐封核对，每个群用一个候选提交和一次正常推送。侧边栏批量标已读前确认一次，写明封数和其中哪些会移入 archive/（待审行的 `archives`）；单封不确认，用撤销窗口代替。
+接受 1–50 个互异的非空队列键。按输入顺序返回本地校验失败明细，通过的条目在同一事务入队。至少一封入队时返回 `queued: true` 和各自的 `tasks`（同 `mark_read`），`done` 是本地接受数。全部失败时返回 `ok: false` 和 `error`。后台逐封核对，每个群用一个候选提交和一次正常推送。侧边栏批量标已读前确认一次，写明封数和其中哪些会移入 archive/（待审行的 `archives`）；单封不确认。
 
 ```json
 {"args":[["队列键","过期键"]],"result":{"ok":true,"queued":true,"groups":["example-org/team-chat"],"done":1,"failed":[{"key":"过期键","error":"此信已移出队列或内容已更新"}],"message":"已标记 1 封为已读，1 封失败。"}}
@@ -1426,9 +1458,9 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 
 ### `client_mark_shown(group, filename, commit)`
 
-待审信每次点“查看全文”都重新调用 `client_body`。画出完整正文后，传回这次返回的 `commit` 和原群键、文件名。只展开卡片、从缓存重绘、正文被截断或返回时已切群、已收起，都不记。`client_mark_seen` 只影响本机已看提示。
+待审信的原文每次展开（点“查看原文”，或没有帮读要点、打开信时就展开）都重新调用 `client_body`。画出完整正文后，传回这次返回的 `commit` 和原群键、文件名。只打开卡片而原文收着、从缓存重绘、正文被截断或返回时已切群、已收起，都不记。`client_mark_seen` 只影响本机已看提示。
 
-后端核对本群最近已检查的提交、收件箱 blob 和待审项。信件须格式正确，并已有当前用户、当前语言、当前版本的成功分析。分析未完成或失败时，须等分析成功后重新点“查看全文”。校验失败返回 `{"ok": false, "error": "..."}`，前端不提示。
+后端核对本群最近已检查的提交、收件箱 blob 和待审项。信件须格式正确，并已有当前用户、当前语言、当前版本的成功分析。分析未完成或失败时，须等分析成功后重新展开原文。校验失败返回 `{"ok": false, "error": "..."}`，前端不提示。
 
 首次通过时按（群键、文件名、指纹）写入本机 `shown`，只用状态文件锁，不占 UI 写锁，也不刷新窗口。此记录和同一版本的已回复、已标已读或已转到记录共同决定能否作分析背景，详见[分析与交接](../SPEC.md#4-分析与交接)。
 
@@ -1441,15 +1473,15 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 
 ### `client_mark_read(group, filename, blob=null)`
 
-将已检查收件箱中本人的未勾选回执入队。传入列表中的 blob 时，同时核对点击版本。匹配待审项时保留其队列键，已忽略或未入审核队列的信也可使用。旧版本留下的失败回执不拦着，由新回执换掉（`receipt_replaceable`）。回执先等撤销窗口（同 `mark_read`），`archives` 为 true 表示这一推会把信移入 archive/。网络故障保留同步中状态，拒绝时恢复原显示并产生通知。连续 6 次没推出去（重试间隔已到 30 分钟）时加一条通知，任务照旧等网络恢复后自动推送。本机标为未读的信再标已读只改本机，返回 `local: true`。
+将已检查收件箱中本人的未勾选回执入队。传入列表中的 blob 时，同时核对点击版本。匹配待审项时保留其队列键，已忽略或未入审核队列的信也可使用。旧版本留下的失败回执不拦着，由新回执换掉（`receipt_replaceable`）。回执马上推送（同 `mark_read`），`archives` 为 true 表示这一推会把信移入 archive/。网络故障保留同步中状态，拒绝时恢复原显示并产生通知。连续 6 次没推出去（重试间隔已到 30 分钟）时加一条通知，任务照旧等网络恢复后自动推送。本机标为未读的信再标已读只改本机，返回 `local: true`。
 
 ```json
-{"args":["example-org/team-chat","YYYYMMDD-0900-接口.md"],"result":{"ok":true,"queued":true,"groups":["example-org/team-chat"],"archives":false,"undo_until":1800000010.0,"tasks":[{"id":"回执任务编号","group":"example-org/team-chat","filename":"YYYYMMDD-0900-接口.md","kind":"read","undo_until":1800000010.0}]}}
+{"args":["example-org/team-chat","YYYYMMDD-0900-接口.md"],"result":{"ok":true,"queued":true,"groups":["example-org/team-chat"],"archives":false,"tasks":[{"id":"回执任务编号","group":"example-org/team-chat","filename":"YYYYMMDD-0900-接口.md","kind":"read"}]}}
 ```
 
 ### `client_mark_unread(group, filename)`
 
-写锁。本机标为未读：只用于远端已经勾上的信（本机推过回执，或在别处读过）。远端不改（撤勾是协议变更，本版不做）：信从已审副本重建队列项（在 inbox 或已移入 archive/ 的都行），在本机回到待审，信件行带 `local_unread`，完整扫描也不会收掉。它算在待审数里，但不触发托盘闪烁、扫描时的自动弹出和 Windows 上扫描后的新信通知（这是用户自己标的）。再点“标为已读”只清掉本机记录，不推送。这时忽略它、再取消忽略，仍是本机未读；发信人改了信（新版本、我的回执又是未勾），下一次扫描后新版本照常待审，标已读照常推送。回执还没推出去时返回 `code: "queued"`（请撤销），已忽略的返回 `code: "ignored"`（请取消忽略），本来就未读的返回 `code: "not_read"`。
+写锁。本机标为未读：只用于远端已经勾上的信（本机推过回执，或在别处读过）。远端不改（撤勾是协议变更，本版不做）：信从已审副本重建队列项（在 inbox 或已移入 archive/ 的都行），在本机回到待审，信件行带 `local_unread`，完整扫描也不会收掉。它算在待审数里，但不触发托盘闪烁、扫描时的自动弹出和 Windows 上扫描后的新信通知（这是用户自己标的）。再点“标为已读”只清掉本机记录，不推送。这时忽略它、再取消忽略，仍是本机未读；发信人改了信（新版本、我的回执又是未勾），下一次扫描后新版本照常待审，标已读照常推送。回执还没推出去时返回 `code: "queued"`（请等同步完成），已忽略的返回 `code: "ignored"`（请取消忽略），本来就未读的返回 `code: "not_read"`。
 
 ```json
 {"args":["example-org/team-chat","YYYYMMDD-0900-接口.md"],"result":{"ok":true,"groups":["example-org/team-chat"],"key":"[\"example-org/team-chat\",\"YYYYMMDD-0900-接口.md\",\"bbbb…\"]"}}
@@ -1473,8 +1505,8 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 - 待审信照旧要求格式、分析结果（`none` 模式除外）和 Git 指纹有效，只读群和未完成首次审核的群在没有分析时不能转。点击时看到的版本（`blob`）与待审项不同时拒绝。
 - 已经不在待审里的信（标为已读、旧版转交时自动标了已读、忽略）只要有转交记录就能再转：交接单还在时直接用它（`source: "note"`），不在了就从已审副本（inbox 或 archive，当前已核对的提交）按记录里的指纹重建（`source: "rebuild"`），重建的交接单开头写明“上次的安全墙分析已不在本机，原文没有重新分析”。本机标为未读、又已归档的信还在待审，也这样再转。从没转过的、或者另有一版正在等待核对的，列进 `blocked`。
 - `groups` 给出每个群 AI 会在哪里打开：`workspace` 是关联的工作目录（旧的整仓群是它自己的克隆），`workspace_state` 为 `linked`、`missing`（没关联）或 `invalid`（关联的文件夹找不到或不能用）。工作区永远不在 Dot Bridge 的数据目录里，也不在安装目录里，除非在它的 `work` 文件夹下（关联工作目录时收的正是这些）。`reviewed_copy` 是本群克隆里的群文件夹，即交接单引用的已审副本；用户自己的克隆从不检出，交接单改为给出 `git show` 命令。
-- `groups[].running_hooks` 表示那个工作目录里有本安装领取交接单的钩子（UserPromptSubmit 的 handoff-inbox），连同会话报告钩子（这三条只跟提醒一起写，启动时也只在报告还在的文件夹里按现在的路径和 shell 重写；没勾过“带进交接单”、这一条或会话报告被手动删掉、后面接了自己的命令、设置文件读不懂时为 false），正在运行的会话只有这时才领得到交接单；对话框在选“交给正在运行的会话”而它没开时给“在这个文件夹的会话里带进交接单”的勾（`client_link_workdir(group, folder, true, null, true)`；勾掉时传 `false`，信件提醒原来没开的连同提醒一起关：`client_link_workdir(group, folder, true, false, false)`）。`groups[].session_hooks` 是那里信件提醒的勾，同工作目录卡片（`client_workdir_candidates`）：已关联时是那个文件夹现在有没有会话报告钩子，没关联时是关联时会不会写；对话框在关联文件夹时以它为勾的初始值。
-- `sessions` 列出各群工作目录里登记过的 Claude Code 会话（SessionStart 钩子登记，SessionEnd 注销，每次发话更新 `last_active`；7 天没有发话的删掉），最近活动的在前：`id` 是会话的键（会话 ID 的摘要，ID 本身只留在本机的 `data/sessions/`），`short` 是 ID 的前 8 位，`started_at`、`source`（`startup`、`resume`、`clear`、`compact`、`fork`，或在钩子打开前就开着的会话为 null）、`title`（会话自定的标题或 null）、`group`、`tool`（`claude-code`）、`folder`。不绑进 `token`。
+- `groups[].running_hooks` 表示那个工作目录里有本安装领取交接单的钩子（UserPromptSubmit 的 handoff-inbox），连同会话报告钩子（带进交接单的四条只跟提醒一起写，启动时也只在报告还在的文件夹里按现在的路径和 shell 重写；没勾过“带进交接单”、这一条或会话报告被手动删掉、后面接了自己的命令、设置文件读不懂时为 false），正在运行的会话只有这时才领得到交接单；对话框在选“交给正在运行的会话”而它没开时给“在这个文件夹的会话里带进交接单”的勾（`client_link_workdir(group, folder, true, null, true)`；勾掉时传 `false`，信件提醒原来没开的连同提醒一起关：`client_link_workdir(group, folder, true, false, false)`）。`groups[].session_hooks` 是那里信件提醒的勾，同工作目录卡片（`client_workdir_candidates`）：已关联时是那个文件夹现在有没有会话报告钩子，没关联时是关联时会不会写；对话框在关联文件夹时以它为勾的初始值。
+- `sessions` 列出各群工作目录里还开着的 Claude Code 会话（桌面版、编辑器、终端里开的都一样；SessionStart 钩子登记，SessionEnd 注销，用户每次发话更新 `last_active`，被叫醒的那一轮和压缩会话都不算；7 天没有发话、又没查到进程还在的删掉；查实进程已经不在的、那个进程后来换到了别的会话的（一个 Claude Code 进程同时只跑一个会话，`/clear`、`/resume` 换走的那个有时来不及注销）都不列），默认的在前，其余最近活动的在前：`id` 是会话的键（会话 ID 的摘要，ID 本身只留在本机的 `data/sessions/`），`short` 是 ID 的前 8 位，`started_at`、`source`（`startup`、`resume`、`clear`、`compact`、`fork`，或在钩子打开前就开着的会话为 null）、`title`（会话自定的标题或 null）、`group`、`tool`（`claude-code`）、`folder`。`open` 为 true 是查实进程还在，为 null 是查不了（没有登记进程号）。`can_wake`：交给它时能不能当场叫醒它（它打开时那个文件夹已经有 handoff-wake 钩子），不能的要等用户在里面发下一句话。`default`：用户不选时交给它，一个群最多一个，只在 `open` 为 true 的里面挑：先能叫醒的，再最近发过话的。`groups[].running_hooks` 为 false 的群照样列出会话（对话框里勾上就能用），但 `can_wake`、`default` 都是 false：钩子关着叫不醒，省略 `mode` 的确认也会新开。不绑进 `token`。
 - `clipboard` 是去处选 `clipboard` 时一次复制的内容，按仓库分：每项 `{repo, groups}` 是一个仓库（`owner/name`）和其中这次要转的群的键，默认群与同一仓库的其他群在一项里。多于一项时每项各复制一次（见 `handoff_confirm` 的 `repo`），对话框给每个仓库一个“复制”按钮：不同仓库的群成员不同，它们的信不放进同一个会话。
 - `token` 绑定这次的信件版本、来源、工作区和去处列表，交给 `handoff_confirm`。
 
@@ -1497,24 +1529,40 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
       },
     "sessions": [{"id": "0123456789abcdef01234567", "short": "1a2b3c4d", "started_at": 1767312000.0, "source": "startup",
                   "title": null, "last_active": 1767315300.0, "group": "example-org/team-chat", "tool": "claude-code",
-                  "folder": "/work/team-chat"}],
+                  "folder": "/work/team-chat", "can_wake": true, "open": true, "default": true}],
     "clipboard": [{"repo": "example-org/team-chat", "groups": ["example-org/team-chat"]}],
     "blocked": []
   }
 }
 ```
 
+### `handoff_sessions(group)`
+
+不占用 UI 写锁，不写文件，只读本机文件，不联网、不跑 Git：页面等它回来才打开菜单。返回这个群的工作目录里可以交给它的会话：`running_hooks` 同 `handoff_preview` 的 `groups[].running_hooks`，`sessions` 同那里的 `sessions`。没关联工作目录、或没有带进交接单的钩子时 `running_hooks` 为 false、`sessions` 为空。群不存在时返回 `{"ok":false,"error":"…"}`。
+
+```json
+{
+  "args": ["example-org/team-chat"],
+  "result": {
+    "ok": true, "running_hooks": true,
+    "sessions": [{"id": "0123456789abcdef01234567", "short": "1a2b3c4d", "started_at": 1767312000.0, "source": "startup",
+                  "title": null, "last_active": 1767315300.0, "group": "example-org/team-chat", "tool": "claude-code",
+                  "folder": "/work/team-chat", "can_wake": true, "open": true, "default": true}]
+  }
+}
+```
+
 ### `handoff_confirm(token, target, mode=null, session=null, repo=null)`
 
-写锁。把预览里的信交给用户选的去处（`targets.options` 里的 `id`）。`mode` 可省略，给出时必须是该去处的 `modes` 之一。`session` 只用于 `mode` 为 `running` 且只有一个群时：预览 `sessions` 里某个会话的 `id`，只有那个会话领取；省略时交给下一个在这个工作目录里发话的会话。`repo` 只用于 `target` 为 `clipboard` 时：预览 `clipboard` 里某一项的 `repo`，只转这个仓库的群（`results`、`groups` 只有它的），预览仍可用，接着复制下一个（交接单已经不在、这次从已审副本重建了的，预览随之改变，下一个返回 `preview_changed`，重新预览再复制；对话框每复制一个都重新预览）；只有一个仓库时可省略，有几个却省略、不在列表里、或去处不是 `clipboard` 时按参数无效拒绝，什么也不复制、不记。
+写锁。把预览里的信交给用户选的去处（`targets.options` 里的 `id`）。`mode` 可省略，给出时必须是该去处的 `modes` 之一。去处的 `modes` 里有 `running` 而省略 `mode` 时逐群决定：那个群的工作目录带进交接单、又有默认会话（`sessions[].default`）的，交给那个会话；否则新开一个，同 `new`。`session` 只用于 `mode` 为 `running` 且只有一个群时：预览 `sessions` 里某个会话的 `id`，只有那个会话领取，并当场叫醒它；`mode` 为 `running` 而省略 `session` 时交给下一个在这个工作目录里发话的会话，谁也不叫醒。`repo` 只用于 `target` 为 `clipboard` 时：预览 `clipboard` 里某一项的 `repo`，只转这个仓库的群（`results`、`groups` 只有它的），预览仍可用，接着复制下一个（交接单已经不在、这次从已审副本重建了的，预览随之改变，下一个返回 `preview_changed`，重新预览再复制；对话框每复制一个都重新预览）；只有一个仓库时可省略，有几个却省略、不在列表里、或去处不是 `clipboard` 时按参数无效拒绝，什么也不复制、不记。
 
 - 每封信先在 `handoffs[信件键]` 追加一条记录（去处、方式、时间、工作区、交接单、结果），失败的尝试也记。信可以再转、换去处。
-- **AI 拿到信就标为已读**：结果为 `started`、`prefilled` 的待审信，在记录写好之后逐封排已读回执，和 `mark_read` 同一条路：同样的撤销窗口，撤回（`client_cancel_outbox`）后信回到待审、转交记录留着；最后一位收件人的回执照样归档；只在本机标为未读的只在本机改回已读，不推送。`queued_for_session` 等会话领取、记录改成 `claimed` 时再标。`folder`、`clipboard`、`failed`、`unclaimed` 不标，信留在待审，处理完由用户“标为已读”。一封标不了（只读群、信有了新版本、已有投递任务等）不影响其余，也不影响转交成功，信留在待审。从记录再转（`source` 为 `note`、`rebuild`）的信不再标，只有本机标为未读、又已归档的照样在本机改回已读。
+- **AI 拿到信就标为已读**：结果为 `started`、`prefilled` 的待审信，在记录写好之后逐封排已读回执，和 `mark_read` 同一条路，马上推送；没推出去的撤回（`client_cancel_outbox`）后信回到待审、转交记录留着；最后一位收件人的回执照样归档；只在本机标为未读的只在本机改回已读，不推送。`queued_for_session` 等会话领取、记录改成 `claimed` 时再标。`folder`、`clipboard`、`failed`、`unclaimed` 不标，信留在待审，处理完由用户“标为已读”。一封标不了（只读群、信有了新版本、已有投递任务等）不影响其余，也不影响转交成功，信留在待审。从记录再转（`source` 为 `note`、`rebuild`）的信不再标，只有本机标为未读、又已归档的照样在本机改回已读。
 - AI 去处（`app`、`cli`）只在 `groups[].workspace` 里打开；没有工作区时结果为 `failed` 加 `no_workspace`，不会在别处打开。`file` 打开交接单所在文件夹（每个群一个子文件夹，不含别的群的交接单），`clipboard` 把交接提示放进剪贴板。
-- `running`（Claude Code CLI 的 `modes` 里才有）：每个群的交接单放进 `data/handoff/inbox/` 等那个群工作目录里的 Claude Code 会话：那里下一次发话时，UserPromptSubmit 钩子用改名领取（几个会话同时发话也只有一个拿到），往这一轮的上下文里打一行“[Dot Bridge] 新交接单：请读 <交接单路径>（编号 …）”。会话空闲时不会自己醒来。Claude Code 的这个钩子在它自己发起的轮次（定时任务、别的会话发来的消息）也会运行，分不出是不是用户发的那一句，所以领取后记成 `claimed`、界面写“已被会话领取（不一定是你发的那一句）”。工作目录没有带进交接单的钩子时结果为 `failed` 加 `session_hooks_off`，选的会话已经不在时为 `session_gone`。24 小时没有会话领取、或选的会话没领取就结束了，投递移到 `expired/`，记录改成 `unclaimed` 并通知一次（标题“没有会话领取交接单”），可以换个去处再转。会话领取之前，这封信转到别的去处（没失败的）、标为已读（排上回执时）、回复、忽略、在别处已读、被发信人改了、随群静音离开待审或要按新的分析版本重做分析，投递当场撤回（与领取抢同一个改名，也移到 `expired/`；记录改成 `unclaimed`，`code` 为 `withdrawn`，不通知）；几封信合成一份交接单时整份撤回，其余几封当场用各自的交接单重新投给同一个文件夹（和原来指定的会话），记录仍是 `queued_for_session`，24 小时重新算；投不了时（交接单不在了等）记录 `code` 为 `withdrawn_other`，回到待审并通知一次。这个工作目录不再带进交接单时（解除关联、更换工作目录、关掉信件提醒或带进交接单的钩子、退群、卸载），那里所有还没被领取的投递当场撤回（移到 `expired/`，记录 `code` 为 `withdrawn_folder`，不通知，信回到待审；卸载时不写记录，重装后下一次结算照此记）。
+- `running`（Claude 桌面版和 Claude Code CLI 的 `modes` 里才有，两个去处看到的是同一批会话：哪里开的 Claude Code 跑的都是工作目录里的同一份钩子）：每个群的交接单放进 `data/handoff/inbox/` 等那个群工作目录里的 Claude Code 会话：那里下一次发话时，UserPromptSubmit 钩子用改名领取（几个会话同时发话也只有一个拿到），往这一轮的上下文里打一行，说明用户刚点了“转到”、把群友的信交给它，请它读交接单（路径和编号）、说清要点和打算、改文件和回信之前先等用户点头。写明给某个会话的，投递放好后再响一下那个工作目录的铃（改名换上新的 `data/handoff/bells/<文件夹>/dot-bridge.bell`）：打开时已有 handoff-wake 钩子的会话盯着这个文件，钩子看到有写明给本会话的投递就叫醒它（空闲的一两秒内开始读，正忙的等腾出手来），并留一份回执（`data/handoff/rung/`，记进记录的 `rung_at`）；叫醒的钩子不领取，领取仍在随后那一轮的 UserPromptSubmit。打开时还没有这个钩子的会话等用户发下一句话。Claude Code 的 UserPromptSubmit 钩子在它自己发起的轮次（定时任务、别的会话发来的消息）也会运行，分不出是不是用户发的那一句，所以领取后记成 `claimed`、界面写“已被会话领取（不一定是你发的那一句）”。工作目录没有带进交接单的钩子时结果为 `failed` 加 `session_hooks_off`，选的会话已经不在时为 `session_gone`。24 小时没有会话领取、或选的会话没领取就结束了（注销了，或查实进程已经不在、已经换到别的会话），投递移到 `expired/`，记录改成 `unclaimed` 并通知一次（标题“没有会话领取交接单”），可以换个去处再转。会话领取之前，这封信转到别的去处（没失败的）、标为已读（排上回执时）、回复、忽略、在别处已读、被发信人改了、随群静音离开待审或要按新的分析版本重做分析，投递当场撤回（与领取抢同一个改名，也移到 `expired/`；记录改成 `unclaimed`，`code` 为 `withdrawn`，不通知；换会话或新开时，旧的先离开收件箱再交给新的，没开成就放回去照旧等着）；几封信合成一份交接单时整份撤回，其余几封当场用各自的交接单重新投给同一个文件夹（和原来指定的会话），记录仍是 `queued_for_session`，24 小时重新算；投不了时（交接单不在了等）记录 `code` 为 `withdrawn_other`，回到待审并通知一次。这个工作目录不再带进交接单时（解除关联、更换工作目录、关掉信件提醒或带进交接单的钩子、退群、卸载），那里所有还没被领取的投递当场撤回（移到 `expired/`，记录 `code` 为 `withdrawn_folder`，不通知，信回到待审；卸载时不写记录，重装后下一次结算照此记）。
 - 同一群的多封信合成一份交接单、打开一次；单封用它自己的交接单。跨群时每个群的 AI 都在该群自己的工作区里打开；`clipboard` 每个仓库复制一次，一段提示里列出这个仓库每个群的交接单（逐个复制会让后一个顶掉前一个）。交接单写已审副本里信件（`inbox/` 和归档后的 `archive/` 两处）和 `PROTOCOL.md` 的绝对路径（用户自己的克隆写按对象 ID 读信、从固定提交读协议的 `git show` 命令，归档后照样能读），提醒 AI 不要勾回执、不要归档、回信里不要写本机路径。
 - 信到过某个去处时（记录的 `outcome` 为 `started`、`prefilled`、`claimed`、`folder`、`clipboard`、`advised` 或 `legacy`），它的交接单第一段写“这封信之前可能已经转交过（最近一次：时间，去处：名字）……”，时间按本机时区；记录里都没有去处时不写时间和去处。只写最近一次，多次转交不累积；用留着的交接单再转时换掉原来的第一段，后面的内容（含来信原文）不动；合并的交接单里写在各封自己的部分。
-- 返回 HandoffResult：`target`、`mode`、逐封的 `results`（`outcome` 为 `prefilled`（桌面应用只预填、要用户按发送）、`started`（新终端里的 CLI）、`folder`、`clipboard`、`queued_for_session`（等正在运行的会话领取）或 `failed`，失败时带 `code` 和 `error`；`read` 表示这次转交把它标成了已读）、`tasks`（排上的已读任务，每项的形状同 `mark_read_many`；没有时为空列表，有时另给 `queued: true` 和 `undo_until`）、`blocked`、`groups`；只有一个群时另有 `workspace` 和 `note_path`。至少一封成功时 `ok` 为 true；全部失败时 `ok` 为 false，另给第一处失败的 `code`、`error`。`code` 取 `no_workspace`、`target_missing`、`open_failed`、`preview_changed`（预览之后信件、工作区或去处变了，或预览已用过，须重新预览）、`blocked`、`session_hooks_off`、`session_gone`。失败时预览仍可用，换个去处再确认即可。
+- 返回 HandoffResult：`target`、`mode`（实际用的方式；几个群不一样时为 null）、逐封的 `results`（`mode` 是这封实际用的方式，`session` 是交给了哪个会话 `{short, title}`，没有指明时为 null；`outcome` 为 `prefilled`（桌面应用只预填、要用户按发送）、`started`（新终端里的 CLI）、`folder`、`clipboard`、`queued_for_session`（等正在运行的会话领取）或 `failed`，失败时带 `code` 和 `error`；`read` 表示这次转交把它标成了已读）、`tasks`（排上的已读任务，每项的形状同 `mark_read_many`；没有时为空列表，有时另给 `queued: true`）、`blocked`、`groups`；只有一个群时另有 `workspace` 和 `note_path`。至少一封成功时 `ok` 为 true；全部失败时 `ok` 为 false，另给第一处失败的 `code`、`error`。`code` 取 `no_workspace`、`target_missing`、`open_failed`、`preview_changed`（预览之后信件、工作区或去处变了，或预览已用过，须重新预览）、`blocked`、`session_hooks_off`、`session_gone`。失败时预览仍可用，换个去处再确认即可。
 
 交接单内的 `main.py verify-handoff --id <编号>` 只接受 Dot Bridge 本机生成的 24 位小写十六进制编号。退出码 0 表示匹配，1 表示仅回执变化（之后只多勾了已读回执，不论谁的），2 表示不符（取消勾选、正文、收件人或别的行有变），3 表示无法验证（交接记录已被清理时提示“交接单已过期，请在 Dot Bridge 里重新转交”）。2、3 须回到 Dot Bridge 重新审核。整仓群可在用户确认后运行 `main.py ff-reviewed --id <编号>`，或用 `--yes` 明确确认。只快进到该交接记录指定的提交。
 
@@ -1525,10 +1573,10 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
   "args": ["0123456789abcdef0123456789abcdef", "codex-cli"],
   "result": {
     "ok": true, "target": {"id": "codex-cli", "label": "Codex CLI"}, "mode": "new",
-    "results": [{"group": "example-org/team-chat", "filename": "YYYYMMDD-0900-接口.md", "blob": null, "outcome": "started", "read": true}],
-    "tasks": [{"id": "回执任务编号", "group": "example-org/team-chat", "filename": "YYYYMMDD-0900-接口.md", "kind": "read",
-               "undo_until": 1800000010.0}],
-    "queued": true, "undo_until": 1800000010.0,
+    "results": [{"group": "example-org/team-chat", "filename": "YYYYMMDD-0900-接口.md", "blob": null, "outcome": "started", "read": true,
+                 "mode": "new", "session": null}],
+    "tasks": [{"id": "回执任务编号", "group": "example-org/team-chat", "filename": "YYYYMMDD-0900-接口.md", "kind": "read"}],
+    "queued": true,
     "blocked": [], "groups": ["example-org/team-chat"],
     "workspace": "/work/team-chat", "note_path": "/opt/dot-bridge/data/handoff/g-0123456789abcdef/0123456789abcdef01234567.md"
   }
@@ -2064,7 +2112,7 @@ main.py send-status ID [--json]
 
 ### `client_cancel_outbox(ids)`
 
-写锁。取代只收失败任务的 `client_discard_outbox`。`ids` 为 1 至 50 个回执或发信任务编号：撤销窗口里的、同步中的、失败的都可以撤回。每个的 `outcome`：
+写锁。取代只收失败任务的 `client_discard_outbox`。`ids` 为 1 至 50 个回执或发信任务编号：撤销窗口里的（窗口里发的信）、同步中的、失败的都可以撤回。每个的 `outcome`：
 
 - `cancelled`：撤回了，没有推出去过。回执对应的信（或设备消息）回到待审，托盘不因此重新闪；发信的 `draft`（同 `client_outbox_draft` 的形状）由页面放回写信框。等待撤回期间写了新内容时，保留新内容并提示，清空写信框后再恢复该群的草稿。
 - `busy`：正在推送（群的投递锁被占着），什么都没改，几秒后看结果。全部是 busy 时返回 `ok: false`、`code: "busy"`。
@@ -2072,7 +2120,7 @@ main.py send-status ID [--json]
 - `maybe_delivered`：撤下了，但联不上网，没能核对候选提交是否已推出去：回执若其实推出去了，下次扫描记为别处已读；发信若带 @ 提醒，提醒仍记为欠发，信确实到了远端才会发出。
 - `gone`：没有这个任务了（已撤回过）。
 
-设备消息的回执（`client_devices_messages` 行里的 `outbox_id`）也用这个接口撤回，同一套结果：`cancelled` 后消息回到未读；`busy` 是设备仓库正在同步；`maybe_delivered` 是它试推过，下次同步为准（推出去了就显示已读）。这一项的结果是 `{id, outcome, kind: "device", message}`，不带 `group`，也不计入 `groups`。页面上窗口里，消息卡片上“标为已读”的位置（刚按下的地方）是“已读 · 撤销（N 秒）”，标题行这时已经是窗口过后的“已读 · 同步中”（同一屏只有一个倒数）；窗口过后试过还没推出去的，同一处给“取消”；失败的（不再自动重试）在同一处给“丢弃”，再点一次确认。撤回后消息回到未读，“标为已读”回到原处。
+设备消息的回执（`client_devices_messages` 行里的 `outbox_id`）也用这个接口撤回，同一套结果：`cancelled` 后消息回到未读；`busy` 是设备仓库正在同步；`maybe_delivered` 是它试推过，下次同步为准（推出去了就显示已读）。这一项的结果是 `{id, outcome, kind: "device", message}`，不带 `group`，也不计入 `groups`。点“标为已读”后它在原处变灰，标题行显示“已读 · 同步中”；试过还没推出去的，同一处给“取消”；失败的（不再自动重试）在同一处给“丢弃”，再点一次确认。撤回后消息回到未读，“标为已读”回到原处。
 
 页面里丢弃失败任务要再点一次确认；丢弃发信任务先确认写信框是空的，草稿放回写信框（撤回期间切到了别的群，就等回到那个群、写信框空着时再放回）。
 
@@ -2219,6 +2267,7 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 | `open_device_chat(peer)` | `openDeviceChat(peer)` | 在聊天窗口打开设备会话 |
 | `client_devices_messages(peer, project="all")` | `devicesMessages(peer, project)` | 读取与指定设备 ID 的会话和投递状态 |
 | `client_devices_send(values)` | `devicesSend(values)` | 从当前设备会话发送文字和文件 |
+| `client_devices_mark_read(id)` | `devicesMarkRead(id)` | 把收到的一条消息或卡片标为已读 |
 | `client_remote_status()` | `remoteStatus()` | 远程群组列表 |
 | `client_remote_messages(group)` | `remoteMessages(group)` | 一个远程群组的消息 |
 | `client_remote_change(action, values)` | `remoteChange(action, values)` | 新建、加入、设置远程群组，以及发消息 |
@@ -2324,8 +2373,7 @@ create 和 join 成功时返回 `group` 和 `open_once`。`open_once` 为 true �
 | rename | `{id,name}` | 名字可显示、1 至 40 字符、不区分大小写去重 |
 | remove | `{id}` | 对照 target 二次确认，可移除自己 |
 | send | `{to,body}` | 兼容旧客户端的预览和确认流程。新版会话使用下面的直接发送方法 |
-| read | `{id}` | 来信 ID，核对原文后将本机签名回执入队 |
-| handoff | `{id,target}` | 普通消息概述。目标取转交去处（TargetView）的 `options`。预览另给 `targets`、`workspace`、`workspace_state`：消息带的项目标签对上本机已登记项目时用那个项目的文件夹，否则用为设备消息选的文件夹（`client_set_device_handoff_folder`），都不会是 Dot Bridge 的数据目录，也不会是安装目录里 `work` 文件夹以外的地方。确认的结果同 `handoff_confirm` 的 `outcome`、`code`、`error`、`read`，可以再转。AI 打开了（`prefilled`、`started`）就把未读的消息标为已读，和 `read` 同一条路（`queued` 为 true，另有 `job` 和 `undo_until`）；只打开文件夹、复制提示或失败时不标，排不上回执也不影响转交 |
+| handoff | `{id,target}` | 普通消息概述。目标取转交去处（TargetView）的 `options`。预览另给 `targets`、`workspace`、`workspace_state`：消息带的项目标签对上本机已登记项目时用那个项目的文件夹，否则用为设备消息选的文件夹（`client_set_device_handoff_folder`），都不会是 Dot Bridge 的数据目录，也不会是安装目录里 `work` 文件夹以外的地方。确认的结果同 `handoff_confirm` 的 `outcome`、`code`、`error`、`read`，可以再转。AI 打开了（`prefilled`、`started`）就把未读的消息标为已读，和 `client_devices_mark_read` 同一条路（`queued` 为 true，另有 `job`）；已读的、回执还在排队或失败的消息同样可以转，不再排第二张回执；只打开文件夹、复制提示或失败时不标，排不上回执也不影响转交 |
 
 #### `client_devices_start_preview(action, values)`
 
@@ -2351,11 +2399,7 @@ create 和 join 成功时返回 `group` 和 `open_once`。`open_once` 为 true �
 {"args":["send",{"to":"<对端 ID>","body":"列出交付清单"},"<预览哈希>",true],"result":{"ok":true,"queued":true,"job":"<任务 ID>","launched":false,"groups":[]}}
 ```
 
-```json
-{"args":["read",{"id":"<消息 ID>"},"<预览哈希>",true],"result":{"ok":true,"queued":true,"job":"<回执任务 ID>","launched":false,"groups":[],"undo_until":1800000010.0}}
-```
-
-`queued` 只代表已入队。标已读（`read`）另回 `undo_until`：回执等到这个时刻才推送，此前可用 `client_cancel_outbox([job])` 撤回。
+`queued` 只代表已入队。
 
 ### 会话
 
@@ -2377,13 +2421,23 @@ create 和 join 成功时返回 `group` 和 `open_once`。`open_once` 为 true �
 {"args":[{"me":"<本机 ID>","tail":"<尾哈希>","to":"<对端 ID>","body":"分镜已更新"}],"result":{"ok":true,"queued":true,"job":"<任务 ID>","launched":false,"groups":[]}}
 ```
 
+#### `client_devices_mark_read(id)`
+
+写锁。仅完整客户端提供。把另一台设备发来的一条消息或卡片标为已读，没有预览和确认。只看本机：设备处于 `active`、消息在上次同步核验过的内容里而且是发给本机的、还没已读、也没有回执在排队，就用本机私钥签回执入队。不联网，不等正在进行的设备同步，断网时也能用。不满足时返回 `{ok:false,error}`，什么都不排。
+
+`queued` 只代表已入队，回执由后台马上推送。推送时在当时的远端上重新核对：名单仍有效、收发两台设备都还在名单里、回执签名对、原消息还在而且一字未变（消息 ID 就是原信封的 SHA-256），有一条不满足就不推，任务转为失败。远端上已有这条消息的有效回执时算作送达，不再推。没推出去的可用 `client_cancel_outbox([job])` 撤回。
+
+```json
+{"args":["<消息 ID>"],"result":{"ok":true,"queued":true,"job":"<回执任务 ID>","launched":false,"groups":[]}}
+```
+
 #### `client_devices_messages(peer, project="all")`
 
 ```json
 {"args":["<对端 ID>"],"result":{"ok":true,"messages":[{"id":"<消息 ID>","from":"<本机 ID>","to":"<对端 ID>","at":"2026-01-02T12:05:00Z","seq":1,"body":"列出交付清单","read":false,"delivery":"published","handoff_ready":false}]}}
 ```
 
-会话返回 `{ok:true,messages:[...]}`，各行含信封字段（不含签名）、消息 `id`、`read`、`delivery`（pending、failed 或 published）、`handoff_ready`。有待同步回执时另有 `receipt`（pending 或 failed）、`outbox_id`、`attempts` 和 `undo_until`：确认已读后回执同群信一样先等 10 秒撤销窗口才推送，期间页面显示“已读 · 撤销（N 秒）”，用 `client_cancel_outbox([outbox_id])` 撤回，消息回到未读。窗口过后试过还没推出去的（`attempts` 大于 0）可以取消；失败的（`receipt` 为 failed）不再重试，再确认已读会因回执还在队列里被拒绝，丢弃（同一接口）后才能再标已读。来信另含 `analysis_state`（none、pending、error、ready）、`analysis`、`analysis_error` 和 `prior_risk`。人工模式显示 `analysis_notice`，仍须核对全文。普通消息转到 AI 后标为已读（同群信），只打开文件夹或复制提示不标；接手卡片不算已读、不排回执，由用户点“标为已读”。来信行的 `handoffs` 从早到晚列出转交记录（形状同群信的 `handoffs`，API 给建议的记录 `outcome` 为 `advised`），已读的消息转交过也能再转（`handoff_ready`），回执还在同步或同步失败时也一样。卡片行另含 `card`、`card_state`（收到为 pending，在本机打开过 AI、交接单或复制过提示后为 continued，自己发出为 sent，投递进度另看 delivery）及 `chain`。continued 时另有 `continued_at` 和 `continued_by`（最后一次的目标 ID），卡片仍可再接着做。`chain` 从早到晚列出本机可核验的前序卡片 `{id,device,from_ai}`，不含当前卡，遇到缺失或设备不衔接时停止。卡片 ID 为签名信封的 SHA-256。
+会话返回 `{ok:true,messages:[...]}`，各行含信封字段（不含签名）、消息 `id`、`read`、`delivery`（pending、failed 或 published）、`handoff_ready`。有待同步回执时另有 `receipt`（pending 或 failed）、`outbox_id` 和 `attempts`：标为已读后回执同群信一样马上推送，推完之前页面显示“已读 · 同步中”。试过还没推出去的（`attempts` 大于 0）可以取消（`client_cancel_outbox([outbox_id])`），消息回到未读；失败的（`receipt` 为 failed）不再重试，再标已读会因回执还在队列里被拒绝，丢弃（同一接口）后才能再标已读。来信另含 `analysis_state`（none、pending、error、ready）、`analysis`、`analysis_error` 和 `prior_risk`。人工模式显示 `analysis_notice`，仍须核对全文。普通消息转到 AI 后标为已读（同群信），只打开文件夹或复制提示不标；接手卡片不算已读、不排回执，由用户点“标为已读”。来信行的 `handoffs` 从早到晚列出转交记录（形状同群信的 `handoffs`，API 给建议的记录 `outcome` 为 `advised`），`handoff_ready` 只看分析：分析好了（或没有 AI、由人审核）就是 true，和读没读、转没转过、回执推没推出去都无关，误标了已读的消息也还能转。卡片行另含 `card`、`card_state`（收到为 pending，在本机打开过 AI、交接单或复制过提示后为 continued，自己发出为 sent，投递进度另看 delivery）及 `chain`。continued 时另有 `continued_at` 和 `continued_by`（最后一次的目标 ID），卡片仍可再接着做。`chain` 从早到晚列出本机可核验的前序卡片 `{id,device,from_ai}`，不含当前卡，遇到缺失或设备不衔接时停止。卡片 ID 为签名信封的 SHA-256。
 
 #### 文件气泡与管理
 

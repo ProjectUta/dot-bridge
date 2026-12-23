@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from swall import backends, settings
 from swall.settings import SCHEMA, value
+from swall.state import write_json
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGES = ROOT / "swall" / "web" / "v2"
@@ -84,7 +85,9 @@ class SchemaTests(unittest.TestCase):
         self.assertIs(value({"tray_enabled": "yes"}, "tray_enabled"), False)     # only true is on
         self.assertIs(value({"drawer_on_top": "no"}, "drawer_on_top"), True)     # only false is off
         self.assertIs(value({"drawer_on_top": False}, "drawer_on_top"), False)
-        self.assertIs(value({"project_instructions": 1}, "project_instructions"), False)
+        self.assertIs(value({"project_instructions": 1}, "project_instructions"), True)     # only false is off
+        self.assertIs(value({"drawer_auto_hide": 0}, "drawer_auto_hide"), True)  # likewise
+        self.assertIs(value({"drawer_auto_hide": False}, "drawer_auto_hide"), False)
         self.assertEqual(value({"reminder_mode": "loud"}, "reminder_mode"), "normal")
         self.assertIsNone(value({"close_action": "minimize"}, "close_action"))
         self.assertIsNone(value({"handoff_target": ""}, "handoff_target"))
@@ -94,6 +97,29 @@ class SchemaTests(unittest.TestCase):
         # A default is a copy: a caller that changes it changes no one else's.
         value({}, "remarks")["x"] = 1
         self.assertEqual(value({}, "remarks"), {})
+
+    def test_the_global_instructions_follow_the_single_switch_until_they_have_a_value_of_their_own(self):
+        # One version had one switch for both, project_instructions: off there is off for both.
+        project, global_ = "project_instructions", "global_instructions"
+        for settings_, expected in (({}, True), ({project: False}, False), ({project: True}, True),
+                                    ({project: False, global_: True}, True), ({project: True, global_: False}, False),
+                                    ({project: False, global_: "no"}, False)):
+            with self.subTest(settings=settings_):
+                self.assertIs(value(settings_, global_), expected)
+        self.assertEqual([key for key, spec in SCHEMA.items() if spec.follows], [global_])
+        # Here each is changed on its own: turning the one off leaves the other as it was, on or off.
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder)
+            for saved, change, both in (({}, False, (False, True)), ({project: False}, True, (True, False)),
+                                        ({project: False, global_: True}, True, (True, True))):
+                with self.subTest(saved=saved, change=change):
+                    write_json(data / "settings.json", saved)
+                    settings.write(data, {project: change})
+                    now = settings.load(data)
+                    self.assertEqual((value(now, project), value(now, global_)), both)
+            write_json(data / "settings.json", {})   # a change of anything else saves neither
+            settings.write(data, {"theme": "dark"})
+            self.assertEqual(settings.load(data), {"theme": "dark"})
 
     def test_the_default_working_folder_is_the_installations_work_folder_until_one_is_saved_or_cleared(self):
         root = Path("install")

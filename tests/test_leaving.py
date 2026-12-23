@@ -1479,19 +1479,19 @@ await window.DotBridgeV2.prepare({device: peer.id, label: peer.name});
 await page.settle();
 let answer, confirmed = 0;
 window.DotBridgeData.devicesConfirm = () => { confirmed += 1; return new Promise(resolve => { answer = resolve; }); };
-const read = async () => { page.fire(button($("chat-feed"), "Mark as read"), "click"); await page.settle(); };
-await read();
+const handOff = async () => { page.fire(button($("chat-feed"), "Hand off to AI…"), "click"); await page.settle(); };
+await handOff();
 assert.equal(open(), 1);
 window.DotBridgeV2.dismiss();
 assert.deepEqual([open(), confirmed], [0, 0]);
-await read();
+await handOff();
 page.fire($("close-chat-btn"), "click");                         // the card's own close button
 assert.deepEqual([open(), confirmed], [0, 0]);
-await read();
+await handOff();
 page.fire(document.querySelector(".device-modal-confirm"), "click");
 window.DotBridgeV2.dismiss();
 assert.deepEqual([open(), confirmed], [1, 1]);                  // under way: it stays until the answer is there
-answer({ok: false, error: "Offline"});
+answer({ok: true, outcome: "folder"});
 await page.settle();
 assert.equal(open(), 0);
 """)

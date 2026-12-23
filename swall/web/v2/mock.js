@@ -1,3 +1,13 @@
+/* DotBridgeData: the pages' one way to the backend, and what answers in its place when a page is opened in a browser
+ * (?preview=1), with sample data. Most of the preview's own parameters are explained where they are read.
+ * ?running= : Claude Code sessions are open in every linked working folder, with the hooks that take handoffs in. The
+ * first is the default; one was opened before the hooks (it cannot be woken), one has no title, one a very long one.
+ * What a letter sent to a session that can be woken meets there:
+ *   quick   it takes the letter within 2 seconds
+ *   busy    it is reached after 1 second and takes the letter after 20
+ *   silent  nothing happens
+ *   closed  it closes after 4 seconds without taking it
+ * With ?handoff=cli as well, one press goes to the default session. */
 (function () {
   "use strict";
 
@@ -18,7 +28,7 @@
   // What the preview takes for a setting that is not saved: the defaults of swall/settings.py (tests.test_settings
   // checks they are the same, and the two lists above too).
   var SETTING_DEFAULTS = {"theme": "system", "reminder_mode": "normal", "hotkey": "Alt+Z", "tray_enabled": false,
-                          "close_action": null, "drawer_on_top": true};
+                          "close_action": null, "drawer_on_top": true, "drawer_auto_hide": true};
   var MOD_ORDER = ["Ctrl", "Alt", "Shift"];
   var MOD_ALIASES = {
     ctrl: "Ctrl",
@@ -844,6 +854,7 @@
       tray_enabled: Boolean(readStorage(TRAY_KEY, SETTING_DEFAULTS.tray_enabled)),
       close_action: readStorage(CLOSE_KEY, SETTING_DEFAULTS.close_action),
       drawer_on_top: SETTING_DEFAULTS.drawer_on_top,
+      drawer_auto_hide: SETTING_DEFAULTS.drawer_auto_hide,
       drawer_open: true,
       chat_open: getQueryParam("chat_open") !== "0",
       // syncMockCounts() (second half of this file) writes the status line before every fetch.
@@ -1746,6 +1757,11 @@
     if (handoffPreset === "unlinked") mockState.groups.forEach(function (g) { g.workdir = null; });
   }
 
+  // ?running= (see the head of this file): what a session does with a letter sent to it.
+  var runningPreset = nativeCard ? null : getQueryParam("running");
+  if (["quick", "busy", "silent", "closed"].indexOf(runningPreset) === -1) runningPreset = null;
+  if (runningPreset) mockState.groups.forEach(function (g) { g.running_hooks = Boolean(g.workdir); });
+
   if (setupMock && setupMock.preset === "skip") {
     Object.values(mockState.messagesByGroup).forEach(function (messages) {
       messages.forEach(function (m) {
@@ -2221,7 +2237,7 @@
     "codex-cli": "Codex CLI", "agy-cli": "Antigravity CLI" };
   var HANDOFF_APP_FOLDER = { claude: "unverified", codex: "yes", agy: "no" };
   // Targets that can also go to a session already running in the working folder (swall/handoff.py RUNNING).
-  var HANDOFF_RUNNING = ["claude-cli"];
+  var HANDOFF_RUNNING = ["claude", "claude-cli"];
   var mockHandoffPreviews = {};
   var mockHandoffCounter = 0;
   var mockDeviceFolder = null;
@@ -2285,6 +2301,59 @@
       return { outcome: "failed", code: "open_failed", error: previewText("preview.handoff_open_failed") };
     }
     return { outcome: option.kind === "cli" ? "started" : "prefilled" };
+  }
+
+  // The sessions recorded in a group's working folder, as handoff_sessions lists them: the default first, then the most
+  // recently active. Without ?running= there is one.
+  /* i18n-exempt-begin: preview user content (titles of AI sessions) */
+  var MOCK_SESSIONS = [
+    { title: "整理春季水位记录", ago: 300, can_wake: true, open: true },
+    { title: "把北岸、东岸和芦苇样点的观测脚本合并成一个命令行工具，补上单位换算、断网重试与逐日汇总", ago: 1500,
+      can_wake: true, open: true },
+    { title: null, ago: 4000, can_wake: true, open: true },
+    { title: "核对栈道里程", ago: 7200, can_wake: false, open: null }
+  ];
+  /* i18n-exempt-end */
+  var mockSince = Date.now() / 1000;
+  var mockClosedSessions = {};
+  function mockSessions(group) {
+    var groupObj = findMockGroup(group);
+    if (!groupObj || !groupObj.workdir) return [];
+    var at = mockState.groups.indexOf(groupObj);
+    var rows = (runningPreset ? MOCK_SESSIONS : [{ title: null, ago: 300, can_wake: true, open: true }]).map(function (s, i) {
+      return { id: ("0123456789abcdef0123" + (100 * at + i + 1000)).slice(0, 24), short: "1a2b" + (100 * at + i + 1000),
+        title: s.title, folder: groupObj.workdir, group: group, tool: "claude-code", source: "startup",
+        started_at: mockSince - s.ago - 5100, last_active: mockSince - s.ago, can_wake: s.can_wake, open: s.open,
+        default: false };
+    }).filter(function (s) { return !mockClosedSessions[s.id]; });
+    var usual = rows.filter(function (s) { return s.open && s.can_wake; })[0] || rows.filter(function (s) { return s.open; })[0];
+    if (usual) usual.default = true;
+    return rows;
+  }
+
+  // What becomes of a letter sent to a session (?running=): its record changes, and the page is told to fetch it again
+  // as the app would tell it. One that went elsewhere meanwhile is not waited for any more.
+  function mockSessionMeets(record, group, filename, session) {
+    function after(seconds, change) {
+      setTimeout(function () {
+        if (record.outcome !== "queued_for_session") return;
+        change(Date.now() / 1000);
+        if (window.DotBridgeV2 && window.DotBridgeV2.refresh) window.DotBridgeV2.refresh();
+      }, seconds * 1000);
+    }
+    if (!session) return;
+    if (runningPreset === "closed") {
+      after(4, function () {
+        mockClosedSessions[session.id] = true;
+        Object.assign(record, { outcome: "unclaimed", code: "session_ended" });
+      });
+    } else if (session.can_wake && (runningPreset === "quick" || runningPreset === "busy")) {
+      after(1, function (now) { record.rung_at = now; });
+      after(runningPreset === "quick" ? 2 : 20, function (now) {
+        Object.assign(record, { outcome: "claimed", claimed_at: now });
+        DotBridgeData.clientMarkRead(group, filename);
+      });
+    }
   }
 
   // Whether an AI has got what was handed off: then it is marked as read (not for the folder or a copied prompt).
@@ -2383,8 +2452,6 @@
   var deviceMembers = deviceMode === "active" || deviceMode === "alarm" ? [desk, laptop] : [desk];
   var deviceRequests = [deviceRequest];
   var deviceReceipt = null;
-  // Whether a message marked as read could be handed off before: it can again once its receipt is taken back.
-  var deviceHandoffBefore = {};
   var previewCounter = 0;
   var deviceLetters = [
     {from: laptop.id, to: desk.id, id: "a".repeat(64), seq: 1, at: "2026-01-02T12:00:00Z",
@@ -2469,17 +2536,17 @@
   }
 
   // What the preview has written: the session hook of the sample folder; CLAUDE.local.md and the global files only
-  // while their settings are on (both off until turned on, as the backend has them).
+  // while their settings are on (both on until turned off, as the backend has them).
   var MOCK_GLOBAL_FILES = ["/demo/.claude/CLAUDE.md", "/demo/.codex/AGENTS.md", "/demo/.gemini/GEMINI.md"];
   function instructionFiles() {
     var paths = ["/demo/project/.claude/settings.local.json"];
-    if (setupMock.project_instructions === true) paths.push("/demo/project/CLAUDE.local.md");
-    if (setupMock.global_instructions === true) paths = paths.concat(MOCK_GLOBAL_FILES);
+    if (setupMock.project_instructions !== false) paths.push("/demo/project/CLAUDE.local.md");
+    if (setupMock.global_instructions !== false) paths = paths.concat(MOCK_GLOBAL_FILES);
     return paths.sort();
   }
 
   function mockGlobalPreview() {
-    return { files: MOCK_GLOBAL_FILES.slice(), missing: [], confirm: "mock-confirm",
+    return { files: MOCK_GLOBAL_FILES.slice(), in_git: [], linked: [], missing: [], confirm: "mock-confirm",
       body: "<!-- BEGIN Dot Bridge -->\n" + previewText("preview.global_rules_sample") + "\n<!-- END Dot Bridge -->\n" };
   }
 
@@ -2507,21 +2574,12 @@
       }).sort(function (a, b) { return (b.last_at || "").localeCompare(a.last_at || "") || a.name.localeCompare(b.name); })};
   }
 
-  // As the backend: the receipt waits its undo window (cancelOutbox until then), then it is read; it goes again only
-  // when it was handed off before (a card always can).
-  function queueReceipt(item) {
-    deviceHandoffBefore[item.id] = item.handoff_ready;
-    Object.assign(item, { receipt: "pending", outbox_id: "device-read-" + item.id.slice(0, 16),
-      undo_until: Date.now() / 1000 + 10, attempts: 0,
-      handoff_ready: Boolean(item.handoff_ready && (item.card || (item.handoffs || []).length)) });
-  }
-
   function deviceWrite(start, action, values, hash, confirmed, confirm) {
     var method = "client_devices_" + (start ? "start_" : "") + (confirm ? "confirm" : "preview");
     if (isPywebviewPresent()) return callApi(method, confirm ? [action, values, hash, confirmed] : [action, values]);
     var initial = ["enable", "join", "reset"].includes(action);
     if (!initial && (start || deviceMode !== "active" ||
-        !["approve", "reject", "rename", "remove", "send", "read", "handoff"].includes(action)))
+        !["approve", "reject", "rename", "remove", "send", "handoff"].includes(action)))
       return Promise.resolve({ok: false, error: previewText("preview.device_action_invalid")});
     var item = deviceLetters.find(function (r) { return r.id === values.id; });
     var member = deviceMembers.find(function (m) { return m.id === values.id; });
@@ -2574,7 +2632,6 @@
     if (action === "approve" && request) deviceMembers.push(request);
     if (["approve", "reject"].includes(action))
       deviceRequests = deviceRequests.filter(function (m) { return m !== request; });
-    if (action === "read" && item) queueReceipt(item);
     if (action === "send") deviceLetters.push(Object.assign({}, envelope, {id: hash, seq: deviceLetters.length + 1,
       from: laptop.id, at: new Date().toISOString(), delivery: "pending", read: false}));
     if (action === "handoff") {
@@ -2586,13 +2643,12 @@
           target: chosen.id, label: chosen.label, mode: chosen.modes[0], outcome: handed.outcome,
           code: handed.code || null, note: handed.outcome !== "failed" }]);
       }
-      var receipted = Boolean(item && mockAiGotIt(handed.outcome) && !item.read && !item.receipt);
-      if (receipted) queueReceipt(item);
+      var receipted = Boolean(item && mockAiGotIt(handed.outcome) && !item.read);
+      if (receipted) item.read = true;
       return Promise.resolve(Object.assign({ok: handed.outcome !== "failed", queued: false, groups: [],
         launched: mockAiGotIt(handed.outcome), read: receipted}, handed));
     }
-    if (["read", "send"].includes(action))
-      return Promise.resolve({ok: true, queued: true, launched: false});
+    if (action === "send") return Promise.resolve({ok: true, queued: true, launched: false});
     return Promise.resolve(deviceStatus());
   }
 
@@ -2923,6 +2979,14 @@
       files.forEach(function (f) { f.state = "cloud_deleted"; });
       return Promise.resolve({ok: true});
     },
+    // Read at once: the backend's receipt goes out at once, in the preview it has.
+    devicesMarkRead: function (id) {
+      if (isPywebviewPresent()) return callApi("client_devices_mark_read", [id]);
+      var item = deviceLetters.find(function (r) { return r.id === id && r.to === laptop.id && !r.read; });
+      if (deviceMode !== "active" || !item) return Promise.resolve({ok: false, error: previewText("preview.device_message_changed")});
+      item.read = true;
+      return Promise.resolve({ok: true, queued: true, launched: false});
+    },
     devicesSend: function (values) {
       if (isPywebviewPresent()) return callApi("client_devices_send", [values]);
       if (!mockDeviceTarget(values.to) || values.me !== laptop.id || values.tail !== deviceTail ||
@@ -2963,12 +3027,6 @@
     devicesMessages: function (peer, project) {
       if (isPywebviewPresent()) return callApi("client_devices_messages", [peer, project || "all"]);
       if (deviceMode !== "active") return Promise.resolve({ok: false, error: previewText("transfer.disabled")});
-      deviceLetters.forEach(function (r) {   // its undo window over: the receipt has gone out
-        if (r.receipt === "pending" && !(r.undo_until > Date.now() / 1000)) {
-          r.read = true;
-          ["receipt", "outbox_id", "undo_until", "attempts"].forEach(function (k) { delete r[k]; });
-        }
-      });
       return Promise.resolve({ok: true, messages: deviceLetters.filter(function (r) {
         if (!thread(r, peer)) return false;
         if (!project || project === "all") return true;
@@ -3300,12 +3358,6 @@
         return Promise.resolve({ ok: false, error: previewText("preview.no_groups") });
       }
       var msgs = (mockState.messagesByGroup[groupObj.group] || []).map(function (m) {
-        if (m.read_pending && m.undo_until && m.undo_until <= Date.now() / 1000) {
-          // Its undo window is over: pushed, as far as the preview goes.
-          m.read_pending = false;
-          delete m.outbox_id;
-          delete m.undo_until;
-        }
         var copy = clone(m);
         copy.label = groupObj.label || groupObj.group;
         copy.display_name = mockDisplayName(copy.sender, groupObj.group);
@@ -3606,47 +3658,14 @@
     },
 
     retryOutbox: function (id) { return callApi("client_retry_outbox", [id]); },
-    // Take back read receipts (or letters) that have not gone out: in the preview, a read in its undo window.
+    // Take back letters or read receipts that have not gone out: in the preview nothing waits, all have.
     cancelOutbox: function (ids) {
       if (isPywebviewPresent()) return callApi("client_cancel_outbox", [ids]);
       if (!Array.isArray(ids) || !ids.length) {
         return Promise.resolve({ ok: false, error: previewText("preview.invalid_args") });
       }
-      var groups = [];
-      var results = ids.map(function (id) {
-        var receipt = deviceLetters.find(function (r) { return r.outbox_id === id; });
-        if (receipt) {   // a device message's read receipt: unread again (device_mail.cancel), it names no group
-          if (!(receipt.undo_until > Date.now() / 1000)) return { id: id, outcome: "gone", kind: "device" };
-          ["receipt", "outbox_id", "undo_until", "attempts"].forEach(function (k) { delete receipt[k]; });
-          receipt.handoff_ready = receipt.id in deviceHandoffBefore ? deviceHandoffBefore[receipt.id]
-            : receipt.analysis_state === "ready";   // as before it was marked as read
-          delete deviceHandoffBefore[receipt.id];
-          return { id: id, outcome: "cancelled", kind: "device", message: receipt.id };
-        }
-        var found = null;
-        Object.keys(mockState.messagesByGroup).forEach(function (group) {
-          (mockState.messagesByGroup[group] || []).forEach(function (m) {
-            if (m.outbox_id === id) found = { group: group, msg: m };
-          });
-        });
-        if (!found) return { id: id, outcome: "gone" };
-        var m = found.msg;
-        if (!(m.undo_until > Date.now() / 1000) && !m.attempts) {
-          return { id: id, outcome: "already_delivered", group: found.group, filename: m.filename, kind: "read" };
-        }
-        m.read_pending = false;
-        m.unread = true;
-        m.pending = Boolean(m.queue_key);
-        m.read_by_me = false;
-        m.read_by = (m.read_by || []).filter(function (who) { return who !== mockState.me; });
-        delete m.outbox_id;
-        delete m.undo_until;
-        delete m.attempts;
-        if (groups.indexOf(found.group) === -1) groups.push(found.group);
-        return { id: id, outcome: "cancelled", group: found.group, filename: m.filename, kind: "read" };
-      });
-      syncMockCounts();
-      return Promise.resolve({ ok: true, results: results, groups: groups });
+      return Promise.resolve({ ok: true, groups: [],
+                               results: ids.map(function (id) { return { id: id, outcome: "gone" }; }) });
     },
     outboxDraft: function (id) { return callApi("client_outbox_draft", [id]); },
 
@@ -3714,19 +3733,14 @@
         return Promise.resolve({ ok: true, local: true, groups: [group] });
       }
       if (!msg || !msg.unread) return Promise.resolve({ ok: false, error: previewText("preview.unread_letter_missing") });
-      // As the backend: read at once on the card, pushed after the undo window (cancelOutbox until then).
-      var undoUntil = Date.now() / 1000 + 10;
       msg.pending = false;
       msg.unread = false;
       msg.read_by_me = true;
-      msg.read_pending = true;
-      msg.undo_until = undoUntil;
-      msg.outbox_id = "mock-read-" + filename;
       if (msg.read_by.indexOf(mockState.me) === -1) msg.read_by.push(mockState.me);
       syncMockCounts();
       // No "queued" (as markRead): the preview pushes no refresh, the page fetches the card again itself.
-      return Promise.resolve({ ok: true, groups: [group], undo_until: undoUntil, archives: Boolean(msg.archives),
-                               tasks: [{ id: msg.outbox_id, group: group, filename: filename, kind: "read", undo_until: undoUntil }] });
+      return Promise.resolve({ ok: true, groups: [group], archives: Boolean(msg.archives),
+                               tasks: [{ id: "mock-read-" + filename, group: group, filename: filename, kind: "read" }] });
     },
 
     markRead: function (queueKey) {
@@ -3743,8 +3757,7 @@
       }
       return DotBridgeData.clientMarkRead(msg.group, msg.filename).then(function (result) {
         // No "queued": the preview has no backend to push a refresh, so the page fetches the card again itself.
-        return result.ok ? { ok: true, message: previewText("preview.read_pushed"), tasks: result.tasks,
-                             undo_until: result.undo_until } : result;
+        return result.ok ? { ok: true, message: previewText("preview.read_pushed"), tasks: result.tasks } : result;
       });
     },
 
@@ -3783,19 +3796,23 @@
       });
       var token = "mock-handoff-" + (++mockHandoffCounter);
       mockHandoffPreviews[token] = refs;
-      // One Claude Code session recorded in each linked working folder (handoff_preview's sessions: listed whether
-      // or not the hooks for running sessions are on there now).
-      var now = Date.now() / 1000;
-      var sessions = groups.filter(function (g) { return g.workspace_state === "linked"; }).map(function (g, i) {
-        return { id: ("0123456789abcdef0123456" + i).slice(0, 24), short: "1a2b3c4" + i, started_at: now - 5400,
-          source: "startup", title: null, last_active: now - 300, group: g.group, tool: "claude-code",
-          folder: g.workspace };
-      });
+      // Listed whether or not the hooks for running sessions are on there now.
+      var sessions = groups.reduce(function (rows, g) { return rows.concat(mockSessions(g.group)); }, []);
       return Promise.resolve(clone({ ok: true, token: token, letters: letters, groups: groups,
         targets: mockDrawerTargets(), sessions: sessions, clipboard: mockClipboardParts(groups), blocked: blocked }));
     },
 
-    // repo: only that repository's letters, copied (one of the preview's clipboard rows).
+    // The sessions open in a group's working folder (C1 rows, the default first); none where its hooks are off.
+    handoffSessions: function (group) {
+      if (isPywebviewPresent()) return callApi("handoff_sessions", [group]);
+      var groupObj = findMockGroup(group);
+      var on = Boolean(groupObj && groupObj.workdir && groupObj.session_hooks !== false && groupObj.running_hooks === true);
+      return Promise.resolve(clone({ ok: true, running_hooks: on, sessions: on ? mockSessions(group) : [] }));
+    },
+
+    // mode "new" or "running" (session: which one; none, the next to speak there); without a mode each group goes to
+    // its default session, or to a new one. repo: only that repository's letters, copied (one of the preview's
+    // clipboard rows).
     handoffConfirm: function (token, target, mode, session, repo) {
       if (isPywebviewPresent()) {
         var args = [token, target];
@@ -3813,7 +3830,7 @@
       if (!option) {
         return Promise.resolve({ ok: false, code: "target_missing", error: previewText("preview.handoff_target_unavailable") });
       }
-      var running = mode === "running" && option.modes.indexOf("running") !== -1;
+      var canRun = option.modes.indexOf("running") !== -1;
       return DotBridgeData.handoffPreview(refs).then(function (preview) {
         var parts = target === "clipboard" ? preview.clipboard : [];
         var part = parts.filter(function (row) { return repo ? row.repo === repo : parts.length === 1; })[0];
@@ -3824,17 +3841,32 @@
         var results = [];
         var now = Date.now() / 1000;
         preview.groups.forEach(function (g) {
-          var outcome = mockHandoffOutcome(option, g.workspace, running ? "running" : null, g.running_hooks);
+          var into = preview.sessions.filter(function (s) {
+            return canRun && g.running_hooks && s.group === g.group && (mode === "running" ? s.id === session : !mode && s.default);
+          })[0] || null;
+          var way = canRun && (mode === "running" || into) ? "running" : option.modes[0];
+          var said = into ? { short: into.short, title: into.title } : null;
+          var outcome = mockHandoffOutcome(option, g.workspace, way, g.running_hooks);
           preview.letters.filter(function (l) { return l.group === g.group; }).forEach(function (l) {
             var msg = (mockState.messagesByGroup[l.group] || []).find(function (m) { return m.filename === l.filename; });
-            msg.handoffs = (msg.handoffs || []).concat([{ id: "rec-" + (++mockHandoffCounter), at: now, target: target,
-              label: option.label, mode: running ? "running" : option.modes[0], outcome: outcome.outcome,
-              code: outcome.code || null, claimed_at: null, note: outcome.outcome !== "failed" }]);
-            results.push(Object.assign({ group: l.group, filename: l.filename, blob: null }, outcome));
+            var record = { id: "rec-" + (++mockHandoffCounter), at: now, target: target,
+              label: option.label, mode: way, outcome: outcome.outcome,
+              code: outcome.code || null, claimed_at: null, session: said, can_wake: into ? into.can_wake : null,
+              rung_at: null, note: outcome.outcome !== "failed" };
+            if (outcome.outcome !== "failed") {
+              (msg.handoffs || []).forEach(function (r) {   // it waits for no other session any more
+                if (r.outcome === "queued_for_session") Object.assign(r, { outcome: "unclaimed", code: "withdrawn" });
+              });
+            }
+            msg.handoffs = (msg.handoffs || []).concat([record]);
+            if (outcome.outcome === "queued_for_session") mockSessionMeets(record, l.group, l.filename, into);
+            results.push(Object.assign({ group: l.group, filename: l.filename, blob: null, mode: way, session: said }, outcome));
           });
         });
         var ok = results.some(function (r) { return r.outcome !== "failed"; });
-        var result = { ok: ok, target: { id: target, label: option.label }, mode: running ? "running" : option.modes[0],
+        var ways = results.map(function (r) { return r.mode; });
+        var result = { ok: ok, target: { id: target, label: option.label },
+          mode: ways.every(function (way) { return way === ways[0]; }) ? ways[0] : null,
           results: results,
           blocked: preview.blocked, groups: preview.groups.map(function (g) { return g.group; }) };
         if (preview.groups.length === 1) {
@@ -3971,6 +4003,22 @@
         return callApi("client_drawer_on_top", []);
       }
       return Promise.resolve({ ok: true, on_top: mockState.drawer_on_top !== false });
+    },
+
+    // Whether a docked sidebar tucks itself away at the edge once the pointer has left it (on unless switched off).
+    drawerAutoHide: function () {
+      if (isPywebviewPresent()) {
+        return callApi("client_drawer_auto_hide", []);
+      }
+      return Promise.resolve({ ok: true, auto_hide: mockState.drawer_auto_hide });
+    },
+
+    setDrawerAutoHide: function (autoHide) {
+      if (isPywebviewPresent()) {
+        return callApi("set_drawer_auto_hide", [autoHide]);
+      }
+      mockState.drawer_auto_hide = autoHide;
+      return Promise.resolve({ ok: true, auto_hide: autoHide });
     },
 
     // What keeps a docked sidebar out while the pointer is away, all of it (reasons) for the page loaded at
@@ -5534,8 +5582,8 @@
         handoff_targets: handoffPreset in HANDOFF_PREVIEW ? mockDrawerTargets()
           : mockTargetView(setupMock.handoff_options, setupMock.handoff_target, setupMock.backend),
         default_workdir: setupMock.default_workdir, code: "ok",
-        project_instructions: setupMock.project_instructions === true,
-        global_instructions: setupMock.global_instructions === true,
+        project_instructions: setupMock.project_instructions !== false,
+        global_instructions: setupMock.global_instructions !== false,
         global_instructions_preview: mockGlobalPreview(),
         project_instructions_status: DotBridgeI18n.message("transfer", "project_rules", null, setupMock.language),
         project_instructions_files: instructionFiles(),

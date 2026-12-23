@@ -760,7 +760,7 @@ def register_clone(config_path, store, entry, git, folder, *, created_sha=None, 
         writes[config_path] = config
         _publish(store, writes, files)
         undo.pop_all()
-        # CLAUDE.local.md in the new working folder, when the user has turned it on; the sections say the new group.
+        # CLAUDE.local.md in the new working folder, unless turned off; the sections say the new group.
         hooks.reconcile(root, config, store.data, add=[folder] if folder else ())
     return "hooks" if written else True
 
@@ -793,23 +793,16 @@ def set_group_label(config_path, store, key, label):
         return dict(ok=True, group=group_key(entry), label=group_label(entry, groupinfo.of(state, group_key(entry))))
 
 
-def apply_project_settings(config_path, config, store, *, folders=False, globals_=False):
+def apply_project_settings(config_path, config, store, *, turned_on=()):
     """After the user changed project_instructions or global_instructions in the settings: CLAUDE.local.md in the
-    working folders and the sections in the global AI files as they say now (hooks.reconcile). folders: turned on
-    just now, so every linked working folder (and each folder a device card was continued in) gets it; globals_:
-    turned on just now, after the window showed which files get what. The session hooks are not this setting's: they
-    are each working folder's own tick."""
-    from .state import read_json
+    working folders and the sections in the global AI files as they say now (hooks.reconcile). turned_on: those of the
+    two turned on just now (the global one after the window showed which files get what), so also where the user had
+    taken the section out by hand. The session hooks are not this setting's: they are each working folder's own
+    tick."""
     with FileLock(store.data / "scan.lock"), _mutex(store.data / ".settings.guard"):
         if config_path.is_file():
             config = _read_config(config_path)
-        root = locations.root_of_config(config_path)
-        add = []
-        if folders:
-            add = [_configured(entry["workdir"]) for entry in config["repos"] if entry.get("workdir")]
-            add += [Path(f) for f in (read_json(store.path, {}) or {}).get("card_workspaces", {}).values()
-                    if isinstance(f, str) and f]
-        return hooks.reconcile(root, config, store.data, add=add, add_globals=globals_)
+        return hooks.reconcile(locations.root_of_config(config_path), config, store.data, turned_on=turned_on)
 
 
 def link_workdir(config_path, store, key, workdir, *, session_hooks=None, running_hooks=None):
@@ -863,7 +856,7 @@ def link_workdir(config_path, store, key, workdir, *, session_hooks=None, runnin
         entry["workdir"] = str(folder) if folder else None
         write_json(config_path, config)
         undo.pop_all()
-        # CLAUDE.local.md: a new folder gets it when the user has turned it on; the old one loses it.
+        # CLAUDE.local.md: a new folder gets it unless the user has turned it off; the old one loses it.
         hooks.reconcile(root, config, store.data, add=[folder] if folder and not same else ())
         status = i18n.t("project_linked" if folder else "workdir_unlinked", i18n.current(store.data))
         result = dict(ok=True, status=status, key=key, workdir=entry["workdir"], project_folder=project_folder(entry),

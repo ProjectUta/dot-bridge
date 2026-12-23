@@ -323,14 +323,16 @@ async function main() {
         "the dialog lists what this device has, then the file and the clipboard", ids);
   check(one.toast.includes("已在 Codex 里填好"), "the toast says it was only filled in", one.toast);
   check(one.record.startsWith("已转给 Codex"), "the card says where it went", one.record);
-  // The AI has got it, so it is read: taken back, it waits again, with its record.
-  await takeBack(first, "read-by-handoff-1");
+  // The AI has got it, so it is read: its receipt given up, it waits again, with its record.
+  await readAtOnce(first, "read-by-handoff-1");
+  await giveUp(first);
 
   // A default from the button's menu, saved without a word; then one press goes there.
   await pickFromMenu(first, "Claude Code CLI");
   const again = await goStraight(first, "Claude Code CLI");
   check(again.toast.includes("已在新终端里启动"), "the CLI started", again.toast);
-  await takeBack(first, "read-by-handoff-2");
+  await readAtOnce(first, "read-by-handoff-2");
+  await giveUp(first);
 
   await evaluate(`[...__h.card(${JSON.stringify(first)}).querySelectorAll(".msg-handoff-note")][0].click()`);
   await sleep(500);
@@ -353,8 +355,8 @@ async function main() {
   const copied = await handOff(third, "clipboard", "复制交接提示", { button: null, record: "已复制交接提示", expectLast: "codex" });
   check(copied.toast.includes("交接提示已复制"), "the prompt was copied", copied.toast);
 
-  await markReadAndUndo(first);
   await pushUnreadHereAndReadAgain(second);
+  await markReadAndGiveUp(first);
   await ignoreAndBack(first);
   await newAgain(first);
   log("done");
@@ -379,29 +381,29 @@ async function handToSession(name) {
   await evaluate(`(() => { const s = ${mode}; s.value = "running"; s.dispatchEvent(new Event("change", {bubbles: true})); })()`);
   await until(`Boolean(${modal}.querySelector(".handoff-hooks-row input"))`, "the reminder's tick");
   check(await evaluate(`${modal}.querySelector(".device-modal-confirm").disabled`), "no running session without the reminder");
-  check((await evaluate(`${modal}.querySelector(".handoff-running").textContent`)).includes("会话空闲时不会自己醒来"),
-        "the dialog says an idle session does not wake up");
+  check((await evaluate(`${modal}.querySelector(".handoff-running").textContent`)).includes("空闲的会话会自己醒来读信"),
+        "the dialog says an idle session wakes up");
   await shot(name.replace(/\W/g, "_") + "-4-running-tick");
   await evaluate(`${modal}.querySelector(".handoff-hooks-row input").click()`);
   await until(`${modal}.querySelector(".handoff-hooks-row input").checked && !${modal}.querySelector(".device-modal-confirm").disabled`,
               "the reminder on and the confirm button");
   const sessions = await evaluate(`[...${modal}.querySelector(".handoff-session-row select").options].map(o => [o.value, o.textContent])`);
-  check(sessions.length === 2 && sessions[0][0] === "" && sessions[0][1] === "下一个在这个文件夹里发话的会话"
-        && /^会话 c0ffee00 · /.test(sessions[1][1]), "the next session to speak, then the one recorded there", sessions);
-  await evaluate(`(() => { const s = ${modal}.querySelector(".handoff-session-row select"); s.value = ${JSON.stringify(sessions[1][0])};
+  check(sessions.length === 2 && sessions[1][0] === "" && sessions[1][1] === "下一个在这个文件夹里发话的会话"
+        && /^会话 c0ffee00 · /.test(sessions[0][1]), "the one recorded there, then the next session to speak", sessions);
+  await evaluate(`(() => { const s = ${modal}.querySelector(".handoff-session-row select"); s.value = ${JSON.stringify(sessions[0][0])};
     s.dispatchEvent(new Event("change", {bubbles: true})); })()`);
   await shot(name.replace(/\W/g, "_") + "-5-running-session");
   await clearToast();
   await evaluate(`${modal}.querySelector(".device-modal-confirm").click()`);
   await until("!__h.modal()", "the dialog to close");
   const toast = await shownToast();
-  check(toast.includes("已交给正在运行的会话"), "the toast says it waits for the session", toast);
+  check(toast.includes("已送进会话「c0ffee00」"), "the toast says which session it went to", toast);
   const record = `(() => { const r = __h.card(${card}) && __h.card(${card}).querySelector(".msg-handoff-text"); return r ? r.textContent : ""; })()`;
-  await until(`${record}.startsWith("已交给正在运行的会话，等它下一次发话")`, "the card waiting for the session");
+  await until(`${record}.startsWith("等会话「c0ffee00」来取")`, "the card waiting for the session");
   const took = await api("test_prompt");
-  check(took.ok && took.said.includes("[Dot Bridge] 新交接单：请读 "), "the session took it on its prompt", took);
+  check(took.ok && took.said.includes("把一封群友的信交给你。请读交接单 "), "the session took it on its prompt", took);
   await pushed();
-  const claimed = await until(`${record}.startsWith("已被会话领取（不一定是你发的那一句）") && ${record}`, "the card: picked up by a session");
+  const claimed = await until(`${record}.startsWith("已被会话「c0ffee00」领取") && ${record}`, "the card: picked up by a session");
   await shot(name.replace(/\W/g, "_") + "-6-claimed");
   log("handed to a running session", { name, sessions, toast, claimed, said: took.said });
 }
@@ -422,44 +424,60 @@ async function pushed() {
   await evaluate("window.DotBridgeV2.refresh()");
 }
 
-// Marked as read, it says so with Undo and a countdown; taken back, it waits again and nothing went out.
-async function markReadAndUndo(name) {
+// Marked as read by its button; given up before it went out, it waits again.
+async function markReadAndGiveUp(name) {
   await openLetter(name);
   const hint = await evaluate(`__h.text(".msg-card .msg-record-status")`);
   check(hint && hint.includes("归档"), "the last reader is told beforehand that it is archived", hint);
+  const before = await places(name);
+  await clearToast();
   await clickAction(name, "标为已读");
   await pushed();
-  const undo = await takeBack(name, "remedy-1-undo");
-  log("read, then undone", { name, undo });
+  await readAtOnce(name, "remedy-1-read");
+  const after = await places(name);
+  check(after === before, "no button of the card moved", { before, after });
+  check((await evaluate(`document.getElementById("toast").textContent`)) === "", "the card says it, no toast");
+  const stuck = await giveUp(name);
+  log("read, then given up offline", { name, stuck });
 }
 
-// Marked as read, by its button or because an AI got it: Undo counts down where Mark as read is (after the text,
-// kept at the feed's edge), and only there: the title row already says what it will once the window is over. Taken
-// back, the letter waits again.
-async function takeBack(name, picture) {
-  const slot = `__h.card(${JSON.stringify(name)}).querySelector(".msg-actions [data-undo-until]")`;
-  const undo = await until(`(() => { const b = ${slot}; return b && b.textContent; })()`, "Undo where Mark as read was");
-  check(/^已读 · 撤销（\d+ 秒）$/.test(undo), "Undo counts down", undo);
-  check(await evaluate(`${actionButtons(name)}[0] === ${slot}`), "in the place of Mark as read");
-  const title = await evaluate(meta(name));
-  const inTitle = `__h.card(${JSON.stringify(name)}).querySelector(".msg-meta [data-undo-until]")`;
-  check(title.includes("已读 · 同步中") && !(await evaluate(`Boolean(${inTitle})`)),
-        "the title row says Syncing, with no second countdown", title);
+// Marked as read, by its button or because an AI got it: at once. Mark as read is grey where it was (after the text,
+// kept at the feed's edge), the title row says Syncing, and nothing counts down or asks whether to undo it.
+async function readAtOnce(name, picture) {
+  const slot = `${actionButtons(name)}[0]`;
+  await until(`${meta(name)}.includes("已读 · 同步中")`, "read, its receipt on its way");
+  check(await evaluate(`${slot}.textContent.trim() === "标为已读" && ${slot}.disabled`), "Mark as read is grey in its place");
+  const undo = await evaluate(`[...document.querySelectorAll(".msg-card button, #toast button, [data-undo-until]")]
+    .map(b => b.textContent.trim()).filter(t => t.includes("撤销"))`);
+  check(!undo.length, "nothing to undo", undo);
   await shot(picture);
-  await evaluate(`${slot}.click()`);
-  await until(`!__h.card(${JSON.stringify(name)}).querySelector("[data-undo-until]") && ${meta(name)}.includes("待审")`,
-              "the letter waiting again");
-  check(await evaluate(`${actionButtons(name)}[0].textContent.trim() === "标为已读"`), "Mark as read back in its place");
-  return undo;
 }
 
-// Read since the session picked it up, and pushed (the driver lets the undo window pass), unread here: a full scan
-// keeps it, and read here again it pushes nothing.
+// Tried without a network (the driver), the receipt has not gone out: the open card says why, and Cancel there gives it
+// up. The letter waits again.
+async function giveUp(name) {
+  const tried = await api("test_offline");
+  check(tried.ok && tried.outbox.length === 1 && tried.outbox[0][0] === "pending", "the receipt was tried and stays", tried);
+  await pushed();
+  const line = `__h.card(${JSON.stringify(name)}).querySelector(".msg-record-status")`;
+  const cancel = `[...${line}.querySelectorAll(".msg-record-link")].find(b => b.textContent.trim() === "取消")`;
+  await until(`Boolean(${cancel})`, "Cancel on the open card");
+  const stuck = await evaluate(`${line}.textContent`);
+  check(stuck.includes("offline"), "the card says why it has not gone out", stuck);
+  await evaluate(`${cancel}.click()`);
+  await until(`${meta(name)}.includes("待审")`, "the letter waiting again");
+  check(await evaluate(`(() => { const b = ${actionButtons(name)}[0]; return b.textContent.trim() === "标为已读" && !b.disabled; })()`),
+        "Mark as read back in its place");
+  return stuck;
+}
+
+// Read since the session picked it up, and pushed (the driver), unread here: a full scan keeps it, and read here again
+// it pushes nothing.
 async function pushUnreadHereAndReadAgain(name) {
   await openLetter(name);
   await until(`${meta(name)}.includes("已读 · 同步中")`, "read, its receipt waiting");
   const delivered = await api("test_push");
-  check(delivered.ok && delivered.changed && !delivered.outbox.length, "the receipt went out once its window was over", delivered);
+  check(delivered.ok && delivered.changed && !delivered.outbox.length, "the receipt went out at once", delivered);
   await reload();
   await openLetter(name);
   await clickAction(name, "标为未读");
@@ -472,8 +490,7 @@ async function pushUnreadHereAndReadAgain(name) {
   await openLetter(name);
   await clickAction(name, "标为已读");
   await until(`!${meta(name)}.includes("本机未读")`, "read here again");
-  check(!(await evaluate(`Boolean(__h.card(${JSON.stringify(name)}).querySelector("[data-undo-until]"))`)),
-        "read here again queues nothing to take back");
+  check(!(await evaluate(meta(name))).includes("同步中"), "read here again queues nothing");
   const again = await api("test_push");
   check(again.ok && !again.changed && again.tip === delivered.tip, "nothing more went out", { delivered, again });
   log("pushed, unread here, read here again", { name, tip: delivered.tip });

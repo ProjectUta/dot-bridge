@@ -42,9 +42,10 @@ from .state import FileLock, LockBusy, _mutex, _plain_directory, queued_reads, r
 
 
 _METHODS = ("get_state", "select", "send", "mark_read", "mark_read_many", "handoff_preview", "handoff_confirm",
-            "client_open_handoff_note", "client_set_device_handoff_folder", "ignore", "open_letter",
+            "handoff_sessions", "client_open_handoff_note", "client_set_device_handoff_folder", "ignore", "open_letter",
             "ack", "close", "get_change", "get_settings", "set_backend", "set_language",
             "client_window_drag", "client_window_moved", "client_drawer_on_top", "set_drawer_on_top",
+            "client_drawer_auto_hide", "set_drawer_auto_hide",
             "client_drawer_minimize", "client_drawer_close", "client_chat_minimize", "client_drawer_hold") + CLIENT_METHODS
 _ICON = Path(__file__).with_name("web") / "app.ico"
 _ICON_DARK = _ICON.with_name("app-dark.ico")  # 深色任务栏用：描边换成浅色，不然看着小一圈
@@ -176,7 +177,8 @@ def _write(method, *, persist=False, windows=False):
             if posted:
                 self._refresh(groups=posted, kinds=["notices"])
         elif result.get("ok"):
-            device_write = method.__name__ in ("client_devices_send", "client_devices_confirm",
+            device_write = method.__name__ in ("client_devices_send", "client_devices_mark_read",
+                                               "client_devices_confirm",
                                                "client_device_card_confirm", "client_device_card_continue",
                                                "client_device_file_action", "client_device_files_delete",
                                                "client_devices_start_confirm", "client_remote_change")
@@ -433,7 +435,9 @@ class Api(ClientApi):
     chat_data = _read(ClientApi.chat_data)
     open_chat = _windows_only(ClientApi.open_chat)
     open_device_chat = _windows_only(ClientApi.open_device_chat)
-    client_chat_focus = _write(ClientApi.client_chat_focus)
+    # No write holds it up: refused while a letter was being handed off, the one opened next was closed again by the
+    # refresh that followed.
+    client_chat_focus = _windows_only(ClientApi.client_chat_focus)
     star_topic = _persist(ClientApi.star_topic)
     client_compose_send = _persist(ClientApi.client_compose_send)
     client_mark_read = _persist(ClientApi.client_mark_read)
@@ -464,7 +468,8 @@ class Api(ClientApi):
         self._drawer_dock = None  # bounds of the display it is docked to; None while it floats
         self._drawer_side = "right"   # the edge of that display it is docked to (the last one while it floats)
         self._drawer_inner = None  # docked, but floating on this display while its side is not an outer edge
-        self._dock = DockState(lambda: self._drawer_dock is not None)   # out, or tucked away at that edge
+        self._drawer_auto_hide = prefs.default("drawer_auto_hide")   # docked, it tucks itself away at that edge
+        self._dock = DockState(lambda: self._drawer_dock is not None and self._drawer_auto_hide)   # out, or tucked away
         self._dock_native = None  # where the pointer is, the tab at the edge (win_dock, mac_dock), once windows exist
         self._dock_wake = Event()
         self._drawer_quiet = False  # the sidebar's next show leaves the keyboard where it is (the pointer brought it)
@@ -758,7 +763,7 @@ class Api(ClientApi):
         return {"ok": True, "message": deliver(self._config, repo, self._store, item, preview, lang=self._lang())}
 
     def _mark_read(self, key):
-        """As client_mark_read: queued with its undo window; one unread here only is read here again (local)."""
+        """As client_mark_read: queued to go out at once; one unread here only is read here again (local)."""
         _string(key, 65536, self._lang())
         if self._store.mark_read_here(key):
             return dict(ok=True, local=True, groups=[json.loads(key)[0]])
@@ -927,13 +932,28 @@ class Api(ClientApi):
         rows = [dict(group=letter["ref"]["group"], filename=letter["ref"]["filename"], source=letter["source"],
                      title=letter_timestamp_and_title(letter["ref"]["filename"])[1] or letter["ref"]["filename"])
                 for letter in letters]
-        # The Claude Code sessions recorded in each group's working folder (not bound to the token: they come and go).
-        sessions = [dict(row, group=g["group"], tool=session_inbox.TOOL, folder=g["workspace"])
-                    for g in groups if g["workspace_state"] == "linked"
-                    for row in handoff.session_view(self._store, g["workspace"])]
+        # The Claude Code sessions in each group's working folder (not bound to the token: they come and go). With the
+        # hooks off they are listed for the dialog's tick; none is the default, as a confirm without a mode has it.
+        sessions = [row for g in groups if g["workspace_state"] == "linked"
+                    for row in handoff.open_sessions(self._store, g["workspace"], group=g["group"],
+                                                     taking=g["running_hooks"])]
         return {"ok": True, "token": token, "letters": rows, "groups": groups, "targets": view,
                 "sessions": sessions, "clipboard": self._clipboard_parts(groups),
                 "blocked": [dict(row["ref"], code=row["code"], error=row["error"]) for row in blocked]}
+
+    @_read
+    def handoff_sessions(self, group):
+        """The Claude Code sessions in a group's working folder that a letter can go to (handoff.open_sessions: the
+        default first), for a menu that waits for the answer: files only, no Git, no network. running_hooks: whether
+        sessions there take handoffs in (the preview's); without, or with no folder linked, none are listed."""
+        _string(group, 256, self._lang())
+        repo = self._repos.get(group)
+        if repo is None:
+            raise ValueError(t("arg_invalid", self._lang()))
+        folder, state = handoff.workspace_view(repo, self._store.data, self._settings())
+        on = state == "linked" and hooks.takes_handoffs(locations.root_of_config(self._group_config_path()), folder)
+        return {"ok": True, "running_hooks": on,
+                "sessions": handoff.open_sessions(self._store, folder, group=group) if on else []}
 
     def _handoff_failure(self, code):
         return {"ok": False, "code": code, "error": t("handoff_failed_" + code, self._lang())}
@@ -946,9 +966,12 @@ class Api(ClientApi):
         be marked stays to review, and its handoff is as good. With the folder opened or the prompt copied, letters
         stay to review too. mode "running" (a target with that mode): each group's handoff file waits for a Claude Code
         session running in its working folder, the next one to take a prompt there, or only the session given (one of
-        preview's sessions, one group only); the letters are marked once it took them (handoff.settle_sessions). repo
-        (target "clipboard" only; needed with letters of several repositories): only this one of preview's clipboard
-        rows goes, and the preview stays good for the others. Returns a HandoffResult."""
+        preview's sessions, one group only), which is woken for it; the letters are marked once it took them
+        (handoff.settle_sessions). No mode, with a target that has "running": each group's goes to the default session
+        in its folder (handoff.open_sessions), or to a new one ("new") where the folder's hooks do not take handoffs in
+        or nobody is there; the rows of results say which. repo (target "clipboard" only; needed with letters of
+        several repositories): only this one of preview's clipboard rows goes, and the preview stays good for the
+        others. Returns a HandoffResult."""
         lang = self._lang()
         _string(token, 64, lang)
         _string(target, 32, lang)
@@ -968,7 +991,8 @@ class Api(ClientApi):
             return self._handoff_failure("target_missing")
         if mode is not None and mode not in option["modes"]:
             raise ValueError(t("arg_invalid", lang))
-        mode = option["modes"][0] if mode is None else mode
+        if mode is None and "running" not in option["modes"]:
+            mode = option["modes"][0]
         if session is not None and (mode != "running" or len(groups) != 1):
             raise ValueError(t("arg_invalid", lang))
         parts = self._clipboard_parts(groups) if target == "clipboard" or repo is not None else []
@@ -984,11 +1008,12 @@ class Api(ClientApi):
         now = time.time()
         folders = {row["group"]: row for row in groups}
         available = self._available_targets()
-        results, records, seen, notes, done, deliveries, opened = [], [], [], {}, [], {}, []
+        results, records, seen, notes, done, opened = [], [], [], {}, [], []
         for group in dict.fromkeys(letter["ref"]["group"] for letter in letters):
             repo = self._repos[group]
             entries = [letter for letter in letters if letter["ref"]["group"] == group]
-            tokens, note, outcome = {}, None, None
+            keys = {entry["key"] for entry in entries}
+            tokens, note, outcome, running, held = {}, None, None, None, []
             try:
                 files = {}
                 for entry in entries:
@@ -1001,37 +1026,50 @@ class Api(ClientApi):
                 else:
                     note = write_merged_handoff(self._store, group, {key: path.read_text(encoding="utf-8")
                                                                      for key, path in files.items()}, lang)
-                if mode == "running":
-                    outcome = self._to_session(folders[group], note, session, deliveries, lang,
-                                               {entry["key"] for entry in entries})
-                elif target != "clipboard":
-                    # Each group's AI works in that group's own folder.
+                if mode in (None, "running"):
+                    outcome, running = self._to_session(folders[group], note, session, mode is None, lang, keys, held)
+                if outcome is None and target != "clipboard":
+                    # Each group's AI works in that group's own folder, and no session there takes these in any more.
+                    held.extend(handoff.hold(self._store, keys))
                     outcome = open_handoff(repo, note, target, config=self._config, data=self._store.data,
                                            workspace=folders[group]["workspace"], available=available)
             except Exception as error:
                 outcome = {"outcome": "failed", "code": "blocked", "error": _write_error(error, lang)}
+            if outcome is not None and outcome["outcome"] == "failed":
+                handoff.release(self._store, held)
+            if running is None and mode == "running":
+                running = dict(session=session)
             notes[group] = note
-            done.append((group, entries, note, tokens, outcome))
+            done.append((group, entries, note, tokens, outcome, running))
         # The clipboard holds one text: one prompt names the handoff file of every group (of one repository), or the
         # last would replace the rest.
-        copied = [note for _, _, note, _, outcome in done if outcome is None]
+        copied = [note for _, _, note, _, outcome, _ in done if outcome is None]
         shared = handoff.copy_prompt(copied, data=self._store.data) if copied else None
-        for group, entries, note, tokens, outcome in done:
+        for group, entries, note, tokens, outcome, running in done:
             outcome = shared if outcome is None else outcome
             workspace = folders[group]["workspace"]
             name = None if note is None else handoff.note_name(self._store, note)
+            went = (mode or "new") if running is None else "running"
             for entry in entries:
-                running = dict(mode=mode, session=session, delivery=deliveries.get(group)) if mode == "running" else {}
-                records.append((entry["key"], handoff.new_record(target, outcome, at=now, workspace=workspace,
-                                                                 note=name, token=tokens.get(entry["key"]), **running)))
-                row = dict(entry["ref"], outcome=outcome["outcome"], read=False)
+                record = handoff.new_record(target, outcome, at=now, workspace=workspace, note=name,
+                                            token=tokens.get(entry["key"]),
+                                            **({} if running is None else dict(running, mode=went)))
+                records.append((entry["key"], record))
+                row = dict(entry["ref"], outcome=outcome["outcome"], read=False, mode=went, session=record.get("to"))
                 row.update((k, outcome[k]) for k in ("code", "error") if outcome.get(k))
                 results.append(row)
                 if (entry["source"] == "pending" or entry.get("again")) and outcome["outcome"] in handoff.OPENED:
                     opened.append((entry["key"], row))
         handoff.add_records(self._store, records, seen=seen)
+        if any(row["outcome"] == "queued_for_session" for row in results):
+            # A session may have been woken and have taken it in before its record was there (the other groups' AIs
+            # were being opened): _watch_ui, which looks once those folders change, found no record then.
+            with suppress(Exception):   # they are handed off all the same, and the next scan settles them too
+                handoff.settle_sessions(self._store, self._config, config_path=self._config_path)
+        modes = {row["mode"] for row in results}
         result = {"ok": any(row["outcome"] != "failed" for row in results),
-                  "target": {"id": target, "label": option["label"]}, "mode": mode, "results": results,
+                  "target": {"id": target, "label": option["label"]},
+                  "mode": modes.pop() if len(modes) == 1 else None, "results": results,   # None: not the same for all
                   "tasks": self._mark_opened(opened),
                   "blocked": [dict(row["ref"], code=row["code"], error=row["error"]) for row in blocked],
                   "groups": list(folders)}
@@ -1048,7 +1086,7 @@ class Api(ClientApi):
             failed = next(row for row in results if row["outcome"] == "failed")
             result.update(code=failed.get("code"), error=failed.get("error"))
         if result["tasks"]:
-            result.update(queued=True, undo_until=max(task["undo_until"] or 0 for task in result["tasks"]) or None)
+            result["queued"] = True
         return result
 
     def _mark_opened(self, opened):
@@ -1063,26 +1101,34 @@ class Api(ClientApi):
                 handoff.log_unread(self._store, row["group"], error)
         return tasks
 
-    def _to_session(self, folder, note, session, deliveries, lang, keys):
-        """One group's handoff file, left for a session running in its working folder (folder: the preview's row).
-        Only where the hooks that take it in are on, and the session chosen is still there. What still waited for a
-        session with these letters (keys) is taken back first, as add_records would after: in between, a prompt
-        could take both, or one each in two sessions."""
+    def _to_session(self, folder, note, session, default, lang, keys, held):
+        """One group's handoff file, left for a session running in its working folder (folder: the preview's row): the
+        session given, the default one (default), or the next to speak there. Only where the hooks that take it in are
+        on, and that session is still there. What still waited for a session with these letters (keys) leaves the inbox
+        first (handoff.hold, added to held): in between, a prompt could take both, or one each in two sessions.
+        Returns (the outcome, what its record says more), or (None, None): no default session, open a new one."""
+        def no(code):
+            return (None, None) if default else (handoff._failed(code, lang), None)
+
+        where = folder["workspace"]
         if folder["workspace_state"] != "linked":
-            return handoff._failed("no_workspace", lang)
+            return no("no_workspace")
         if not folder["running_hooks"]:
-            return handoff._failed("session_hooks_off", lang)
-        if session is not None and session not in {s["id"] for s in handoff.session_view(self._store,
-                                                                                         folder["workspace"])}:
-            return handoff._failed("session_gone", lang)
-        records = self._store.read().get("handoffs", {})
-        if any(isinstance(r, dict) and r.get("outcome") == "queued_for_session" for key in keys
-               for r in (records.get(key) if isinstance(records.get(key), list) else ())):
-            with self._store.edit() as state:
-                handoff.withdraw(self._store, state, keys)
-        deliveries[folder["group"]] = handoff.queue_for_session(self._store, folder["workspace"], note, session=session,
-                                                                lang=lang)
-        return dict(outcome="queued_for_session")
+            return no("session_hooks_off")
+        if default or session is not None:
+            there = handoff.open_sessions(self._store, where)
+            session = next((r["id"] for r in there if (r["default"] if default else r["id"] == session)), None)
+            if session is None:
+                return no("session_gone")
+        held.extend(handoff.hold(self._store, keys))
+        if session is None:
+            sent = dict(delivery=handoff.queue_for_session(self._store, where, note, lang=lang, count=len(keys)),
+                        session=None)
+        else:
+            sent = handoff.push_to_session(self._store, where, note, session=session, lang=lang, count=len(keys))
+            if sent is None:   # closed this moment
+                return no("session_gone")
+        return dict(outcome="queued_for_session"), dict(session=session, delivery=sent["delivery"], to=sent["session"])
 
     def _handoff_file(self, repo, entry):
         """The handoff file of one planned letter and its verification ID."""
@@ -1145,8 +1191,8 @@ class Api(ClientApi):
     @_windows_only
     def toggle_drawer(self, force=None):
         """ClientApi.toggle_drawer. A sidebar tucked away at its edge is open all the same: showing it, or a
-        toggle, brings it out; false closes it. A toggle tucks a docked one that is out away, as the tray and the
-        shortcut do (the page's shortcut toggles)."""
+        toggle, brings it out; false closes it. A toggle tucks a docked one that is out away (with auto-hide off it
+        closes it), as the tray and the shortcut do (the page's shortcut toggles)."""
         if force is not None and type(force) is not bool:
             raise ValueError(t("arg_invalid", self._lang()))
         self._drawer_quiet = False
@@ -1211,6 +1257,20 @@ class Api(ClientApi):
         backends.update_setting(self._store.data, "drawer_on_top", on_top)
         _apply_on_top(self, on_top)
         return {"ok": True, "on_top": on_top}
+
+    @_read
+    def client_drawer_auto_hide(self):
+        """Whether a docked sidebar tucks itself away at its edge (the switch under Personalization; on by default)."""
+        return {"ok": True, "auto_hide": self._drawer_auto_hide}
+
+    @_read
+    def set_drawer_auto_hide(self, auto_hide):
+        """Turn that on or off: kept for the next start and applied to the open sidebar at once."""
+        if type(auto_hide) is not bool:
+            raise ValueError(t("arg_invalid", self._lang()))
+        backends.update_setting(self._store.data, "drawer_auto_hide", auto_hide)
+        _apply_auto_hide(self, auto_hide)
+        return {"ok": True, "auto_hide": auto_hide}
 
     @_read
     def client_choose_workdir(self, start=None):
@@ -1628,7 +1688,8 @@ def _animating(card):
 
 
 def _docked_side(api):
-    """The side the sidebar is docked to, for its animator: it slides past that edge. False while it floats."""
+    """The side the sidebar is docked to, for its animator: it slides past that edge, whether or not it tucks itself
+    away there (_drawer_auto_hide). False while it floats."""
     return api._drawer_side if api._drawer_dock is not None else False
 
 
@@ -1643,7 +1704,7 @@ def _drawer_dropped(api, rect, place, monitors):
     """The user released the sidebar at rect: at the outer left or right edge of its display's work area
     it docks there, anywhere else it floats where it was left (and is never tucked away). Kept for the
     next start, with the side it is or was docked to last (drawer_side: where a floating one docks when its
-    place is lost)."""
+    place is lost). Auto-hide is the switch's alone (set_drawer_auto_hide): no drag changes it."""
     snapped = placement.snap(rect, monitors)
     side = api._drawer_side
     if snapped is None:
@@ -1751,8 +1812,8 @@ def _dock_step(api, now):
             dock.settled(True)
             api._drawer_quiet = False   # only for the show that brought it out
         return _DOCK_STEP
-    if dock.phase == "shown" and api._drawer_dock is None:
-        return _DOCK_IDLE         # floating: never tucked away
+    if dock.phase == "shown" and not dock.docked():
+        return _DOCK_IDLE         # floating, or auto-hide is off: never tucked away
     seen = native.sample()   # (inside, pressed, on_tab), or None: nothing seen this time
     if seen is None:
         dock.unseen()
@@ -1810,6 +1871,19 @@ def _untuck(api, started_ms=None):
         return False
     _reveal_tucked(api, quiet=False, started_ms=started_ms)
     return True
+
+
+def _apply_auto_hide(api, on):
+    """Auto-hide has been switched. Off: a sidebar tucked away at its edge comes out, without the keyboard, and
+    stays. On: a docked one tucks itself away again once the pointer has been on it and left."""
+    if on != api._drawer_auto_hide:
+        api._drawer_auto_hide = on
+        if not on:
+            if api._dock.undocked():
+                _reveal_tucked(api, quiet=True)
+        elif api._drawer_open:
+            api._dock.opened()   # where the pointer was meanwhile has not been looked at
+    api._dock_wake.set()
 
 
 def _dock_follow(api, opened):
@@ -2491,7 +2565,7 @@ def _deliver_outbox(api, stop):
                 api._store.log("后台投递暂缓：" + str(error)[:300])  # i18n: log
             except OSError:
                 pass  # A temporarily unavailable data directory must not stop the worker.
-        try:   # up when an undo window ends, not up to 5 seconds later
+        try:   # up when a letter's undo window ends, not up to 5 seconds later
             wait = outbox.wait_seconds(api._store.read(), 5)
         except (OSError, ValueError):
             wait = 5
@@ -2551,7 +2625,7 @@ def _watch_devices(api, stop, *, setup=False):
                 next_probe, failures = now + interval, 0
             if next_probe > time.monotonic():
                 delay = min(delay, max(0.1, next_probe - time.monotonic()))
-            # A read receipt goes out when its undo window ends, not up to a delay later.
+            # One that did not go out is tried again when it is due, not up to a delay later.
             delay = outbox.wait_seconds(state, delay, device=True)
             # What the user's other computers sent to a remote group here. After the exchange has been shown: a
             # failure here hides nothing of it. The receipt goes out with the next round, at once.
@@ -2603,9 +2677,9 @@ def _watch_ui(api, token, stop, wait_request=None):
     next_theme_check = 0
     next_display_check = 0
     next_refresh = 0
-    # A session taking a handoff in (or a session starting or ending) changes these folders: the records follow at
+    # A session woken for a handoff, taking it in, starting or ending changes these folders: the records follow at
     # once (handoff.settle_sessions writes state.json, which refreshes the windows below).
-    sessions = [Path(f(data)) for f in (session_inbox.claimed_dir, session_inbox.sessions_dir)]
+    sessions = [Path(f(data)) for f in (session_inbox.claimed_dir, session_inbox.sessions_dir, session_inbox.rung_dir)]
     sessions_seen = None
     update = os.environ.pop("DOTBRIDGE_UPDATE_TOKEN", "") if api._resident else ""
     while not (stop.is_set() if wait_request else stop.wait(0.12)):
@@ -2857,7 +2931,7 @@ def _toggle_requested(api, started_ms, *, hotkey=False, in_sight=None):
     elif api._drawer_open and in_sight is False:
         return {"ok": True}   # clicked again before it has come into sight: it is on its way
     if api._drawer_open and api._dock_native is not None and api._dock.tuck():
-        _tuck(api, started_ms)   # docked: tucked away at its edge instead of the tray, the chat card stays
+        _tuck(api, started_ms)   # docked, auto-hide on: tucked away at its edge, not in the tray; the chat card stays
         return {"ok": True}
     with api._window_lock:
         api._drawer_raised = None
@@ -2901,6 +2975,7 @@ def _start_shell(webview, api, token, gui, scan_focus):
     monitors = _monitors(webview)
     settings = api._settings()
     api._drawer_rect, api._drawer_dock, api._drawer_side = placement.sidebar(settings, monitors)
+    api._drawer_auto_hide = prefs.value(settings, "drawer_auto_hide")
     kept = settings.get("drawer_docked")
     if api._drawer_dock is None and kept is not False:   # docked, but a display is beside its side now
         api._drawer_inner = list(placement.find(kept.get("monitor") if isinstance(kept, dict) else None, monitors)[0])
@@ -3234,6 +3309,11 @@ class _Wizard(Api):
             "completed_at": datetime.now().astimezone().isoformat(),
             "version": health.install_code(root) or "dev",
         })
+        # Its first page has the switches of the AI instructions: kept as they were left there, the user knows them
+        # (hooks.tell).
+        for key in ("project_instructions", "global_instructions"):
+            with suppress(OSError, ValueError):
+                prefs.setdefault(self._store.data, key, prefs.value(prefs.load(self._store.data), key))
         return {"ok": True, "code": "ok", "project_folders": self.client_group_project_folders()}
 
     @_read

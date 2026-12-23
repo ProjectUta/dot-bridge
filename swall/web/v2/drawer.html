@@ -28,6 +28,7 @@
   <script src="group_tags.js" defer></script>
   <script src="workdir_field.js" defer></script>
   <script src="discovered.js" defer></script>
+  <script src="rules_dialog.js" defer></script>
   <script src="drawer.js" defer></script>
 </head>
 <body>
@@ -160,6 +161,10 @@
           </button>
           <button class="nav-item" id="open-remarks-btn" type="button">
             <span class="nav-item-label" data-i18n="shell.remarks_title">群友备注</span>
+          </button>
+          <button class="nav-item" id="auto-hide-btn" type="button" role="switch" aria-checked="true">
+            <span class="nav-item-label" data-i18n="shell.auto_hide">贴边时自动收起</span>
+            <span class="switch-btn nav-item-meta is-on" id="auto-hide-switch" aria-hidden="true"><span class="switch-knob"></span></span>
           </button>
           <button class="nav-item" id="open-settings-btn" type="button">
             <span class="nav-item-label" data-i18n="shell.settings_title">更多设置</span>
@@ -619,7 +624,7 @@
               <span class="setting-label" id="setting-global-rules-label"></span>
               <span class="setting-sub" id="setting-global-rules-desc"></span>
             </div>
-            <button class="switch-btn" id="setting-global-rules-btn" type="button" role="switch" aria-checked="false">
+            <button class="switch-btn" id="setting-global-rules-btn" type="button" role="switch" aria-checked="true">
               <span class="switch-knob"></span>
             </button>
           </div>

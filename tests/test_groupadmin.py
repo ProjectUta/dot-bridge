@@ -777,15 +777,16 @@ class GroupAdminTests(GroupAdminFixture):
         self.assertEqual(original, self.config.read_bytes())
         self.assertTrue(Path(entry["path"]).is_dir())
 
-    def test_project_and_global_instructions_only_when_turned_on(self):
-        # Nothing is written into CLAUDE.local.md or the global AI files until the user turns each on; the global
-        # files only after the window was shown what goes where (global_confirm). Turning one off takes out only
-        # its section, the user's own text as it was. The session hook is the working folder's own tick, not these
-        # settings'.
+    def test_project_and_global_instructions_turned_on_and_off(self):
+        # Nothing is written into CLAUDE.local.md or the global AI files while the user has them turned off; the
+        # global files are turned on only after the window was shown what goes where (global_confirm). Turning one off
+        # takes out only its section, the user's own text as it was. The session hook is the working folder's own
+        # tick, not these settings'.
         global_file = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "CLAUDE.md"
         global_file.parent.mkdir()
         global_file.write_bytes(b"# mine\r\nkeep me")
-        write_json(self.store.data / "settings.json", dict(ai_backend="claude", ai_config_backend=None))
+        write_json(self.store.data / "settings.json", dict(ai_backend="claude", ai_config_backend=None,
+                                                           project_instructions=False, global_instructions=False))
         path = self.work.repo / "CLAUDE.local.md"
         exclude = self.work.repo / ".git/info/exclude"
         added = self.add(workdir=self.work.repo)
