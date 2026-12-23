@@ -150,6 +150,16 @@ Handing messages to a running session needs three more hooks (SessionStart recor
 2. Sign in to the same GitHub account on your other computer. Select **Connect this computer**, then **Send connection request**. Check the six digits on both screens. On the first computer, select **Allow** and confirm only if the codes match. The pairing window closes automatically once connected.
 3. Select the other computer by name, write a message and select **Send** or press Ctrl + Enter (Cmd + Enter on Mac). Messages appear as **Sending** until published. To let the assistant on the other computer carry on with a project, ask the one on this computer to hand it off there: it writes a handoff card, which goes out only after you approve the preview. Messages and cards never run automatically. To pass one to an assistant, select **Hand off to AI…** on the receiving computer, check the original message and the destination, then confirm. With a default destination set, one click hands it off there.
 
+### Remote groups: let the AI on another computer do the work
+
+1. In **Remote Sessions**, select **New remote group**, give it a name and choose the project's folder on this computer.
+2. On the other computer, click the group in **Remote Sessions**, choose the project's folder there and select **Join**. If you are asked to open it once first, select **Open now** and answer what the AI asks.
+3. Open the group, choose a computer, write what is to be done and select **Send**. The AI there opens a new session in its own project folder, does the work and sends the result back to the group.
+
+Messages in a group are carried out on arrival, without asking each time. Dot Bridge only obeys the computers on your own list: a message whose device signature does not match is discarded. Each message is begun at most once, and nothing is repeated by itself after a power cut or an interruption. To stop a computer from taking work, pause or leave the group under its **Settings**, or select **Pause all remote work** in the **Remote Sessions** menu.
+
+New sessions use your usual permission settings, and anything that needs a confirmation waits for someone at that computer. You can change this under the group's **Settings**. Folder paths stay on their own computer. Dot Bridge must be running on both computers, with the command-line tool of Claude Code, Codex or Antigravity installed.
+
 While pairing or chatting, the client checks for device updates between scheduled scans. To reconnect a removed computer, select **Reconnect** in **Remote Sessions** and verify a new pairing code.
 
 Repository collaborators can read your messages. Keep keys, verification codes and other sensitive information out of them. Removing a computer under **Manage devices** leaves the repository’s commit history intact.

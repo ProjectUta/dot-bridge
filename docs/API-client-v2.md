@@ -2219,6 +2219,9 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 | `open_device_chat(peer)` | `openDeviceChat(peer)` | 在聊天窗口打开设备会话 |
 | `client_devices_messages(peer, project="all")` | `devicesMessages(peer, project)` | 读取与指定设备 ID 的会话和投递状态 |
 | `client_devices_send(values)` | `devicesSend(values)` | 从当前设备会话发送文字和文件 |
+| `client_remote_status()` | `remoteStatus()` | 远程群组列表 |
+| `client_remote_messages(group)` | `remoteMessages(group)` | 一个远程群组的消息 |
+| `client_remote_change(action, values)` | `remoteChange(action, values)` | 新建、加入、设置远程群组，以及发消息 |
 | `client_device_file_action(id, action, path=null, confirmed=false)` | `deviceFileAction` | 操作单个附件 |
 | `client_device_stage_begin(name, size)` | `deviceStageBegin` | 创建私有暂存文件 |
 | `client_device_stage_chunk(stage_id, offset, data_b64)` | `deviceStageChunk` | 顺序写入文件块 |
@@ -2266,6 +2269,48 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 ```
 
 `client_devices_status()` 返回的 `notice_ids` 与 `notices` 按顺序一一对应。点击右侧关闭按钮后，本机记住该批异常记录。重复扫描和重启不会再次显示同一条提示。异常记录变化时会产生新的 ID，旧 ID 无法关闭新提示。此操作不影响 `warning` 和设备名单。
+
+### 远程群组
+
+一个远程群组对应一个项目，由本人的几台电脑共用设备仓库。每台电脑各自选一个本机文件夹加入，路径只存在本机。发给某台电脑的消息由那台电脑直接交给 AI，在它选的文件夹里开新会话去做，不再确认：依据是设备签名，名单以外的签名一律不收。结果由 AI 用 `main.py remote-answer <消息 ID> --file <文件>` 发回，只显示，不会再触发执行。仅完整客户端提供。
+
+聊天窗口用 `open_device_chat("remote:<群组 ID>")` 打开群组，`client_chat_target()` 的 `device` 就是这个值。群组有变化时，刷新事件的 `kinds` 同样包含 `"devices"`。
+
+#### `client_remote_status()`
+
+对应 `remoteStatus()`。`groups` 先列本机已加入的，再按最近消息排序。`devices` 是在群组里的电脑，`state` 为 `on` 或 `paused`。`unread` 数新结果和没能开始的消息。最外层的 `paused` 表示本机已暂停全部远程执行。
+
+```json
+{"args":[],"result":{"ok":true,"paused":false,"groups":[{"id":"<群组 ID>","name":"片头剪辑","joined":true,"folder":"<本机文件夹>","permissions":"","paused":false,"devices":[{"id":"<本机 ID>","name":"Desk","local":true,"state":"on"},{"id":"<对端 ID>","name":"Notebook","local":false,"state":"on"}],"unread":0,"last_at":"2026-01-02T12:05:00Z","last_preview":"列出交付清单"}]}}
+```
+
+#### `client_remote_messages(group)`
+
+对应 `remoteMessages(group)`，只含本机收发的消息。`delivery` 为 pending、failed 或 published。`answers` 是所答消息的 ID，只有结果才有。`receipt` 由收件电脑签名，`state` 为 `started`（已开新会话）、`taken`（已交给正在用的会话）、`unsure`（可能已经开始，不会重试）或 `failed`，失败时 `code` 为 `no_ai`、`no_folder`、`open_failed` 或 `left`。`run` 是本机收到后的处理进度，没有时为 null。
+
+```json
+{"args":["<群组 ID>"],"result":{"ok":true,"messages":[{"id":"<消息 ID>","group":"<群组 ID>","from":"<本机 ID>","to":"<对端 ID>","at":"2026-01-02T12:05:00Z","seq":7,"body":"列出交付清单","from_name":"Desk","to_name":"Notebook","mine":true,"delivery":"published","run":null,"receipt":{"state":"started","code":"","at":"2026-01-02T12:05:09Z"}}]}}
+```
+
+#### `client_remote_change(action, values)`
+
+对应 `remoteChange(action, values)`。`values` 的字段必须正好是下表所列。`permissions` 只用于在这里新开的 Claude Code 会话：空字符串照平时的设置，另可为 `acceptEdits`、`auto`、`bypassPermissions`。
+
+| action | values | 作用 |
+| --- | --- | --- |
+| create | `{name,folder,permissions}` | 新建群组，本机随即加入 |
+| join | `{group,folder,permissions}` | 本机加入，已加入时改设置 |
+| open | `{group}` | 在群组文件夹里打开一次 AI，让用户点掉首次确认 |
+| state | `{group,state}` | `on` 恢复、`paused` 暂停、`left` 退出 |
+| pause_all | `{paused}` | 暂停或恢复本机的全部远程执行，不通知其他电脑 |
+| read | `{group}` | 本机已看过该群组的新内容 |
+| send | `{group,to,body}` | 发给群组里的一台电脑，直接入队 |
+
+create 和 join 成功时返回 `group` 和 `open_once`。`open_once` 为 true 表示 AI 在这个文件夹里可能先问要不要信任，页面应请用户现在打开一次。
+
+```json
+{"args":["send",{"group":"<群组 ID>","to":"<对端 ID>","body":"列出交付清单"}],"result":{"ok":true,"queued":true,"job":"<任务 ID>"}}
+```
 
 ### 预览和确认
 

@@ -22,7 +22,7 @@ except ImportError:
     sync_playwright = None
 
 from swall import backends, desktop, device_mail, device_protocol as protocol, device_repo
-from swall import devices, handoff, health, i18n, outbox, scan, webui
+from swall import devices, handoff, health, i18n, outbox, remote_groups, scan, webui
 from swall.gitio import Git
 from swall.state import write_json
 from tests import test_devices
@@ -193,7 +193,7 @@ class DevicesJourney(unittest.TestCase):
         expect(page.locator("#gh-devices-code-heading")).to_contain_text("等待另一台电脑收到")
         expect(page.locator("#gh-devices-code")).to_have_text("482 913")
 
-    def start_installs(self):
+    def start_installs(self, *, paired=False):
         stack = self.stack
         # Compose the existing two-install fixture without inheriting its unit tests.
         fixture = test_devices.DevicesTests
@@ -202,6 +202,8 @@ class DevicesJourney(unittest.TestCase):
         self.host = fixture()
         stack.callback(self.host.doCleanups)
         self.host.setUp()
+        if paired:
+            self.host.pair()
         self.origin = Git(self.host.origin)
         stack.enter_context(patch("swall.updates.check"))
         stack.enter_context(patch.object(desktop, "launch", return_value=True))
@@ -242,7 +244,7 @@ class DevicesJourney(unittest.TestCase):
 
         def expose(*functions):
             for fn in functions:
-                if fn.__name__ in allowed or fn.__name__.startswith("client_devices_"):
+                if fn.__name__ in allowed or fn.__name__.startswith(("client_devices_", "client_remote_")):
                     methods[fn.__name__] = fn
 
         def dispatch(name, *args):
@@ -640,6 +642,155 @@ class DevicesJourney(unittest.TestCase):
             for thread in threads:
                 thread.join(timeout=20)
                 self.assertFalse(thread.is_alive())
+
+    def test_remote_group(self):
+        self.start_installs(paired=True)
+        folders = [self.host.folder / name for name in ("desk-project", "laptop-project")]
+        for folder in folders:
+            folder.mkdir()
+        launched = self.stack.enter_context(patch.object(handoff, "_launch_cli"))
+        self.stack.enter_context(patch.object(handoff, "available_targets", return_value=["claude-cli"]))
+        self.stack.enter_context(patch.object(handoff.backends, "command_prefix", return_value=["claude"]))
+        self.launch.return_value = {"outcome": "started"}
+        group = "片头剪辑"
+
+        # The first computer makes the group: what joining means is said before it is confirmed.
+        page = self.a.drawer
+        page.locator(".remote-new-btn").click()
+        expect(page.locator(".device-modal-body")).to_contain_text("直接交给这台电脑的 AI 去做，不再询问")
+        page.locator("#remote-name").fill(group)
+        self.confirm(page, "新建")
+        expect(page.locator(".device-dialog-error")).to_have_text("请选择项目文件夹")
+        page.locator("#remote-folder").fill(str(folders[0]))
+        expect(page.locator(".device-dialog-error")).to_be_hidden()
+        self.shot(page, "r01-new")
+        self.confirm(page, "新建")
+        expect(page.locator(".device-modal-title")).to_have_text("先在这台电脑上打开一次")
+        self.shot(page, "r02-open-once")
+        page.get_by_text("以后再说", exact=True).click()
+        launched.assert_not_called()
+        row = page.locator(".remote-nav-item")
+        expect(row.locator(".device-row-name")).to_have_text(group)
+        self.fast_sync(self.a, outgoing=True)
+
+        # The other one sees it and joins with a folder of its own.
+        self.fast_sync(self.b)
+        other = self.b.drawer
+        joined = other.locator(".remote-nav-item")
+        expect(joined).to_contain_text("这台电脑还没加入")
+        self.shot(other, "r03-not-joined")
+        joined.click()
+        expect(other.locator(".device-modal-title")).to_have_text(f"加入「{group}」")
+        other.locator("#remote-folder").fill(str(folders[1]))
+        other.locator("#remote-permissions").select_option("bypassPermissions")
+        self.shot(other, "r04-join")
+        self.confirm(other, "加入")
+        self.confirm(other, "现在打开")
+        expect(other.locator(".device-modal")).to_have_count(0)
+        (argv, folder, _), = [call.args for call in launched.call_args_list]
+        self.assertEqual((argv, Path(folder)), (["claude", "--permission-mode", "bypassPermissions"], folders[1]))
+        self.fast_sync(self.b, outgoing=True)
+        self.fast_sync(self.a)
+
+        # A message, and what became of it.
+        row.click()
+        page.wait_for_function("async () => ((await pywebview.api.client_chat_target()).device || '').startsWith('remote:')")
+        self.a.chat = chat = self.page(self.a, "chat")
+        expect(chat.locator("#chat-title")).to_have_text(group)
+        expect(chat.locator("#device-chat-sub")).to_have_text("远程群组 · Desk、Notebook")
+        expect(chat.locator("#remote-to .mini-chip.is-on")).to_have_text("Notebook")
+        for hidden in ("#device-sidebar", "#device-attach-btn", "#device-to-chip", "#device-project-picker", "#switch-group"):
+            expect(chat.locator(hidden)).to_be_hidden()
+        self.shot(chat, "r05-empty")
+        field = chat.locator("#composer-input")
+        field.fill(TASK)
+        chat.locator("#composer-send").click()
+        expect(field).to_have_value("")
+        card = chat.locator(".device-msg-card")
+        expect(card.locator(".device-delivery-pill")).to_have_text("发送中")
+        self.fast_sync(self.a, outgoing=True)
+        expect(card.locator(".device-delivery-pill")).to_have_text("已发出，等那台电脑收到")
+        self.fast_sync(self.b)
+        self.assertTrue(remote_groups.run_due(self.b.api._config, self.b.store))
+        self.assertEqual(Path(self.launch.call_args.kwargs["workspace"]), folders[1])
+        self.assertTrue(devices.drain(self.b.api._config, self.b.store))
+        self.fast_sync(self.a)
+        expect(card.locator(".device-delivery-pill")).to_have_text("AI 已开始做")
+
+        # The answer: shown under the question, and nothing starts here because of it.
+        sent, = [m for m in self.b.api.client_remote_messages(self.b.api.client_remote_status()["groups"][0]["id"])["messages"]]
+        chat.close()
+        self.a.chat = None
+        self.launch.reset_mock()
+        remote_groups.answer(self.b.api._config, self.b.store, sent["id"], "三个步骤：\n1. 选素材\n2. 粗剪\n3. 配乐")
+        self.assertTrue(devices.drain(self.b.api._config, self.b.store))
+        self.fast_sync(self.a)
+        expect(row.locator(".device-unread-pill")).to_have_text("1")
+        self.assertFalse(remote_groups.run_due(self.a.api._config, self.a.store))
+        self.launch.assert_not_called()
+        self.shot(page, "r06-answer-unread")
+        self.a.chat = chat = self.page(self.a, "chat")
+        answer = chat.locator(".device-msg-card").last
+        expect(answer).to_contain_text("2. 粗剪")
+        expect(answer.locator(".remote-asked")).to_have_text("回复：" + TASK)
+        expect(answer.locator(".device-delivery-pill")).to_have_text("结果")
+        self.shot(chat, "r07-answer")
+        page.evaluate("() => window.DotBridgeV2.refresh()")
+        expect(row.locator(".device-unread-pill")).to_have_count(0)
+
+        # The card changes between a computer and the group, and keeps what was being written in each.
+        gid = self.a.api.client_remote_status()["groups"][0]["id"]
+        peer = next(d["id"] for d in self.status(self.a)["devices"] if not d["local"])
+        field = chat.locator("#composer-input")
+        field.fill("写给群组")
+        self.assertTrue(chat.evaluate("t => DotBridgeV2.prepare(t)", {"device": peer}))
+        expect(field).to_have_value("")
+        expect(chat.locator("#remote-to")).to_be_hidden()
+        expect(chat.locator("#device-sidebar")).to_be_visible()
+        field.fill("写给电脑")
+        self.assertTrue(chat.evaluate("t => DotBridgeV2.prepare(t)", {"device": "remote:" + gid}))
+        expect(field).to_have_value("写给群组")
+        self.assertTrue(chat.evaluate("t => DotBridgeV2.prepare(t)", {"device": peer}))
+        expect(field).to_have_value("写给电脑")
+        self.assertTrue(chat.evaluate("t => DotBridgeV2.prepare(t)", {"device": "remote:" + gid}))
+
+        # Paused there: said here, and everything can be stopped there at once.
+        other.locator(".devices-menu-btn").click()
+        other.get_by_role("menuitem", name="暂停所有远程执行").click()
+        expect(other.locator(".remote-paused")).to_contain_text("远程执行已全部暂停")
+        self.shot(other, "r08-all-paused")
+        other.locator(".remote-paused button").click()
+        expect(other.locator(".remote-paused")).to_have_count(0)
+        joined.click()
+        other.wait_for_function("async () => ((await pywebview.api.client_chat_target()).device || '').startsWith('remote:')")
+        self.b.chat = there = self.page(self.b, "chat")
+        there.locator("#remote-settings-btn").click()
+        expect(there.locator("#remote-folder")).to_have_value(str(folders[1]))
+        expect(there.locator("#remote-permissions")).to_have_value("bypassPermissions")
+        self.shot(there, "r09-settings")
+        there.get_by_text("暂停接收", exact=True).click()
+        expect(there.locator(".device-modal")).to_have_count(0)
+        self.fast_sync(self.b, outgoing=True)
+        self.fast_sync(self.a)
+        field.fill("晚点再做")
+        chat.locator("#composer-send").click()
+        self.fast_sync(self.a, outgoing=True)
+        expect(chat.locator(".device-msg-card").last.locator(".device-delivery-pill")).to_have_text(
+            "那台电脑已暂停接收，恢复后再做")
+        self.shot(chat, "r10-paused-there")
+
+        # And leaving.
+        there.locator("#remote-settings-btn").click()
+        there.get_by_text("退出群组", exact=True).click()
+        self.confirm(there, "退出群组")
+        expect(there.locator("#device-composer-locked")).to_have_text("这台电脑还没加入这个群组。")
+        self.fast_sync(self.b, outgoing=True)
+        self.fast_sync(self.a)
+        expect(chat.locator("#device-composer-locked")).to_contain_text("还没有别的电脑加入")
+        last = chat.locator(".device-msg-card").last
+        expect(last).to_contain_text("Desk → Notebook")
+        expect(last.locator(".device-delivery-pill")).to_have_text("没开始：那台电脑退出了群组")
+        self.shot(chat, "r11-alone")
 
     def test_my_devices(self):
         self.start_installs()

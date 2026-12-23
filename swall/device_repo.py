@@ -8,7 +8,7 @@ import tempfile
 import time
 from urllib.parse import quote
 
-from . import device_protocol as p, groupadmin, send
+from . import bridgeroot, device_protocol as p, groupadmin, send
 from .bridgeroot import DEFAULT_ROOT
 from .gitio import Git
 from .groups import groups_of_repo
@@ -120,6 +120,7 @@ class Snapshot:
     status: str = "disabled"
     warning: str = ""
     directories: dict = field(default_factory=dict)
+    remote: dict | None = None   # remote_groups.collect, once read
 
     def objects(self, directory):
         return self.directories.get(directory, {})
@@ -140,8 +141,8 @@ def snapshot(git, repo, previous):
     # On Windows, starting a separate Git process per folder costs more than
     # reading the device tree. Keep each listing bound to this immutable pin.
     directories = {}
-    for path, entry in git.objects(pin, ".bridge", recursive=True).items():
-        directory, _, name = (".bridge/" + path).rpartition("/")
+    for path, entry in git.listing(pin, ".bridge", ".remote").items():   # .remote: remote_groups
+        directory, _, name = path.rpartition("/")
         directories.setdefault(directory, {})[name] = entry
     entries = directories.get(".bridge", {})
     mark = entries.get("DEVICES")
@@ -228,7 +229,7 @@ def current(config, store, previous, runner=None):
         return snap
     except ValueError as error:
         with store.edit() as state:
-            state["devices"].update(status="alarm", warning=str(error), requests=[], messages={})
+            state["devices"].update(status="alarm", warning=str(error), requests=[], messages={}, remote={})
         raise
 
 
@@ -239,8 +240,10 @@ class HeadChanged(send.DeliveryOffline):
 def publish(store, git, branch, base, changes):
     git.check_delivery_refs(branch)
     candidate = send._build(git, base, changes, "Sync signed device data", store.data)
-    # The device repository's files are under .bridge/devices, which the default group's root owns.
-    send._verify(git, base, candidate, changes, root=DEFAULT_ROOT)
+    # The device repository's files are under .bridge/devices, which the default group's root owns, and the remote
+    # groups' (remote_groups) beside it.
+    send._verify(git, base, candidate, changes,
+                 owns=lambda path: bridgeroot.owns(DEFAULT_ROOT, path) or bridgeroot.owns(".remote", path))
     if not send.push_candidate(git, branch, base, candidate):
         git.fetch(branch)
         tip = git.pin(branch)

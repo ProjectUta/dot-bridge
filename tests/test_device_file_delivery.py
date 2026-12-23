@@ -79,7 +79,7 @@ class Delivery(unittest.TestCase):
         self.config = dict(repos=[], max_letter_bytes=65536)
         self.repo = dict(key="Fern/devices", me=self.me["id"], branch="main", path=str(self.root), repo_id=11)
         members = {m["id"]: m for m in (self.me, self.peer)}
-        self.snap = SimpleNamespace(status="active", warning="", pin="a"*40, roster=SimpleNamespace(members=members, tail="b"*64))
+        self.snap = SimpleNamespace(status="active", warning="", pin="a"*40, remote=None, roster=SimpleNamespace(members=members, tail="b"*64))
         self.values = dict(me=self.me["id"], to=self.peer["id"], tail=self.snap.roster.tail, body="")
         with self.store.edit() as state:
             state["devices"] = dict(repo=self.repo, members=list(members.values()), status="active",

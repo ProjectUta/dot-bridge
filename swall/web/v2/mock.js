@@ -2624,6 +2624,17 @@
     devicesStatus: function () {
       return isPywebviewPresent() ? callApi("client_devices_status", []) : Promise.resolve(deviceStatus());
     },
+    // The preview has no remote groups: what they show comes from other computers.
+    remoteStatus: function () {
+      return isPywebviewPresent() ? callApi("client_remote_status", []) : Promise.resolve({ok: true, groups: [], paused: false});
+    },
+    remoteMessages: function (group) {
+      return isPywebviewPresent() ? callApi("client_remote_messages", [group]) : Promise.resolve({ok: true, messages: []});
+    },
+    remoteChange: function (action, values) {
+      return isPywebviewPresent() ? callApi("client_remote_change", [action, values])
+        : Promise.resolve({ok: false, error: DotBridgeI18n.T("mock.api_unavailable")});
+    },
     devicesDismissNotice: function (id) {
       if (isPywebviewPresent()) return callApi("client_devices_dismiss_notice", [id]);
       if (id === "mock-notice") deviceNoticeDismissed = true;

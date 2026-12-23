@@ -1305,6 +1305,18 @@
     var sectionEl = host.sectionEl;
     var modalHost = createModalHost(getLang);
 
+    // The remote groups, above the computers themselves (remote.js).
+    var remote = window.DotBridgeRemote ? window.DotBridgeRemote.createDrawer({
+      modalHost: modalHost,
+      toast: toast,
+      drawRows: host.drawRows,
+      render: function () { if (st.status) render(); },
+      openChat: function (group) {
+        st.menuOpen = false;
+        host.onOpenDevice({ id: window.DotBridgeRemote.PREFIX + group.id, name: group.name });
+      }
+    }) : null;
+
     var st = {
       status: null,
       collapsed: false,
@@ -1335,7 +1347,7 @@
         return sum + (d && !d.local && typeof d.unread === "number" ? d.unread : 0);
       }, 0);
       var alert = st.status.status === "reset" || st.status.status === "alarm" || reqs > 0;
-      return { count: reqs + unread, alert: alert };
+      return { count: reqs + unread + (remote ? remote.unread() : 0), alert: alert };
     }
 
     function applyStatus(res) {
@@ -1368,6 +1380,7 @@
         return Promise.resolve();
       }
       var ticket = ++st.statusSerial;
+      if (remote) remote.load();
       return window.DotBridgeData.devicesStatus().then(function (res) {
         if (ticket === st.statusSerial) applyStatus(res);
       }).catch(function () {});
@@ -1494,6 +1507,18 @@
         openManageFilesModal();
       });
       pop.appendChild(filesItem);
+      var more = remote && remote.menu();
+      if (more) {
+        var remoteItem = el("button", "devices-menu-item", more.label);
+        remoteItem.setAttribute("role", "menuitem");
+        remoteItem.addEventListener("click", function (ev) {
+          ev.stopPropagation();
+          st.menuOpen = false;
+          render();
+          more.run();
+        });
+        pop.appendChild(remoteItem);
+      }
       return pop;
     }
 
@@ -1528,6 +1553,8 @@
           build: function () { return buildNotices(notices, data.notice_ids); }
         });
       }
+
+      if (remote && statusKind === "active") parts = parts.concat(remote.parts(currentLang, activeDeviceId));
 
       /* Device roster list */
       var devices = Array.isArray(data.devices) ? data.devices : [];
@@ -5727,6 +5754,8 @@
   window.DotBridgeDevices = {
     t: translate,
     systemIcon: systemIcon,
+    svgIcon: svgIcon,
+    formatMessageTime: formatMessageTime,
     createModalHost: createModalHost,
     createDrawerController: createDrawerController,
     createChatController: createChatController

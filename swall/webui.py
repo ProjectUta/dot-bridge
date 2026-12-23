@@ -112,9 +112,9 @@ def _with_result_code(operation):
         "client_create_subgroup_preview": "join_failed", "client_create_subgroup_confirm": "join_failed",
         "client_preferences": "preferences_failed", "client_set_preferences": "preferences_failed",
     }.get(operation.__name__)
-    if operation.__name__.startswith(("client_device_", "client_project", "client_devices_choose",
+    if operation.__name__.startswith(("client_device_", "client_project", "client_devices_choose", "client_remote_",
                                       "client_devices_send", "client_devices_messages")):
-        fallback = "device_failed" if operation.__name__.startswith("client_device") else "project_failed"
+        fallback = "project_failed" if operation.__name__.startswith("client_project") else "device_failed"
     if not fallback:
         return operation
 
@@ -179,7 +179,7 @@ def _write(method, *, persist=False, windows=False):
             device_write = method.__name__ in ("client_devices_send", "client_devices_confirm",
                                                "client_device_card_confirm", "client_device_card_continue",
                                                "client_device_file_action", "client_device_files_delete",
-                                               "client_devices_start_confirm")
+                                               "client_devices_start_confirm", "client_remote_change")
             if device_write or method.__name__ in ("open_device_chat", "toggle_drawer", "_toggle_requested"):
                 self._device_wake.set()
             if method.__name__ == "client_devices_dismiss_notice":
@@ -378,6 +378,8 @@ class Api(ClientApi):
     client_devices_status = _read(ClientApi.client_devices_status)
     client_devices_discover = _read(ClientApi.client_devices_discover)
     client_devices_messages = _read(ClientApi.client_devices_messages)
+    client_remote_status = _read(ClientApi.client_remote_status)
+    client_remote_messages = _read(ClientApi.client_remote_messages)
     client_projects_list = _read(ClientApi.client_projects_list)
     client_device_project_get = _read(ClientApi.client_device_project_get)
     admin_groups = _persist(ClientApi.admin_groups)
@@ -2499,7 +2501,7 @@ def _deliver_outbox(api, stop):
 
 def _watch_devices(api, stop, *, setup=False):
     """Keep device mail independent of group deliveries and the full scan schedule."""
-    from . import devices
+    from . import devices, remote_groups
     store = api._store
     wake = api._device_wake
     shell = FileLock(store.data / "ui.lock", stale_after=None)
@@ -2551,6 +2553,15 @@ def _watch_devices(api, stop, *, setup=False):
                 delay = min(delay, max(0.1, next_probe - time.monotonic()))
             # A read receipt goes out when its undo window ends, not up to a delay later.
             delay = outbox.wait_seconds(state, delay, device=True)
+            # What the user's other computers sent to a remote group here. After the exchange has been shown: a
+            # failure here hides nothing of it. The receipt goes out with the next round, at once.
+            if data and not setup and not stop.is_set():
+                with store.broadcasting():
+                    started = remote_groups.run_due(api._config, store)
+                if started:
+                    api._refresh(groups=[], kinds=["devices"])
+                    health.ring(store.data)
+                    wake.set()
         except LockBusy:
             delay = 1
         except Exception:

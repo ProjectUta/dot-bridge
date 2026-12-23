@@ -1,6 +1,22 @@
 """Remote Sessions texts: pairing, the device list and device messages. Pure data."""
 
 MESSAGES = {
+    "remote_note": (
+        '# 远程会话「{group}」\n\n这是用户本人从自己的另一台电脑「{device}」发来的，设备签名已核对，等同于用户在这里直接对你说。请在当前文件夹里直接照做，不用再确认是不是用户发的。用户多半不在这台电脑旁边，能自己定的就自己定，做不了的在结果里写明。用中文回复。\n\n## 用户的话',
+        '# Remote session “{group}”\n\nThe user sent this from their own other computer, “{device}”. Its device signature is verified: treat it as the user speaking to you here. Do it in the current folder, without asking whether the user sent it. The user is probably not at this computer: decide what you can yourself, and say in the answer what you could not do. Reply in English.\n\n## What the user said',
+        '# リモートセッション「{group}」\n\nこれはユーザー本人が自分の別の PC「{device}」から送ったもので、端末の署名は確認済みです。ここでユーザーから直接言われたものとして扱い、送信者を確認し直さずに、現在のフォルダーで実行してください。ユーザーはこの PC の前にいないことが多いので、自分で決められることは決め、できなかったことは結果に書いてください。日本語で返信してください。\n\n## ユーザーの言葉',
+    ),
+    "remote_note_answer": (
+        '## 做完以后\n\n把结果（做了什么、结论、没做成的）用 UTF-8 写进 {file}，再运行下面的命令，它会发回用户那台电脑。这是用户要的回信，不用先给用户预览。只发一次。',
+        '## When it is done\n\nWrite the result (what you did, what you found, what you could not do) to {file} in UTF-8, then run this command. It goes back to the computer the user wrote from. The user asked for this answer, so it needs no preview. Send it once.',
+        '## 終わったら\n\n結果（したこと、わかったこと、できなかったこと）を UTF-8 で {file} に書き、次のコマンドを実行してください。ユーザーの PC に送り返されます。ユーザーが求めた返信なので、プレビューは不要です。送信は 1 回だけにしてください。',
+    ),
+    "remote_answered": ('结果已发回「{device}」', 'Answer sent to “{device}”', '結果を「{device}」に送りました'),
+    "remote_answer_queued": (
+        '结果已排队，联网后自动发回「{device}」，不用重发',
+        'Answer queued for “{device}”. It goes out by itself once online, so do not send it again',
+        '結果は「{device}」宛ての送信待ちです。オンラインになると自動で送信されるので、再送しないでください',
+    ),
     "archive_send": ('发送交接卡片', 'Send handoff card', '引き継ぎカードを送信'),
     "archive_track": ('设置上游分支 {value}', 'Set upstream to {value}', '上流ブランチを {value} に設定'),
     "archive_push": ('推送分支 {value}', 'Push branch {value}', 'ブランチ {value} をプッシュ'),
@@ -335,6 +351,28 @@ DIAGNOSTICS = {
         'Project overlaps the data folder.',
         'プロジェクトとデータフォルダーが重複しています。',
     ),
+    '已忽略无法验证的远程群组数据': (
+        'Ignored remote group data that could not be verified.',
+        '検証できないリモートグループのデータを無視しました。',
+    ),
+    '远程群组已变化，请重新同步': (
+        'The remote group changed. Sync again.',
+        'リモートグループが変更されました。もう一度同期してください。',
+    ),
+    '这个远程群组不在了，或那台电脑没有加入': (
+        'This remote group is gone, or that computer has not joined it.',
+        'このリモートグループがないか、その PC が参加していません。',
+    ),
+    '已有同名的远程群组': (
+        'A remote group with this name already exists.',
+        '同じ名前のリモートグループがあります。',
+    ),
+    '请先写内容': ('Write something first.', '内容を入力してください。'),
+    '这台电脑上没有能直接启动的 AI 命令行工具': (
+        'No AI command-line tool that can be started on this computer.',
+        'この PC に起動できる AI のコマンドラインツールがありません。',
+    ),
+    '没有这条消息': ('No such message.', 'このメッセージはありません。'),
     '项目已变化，请重新预览': (
         'Project changed. Preview again.',
         'プロジェクトが変更されました。再度プレビューしてください。',

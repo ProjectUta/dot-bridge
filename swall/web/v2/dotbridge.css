@@ -8263,6 +8263,52 @@ html[data-theme="dark"] .device-nav-item.is-active .device-sys-icon {
   display: none !important;
 }
 
+/* A remote group (remote.js): the device mode without what is for one computer only */
+.chat-window:not(.is-remote-mode) .remote-only-el,
+.chat-window.is-remote-mode .device-only-el:not(.is-remote-too) {
+  display: none !important;
+}
+
+.remote-to {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--df-sp-3);
+}
+
+.remote-to-label {
+  font-size: var(--df-fs-md);
+  color: var(--ink-muted);
+}
+
+.remote-asked {
+  margin-bottom: var(--df-sp-3);
+  font-size: var(--df-fs-md);
+  color: var(--ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.remote-choose-row,
+.remote-more-row {
+  display: flex;
+  gap: var(--df-sp-4);
+}
+
+.remote-leave-btn {
+  color: var(--danger);
+}
+
+.remote-nav-item.is-unjoined .device-row-name,
+.remote-nav-item.is-unjoined .device-sys-icon {
+  color: var(--ink-muted);
+}
+
+.remote-new-btn {
+  margin-bottom: var(--df-sp-4);
+}
+
 .group-badge.device-head-badge {
   background: linear-gradient(135deg, var(--df-color-device-start), var(--df-color-device-end));
   box-shadow: 0 var(--df-size-4) var(--df-size-12) var(--df-color-teal-26);
@@ -8291,6 +8337,13 @@ html[data-theme="dark"] .group-badge.device-head-badge {
 html[data-theme="dark"] .device-composer-locked {
   background: var(--df-color-danger-chip);
   border-color: var(--df-color-coral-30);
+}
+
+/* In a remote group it says what to do next; nothing is wrong */
+.chat-window.is-remote-mode .device-composer-locked {
+  background: var(--multi-sel-bg);
+  border-color: var(--multi-sel-border);
+  color: var(--ink);
 }
 
 /* Device chat feed banners, empty state, message & task cards */

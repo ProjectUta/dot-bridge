@@ -307,6 +307,9 @@ def device_waiting(state):
     me = devices.get("repo", {}).get("me")
     keys.update(Store.key("devices", item["id"]) for item in devices.get("messages", {}).values()
                 if item["to"] == me and not item["read"])
+    if devices.get("remote"):
+        from .remote_groups import news
+        keys.update(Store.key("devices", key) for key in news(state))
     return keys
 
 

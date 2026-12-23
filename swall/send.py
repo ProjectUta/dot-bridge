@@ -445,11 +445,12 @@ def agents_append(git, base):
     return mode, mode if entry else b"100644", original + gap + AGENTS_LINE.encode() + newline
 
 
-def _verify(git, base, candidate, changes, *, root=bridgeroot.DEFAULT_ROOT, create_bridge=False):
+def _verify(git, base, candidate, changes, *, root=bridgeroot.DEFAULT_ROOT, create_bridge=False, owns=None):
     """The candidate commit is base and changes, nothing else, and every path it writes is a file of the group whose
     root is root (bridgeroot.owns: the default group's leaves the other groups' folders alone, another group's is its
     own folder). create_bridge: it creates that group, with exactly its files (paths(root).bridge_files); a new
-    default group may also add the line to AGENTS.md, a new other group nothing outside its folder."""
+    default group may also add the line to AGENTS.md, a new other group nothing outside its folder. owns: which paths
+    it may write instead (the device repository, device_repo.publish)."""
     paths = set(changes)
     if create_bridge:
         if bridgeroot.subgroup_name(root) is None:
@@ -462,7 +463,7 @@ def _verify(git, base, candidate, changes, *, root=bridgeroot.DEFAULT_ROOT, crea
             require_new_subgroup(git, base, root)
         if paths != bridgeroot.paths(root).bridge_files:
             raise ValueError("建桥提交的文件集合必须与标准模板一致")
-    if not all(bridgeroot.owns(root, path) for path in paths):
+    if not all(owns(path) if owns else bridgeroot.owns(root, path) for path in paths):
         raise ValueError("发信提交的路径必须全部位于 .bridge/ 下")
     modes = {path: (old, new) for path, (old, new, _) in changes.items()}
     if (git.text("show", "-s", "--format=%P", candidate) != base

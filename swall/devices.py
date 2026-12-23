@@ -74,7 +74,7 @@ def sidebar(state, data):
             include(item, item.get("files"))
     for task in state["outbox"].values():
         if (task["kind"] == "device" and task["group"] == repo.get("key")
-                and task["identity"] == outbox._identity(repo) and "message" not in task["envelope"]):
+                and task["identity"] == outbox._identity(repo) and not {"message", "group"} & task["envelope"].keys()):
             include(task["envelope"], task.get("sources"))
     ordered = sorted(rows.values(), key=lambda r: r["name"].casefold())
     return sorted(ordered, key=lambda r: latest.get(r["id"], ("", 0)), reverse=True)
@@ -125,8 +125,9 @@ def remember(store, data, snap, messages=None, delivered=(), *, config=None):
     roster_only = active and messages is None
     if messages is None:
         messages = data.get("messages", {}) if data.get("pin") == snap.pin else {}
+    groups = snap.remote if snap.remote is not None else data.get("remote", {}) if data.get("pin") == snap.pin else {}
     if not active:
-        messages = {}
+        messages, groups = {}, {}
     # Before local_name was stored, the last active roster held the nickname.
     # Keep it even if the first sync after an upgrade discovers a removal.
     if not active and not data.get("local_name"):
@@ -169,7 +170,8 @@ def remember(store, data, snap, messages=None, delivered=(), *, config=None):
         state["devices"] = dict(data, pin=snap.pin, tail=snap.roster.tail, members=members,
                                 status=snap.status, warning=snap.warning, synced_at=p.now(),
                                 requests=list(snap.requests.values()) if active else [],
-                                notices=sorted(ids), notice_ids=ids, dismissed_notices=dismissed, messages=messages)
+                                notices=sorted(ids), notice_ids=ids, dismissed_notices=dismissed, messages=messages,
+                                remote=groups)
     if changed:
         hooks.reconcile(locations.root_of_data(store.data), config or {}, store.data)   # the sections name the devices
 
@@ -327,7 +329,7 @@ def _write(store, data, repo, snap, plan, config):
     data = dict(data, tail=roster.tail)
     with store.edit() as state:
         state["devices"] = dict(_keep_sequence(state, data), status="alarm", warning=RESYNC,
-                                messages={}, requests=[])
+                                messages={}, remote={}, requests=[])
     current = remote.snapshot(git, repo, data)
     messages = device_mail.collect(config, data, current)
     device_mail.review(config, store, data, messages, None, 0, None)
@@ -372,7 +374,7 @@ def _exchange(config, store, data, runner):
         # Include messages queued during the fetch. Only receipts need the original
         # mail before publishing. A normal burst reads history once after the push.
         pending = _due(store.read())
-        receipts = any("message" in task["envelope"] for task in pending)
+        receipts = any("message" in task["envelope"] and "group" not in task["envelope"] for task in pending)
         messages = device_mail.collect(config, data, snap) if receipts else None
         try:
             delivered = device_mail.deliver(config, store, data, snap, pending, messages) if pending else []

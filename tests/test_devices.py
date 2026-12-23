@@ -18,7 +18,8 @@ from tests.git_fixture import RepositoryFixture
 KEY = "Fern/dot-bridge-remote-control"
 
 
-class DevicesTests(RepositoryFixture):
+class DevicesFixture(RepositoryFixture):
+    """Two computers of one user, each with its own store, and the device repository between them."""
     clone_names = ("editor",)
     author, email = "Fixture", "fixture@example.invalid"
 
@@ -112,6 +113,8 @@ class DevicesTests(RepositoryFixture):
         before = git.objects(base, path.rsplit("/", 1)[0]).get(path.split("/")[-1])
         remote.publish(self.a._store, git, "main", base, {path: (before[0] if before else b"000000", b"100644", raw)})
 
+
+class DevicesTests(DevicesFixture):
     def test_device_chat_without_groups_revalidates_on_restore(self):
         me, peer = self.pair()
         api = self.a

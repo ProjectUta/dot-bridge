@@ -688,11 +688,12 @@ def _failed(code, lang, error=None):
 
 
 def open_handoff(repo, path, target, *, config=None, data, workspace=None, available=None, opener=None,
-                 launcher=None, copier=None):
+                 launcher=None, copier=None, arguments=()):
     """Open one handoff file at the target the user chose. Returns {"outcome": …} (OUTCOMES), with "code" and
     "error" when it failed: what the user can change (another target, a working folder) is never raised, and
     nothing is opened anywhere else instead. AI sessions only ever start in workspace, never under data; only
-    "file" opens a folder of Dot Bridge's own, the one this handoff file is in."""
+    "file" opens a folder of Dot Bridge's own, the one this handoff file is in. arguments: more for a CLI's command
+    line, before the prompt."""
     data = Path(data)
     path = _check_path(path, data)
     lang = i18n.current(data)
@@ -718,7 +719,7 @@ def open_handoff(repo, path, target, *, config=None, data, workspace=None, avail
             workspace = Path(workspace)
         if target.endswith("-cli"):
             name = target[:-4]
-            argv = backends.command_prefix(config or {}, name) + _cli_arguments(name, text)
+            argv = backends.command_prefix(config or {}, name) + [*arguments, *_cli_arguments(name, text)]
             (launcher or _launch_cli)(argv, workspace, path.with_suffix(".command"))
             return dict(outcome="started")
         prompt = quote(text, safe="")
