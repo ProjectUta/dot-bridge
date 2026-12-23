@@ -22,7 +22,7 @@ except ImportError:
     sync_playwright = None
 
 from swall import backends, desktop, device_mail, device_protocol as protocol, device_repo
-from swall import devices, handoff, health, i18n, scan, webui
+from swall import devices, handoff, health, i18n, outbox, scan, webui
 from swall.gitio import Git
 from swall.state import write_json
 from tests import test_devices
@@ -33,7 +33,7 @@ SHOTS = ROOT / "build/devices-check"
 DESK, LAPTOP = "书房台式", "笔记本"
 TEXT = "片头的第二版已经准备好了。"
 TASK = "请列出下次剪辑的三个步骤。"
-DIRECTORY = "短片项目的分镜草稿"
+OWN = "本机"   # how the list names the computer it is on
 
 
 @unittest.skipUnless(os.name == "nt", "Windows desktop journey")
@@ -43,6 +43,9 @@ class DevicesJourney(unittest.TestCase):
         self.stack = stack = ExitStack()
         self.addCleanup(stack.close)
         pw = stack.enter_context(sync_playwright())
+        # tests/__init__.py points USERPROFILE at an empty folder. Without AppData/Local in it Edge finds no default
+        # data folder and takes the one Playwright gives it for that: it refuses to be driven.
+        (Path(os.environ["USERPROFILE"]) / "AppData/Local").mkdir(parents=True, exist_ok=True)
         try:
             self.browser = pw.chromium.launch(channel="msedge", headless=True, args=["--mute-audio"])
         except PlaywrightError as error:
@@ -118,7 +121,7 @@ class DevicesJourney(unittest.TestCase):
         switch({"device": peer})
         expect(field).to_have_value(TEXT)
         page.evaluate("() => hold('devicesPreview')")
-        page.get_by_text("标为已读", exact=True).click()
+        page.get_by_text("标为已读", exact=True).first.click()
         switch({"group": group})
         page.evaluate("() => release.devicesPreview()")
         expect(modal).to_have_count(0)
@@ -164,7 +167,7 @@ class DevicesJourney(unittest.TestCase):
         page.evaluate("() => { DotBridgeData.hasBackend = () => true; }")
         page.locator("#setup-dialog-confirm").click()
         expect(page.locator("#gh-devices-code-box")).to_be_visible()
-        expect(page.locator("#gh-devices-code-heading")).to_contain_text("等待另一台电脑扫描")
+        expect(page.locator("#gh-devices-code-heading")).to_contain_text("等待另一台电脑收到")
         expect(page.locator("#gh-devices-copy-btn")).to_have_count(0)
         page.evaluate("""async () => {
             const waiting = await DotBridgeData.devicesStatus();
@@ -187,7 +190,7 @@ class DevicesJourney(unittest.TestCase):
         button.click()
         expect(page.locator("#setup-dialog-confirm")).to_have_text("发送连接请求")
         page.locator("#setup-dialog-confirm").click()
-        expect(page.locator("#gh-devices-code-heading")).to_contain_text("等待另一台电脑扫描")
+        expect(page.locator("#gh-devices-code-heading")).to_contain_text("等待另一台电脑收到")
         expect(page.locator("#gh-devices-code")).to_have_text("482 913")
 
     def start_installs(self):
@@ -202,6 +205,8 @@ class DevicesJourney(unittest.TestCase):
         self.origin = Git(self.host.origin)
         stack.enter_context(patch("swall.updates.check"))
         stack.enter_context(patch.object(desktop, "launch", return_value=True))
+        # No ten seconds to take a read receipt back: it goes out with the next sync.
+        stack.enter_context(patch.object(outbox, "UNDO_SECONDS", 0))
         stack.enter_context(patch.object(webui.Api, "_available_targets", return_value=["codex"]))
         stack.enter_context(patch.object(handoff, "available_targets", return_value=["codex"]))
         self.launch = stack.enter_context(patch.object(handoff, "open_handoff", return_value={"outcome": "folder"}))
@@ -337,8 +342,8 @@ class DevicesJourney(unittest.TestCase):
         self.assertFalse(self.host.exists)
         self.shot(page, "02-enable-preview")
         self.confirm(page, "确认开启")
-        expect(page.locator(".device-list .device-row-name")).to_have_text([DESK], timeout=30000)
-        expect(page.locator(".device-local-tag")).to_have_text("本机")
+        expect(page.locator(".device-list .device-row-name")).to_have_text([OWN], timeout=30000)
+        expect(page.locator(".device-row-name")).to_have_attribute("title", f"{OWN} ({DESK})")
         self.assertEqual(self.a.api.client_groups(), [])
         self.shot(page, "03-desk-only")
         return self.status(self.a)["me"]
@@ -362,7 +367,7 @@ class DevicesJourney(unittest.TestCase):
         code = page.locator(".device-code-large").inner_text()
         self.assertRegex(code, r"^[0-9]{3} [0-9]{3}$")
         expect(page.locator(".device-modal-title")).to_have_text("连接请求已发送")
-        expect(page.locator(".device-modal-body")).to_contain_text("等待另一台电脑扫描")
+        expect(page.locator(".device-modal-body")).to_contain_text("等待另一台电脑收到请求")
         expect(page.get_by_text("复制配对码", exact=True)).to_have_count(0)
         expect(page.locator(".device-banner-code")).to_have_text(code)
         self.assertEqual(self.status(self.b, "waiting")["code"], code)
@@ -385,10 +390,11 @@ class DevicesJourney(unittest.TestCase):
         expect(page.locator(".device-code-large")).to_have_text(code, timeout=30000)
         self.confirm(page, "确认允许")
         expect(card).to_have_count(0, timeout=30000)
-        expect(page.locator(".device-list .device-row-name")).to_have_text([DESK, LAPTOP])
+        expect(page.locator(".device-list .device-row-name")).to_have_text([OWN, LAPTOP])
         state = self.fast_sync(self.b)
         expect(self.b.drawer.locator(".device-modal")).to_have_count(0)
-        expect(self.b.drawer.locator(".device-nav-item.is-local")).to_contain_text(LAPTOP)
+        expect(self.b.drawer.locator(".device-nav-item.is-local .device-row-name")).to_have_attribute(
+            "title", f"{OWN} ({LAPTOP})")
         expect(self.b.drawer.locator(".device-banner-code")).to_have_count(0)
         return state["me"]
 
@@ -402,17 +408,11 @@ class DevicesJourney(unittest.TestCase):
         expect(side.chat.locator("#device-to-chip")).to_contain_text(name)
         expect(side.chat.locator("#composer-input")).to_be_enabled()
 
-    def send(self, sender, recipient, text, shot, directory=""):
+    def send(self, sender, recipient, text, shot):
         page = sender.chat
-        if directory:
-            page.locator("#device-task-chip").click()
-            page.locator("#device-dir-input").fill(directory)
         field = page.locator("#composer-input")
         field.fill(text)
-        if directory:
-            field.press("Control+Enter")
-        else:
-            page.locator("#composer-send").click()
+        page.locator("#composer-send").click()
         expect(field).to_have_value("")
         expect(page.locator("#send-confirm")).to_be_hidden()
         expect(page.get_by_text("仅设备仓库成员可见")).to_have_count(0)
@@ -443,21 +443,17 @@ class DevicesJourney(unittest.TestCase):
         expect(self.a.chat.locator(".device-delivery-pill")).to_have_text("已读")
         self.shot(self.a.chat, "10-read-receipt")
 
-        task = self.send(self.b, self.a, TASK, "11-task-queued", DIRECTORY)
-        expect(task.locator(".device-task-banner")).to_contain_text("从『笔记本』发来的任务")
-        expect(task.locator(".device-task-dir-val")).to_have_text(DIRECTORY)
+        task = self.send(self.b, self.a, TASK, "11-task-queued")
         self.launch.assert_not_called()
         self.shot(self.a.chat, "12-task-card")
         task.get_by_text("转到 AI…", exact=True).click()
         modal = self.a.chat.locator(".device-modal")
         expect(modal.locator(".device-handoff-select")).to_have_value("codex", timeout=30000)
-        expect(modal).to_contain_text("安排下一步计划")
         expect(modal.locator(".device-handoff-caution")).to_contain_text("未经 AI 分析")
         raw = modal.locator(".device-raw-pre")
         expect(raw).to_contain_text(LAPTOP)
         expect(raw).to_contain_text(DESK)
         expect(raw).to_contain_text(TASK)
-        expect(raw).to_contain_text(DIRECTORY)
         expect(raw).not_to_contain_text(TEXT)
         self.assertNotRegex(raw.text_content(), r"[0-9a-fA-F]{32}|mention:|## 已读确认")
         # An AI needs a working folder first; with none chosen for device messages only the file can go.
@@ -504,7 +500,7 @@ class DevicesJourney(unittest.TestCase):
         for side, peer, shot in ((self.a, laptop, "15-desk-alarm"), (self.b, desk, "16-laptop-alarm")):
             state = self.sync(side, "alarm")
             self.assertEqual(state["tail"], tail)
-            expect(side.drawer.locator(".device-list .device-row-name")).to_have_text([DESK, LAPTOP])
+            expect(side.drawer.locator(".device-list .device-row-name")).to_have_text([OWN, LAPTOP] if side is self.a else [DESK, OWN])
             expect(side.drawer.locator(".device-banner--danger")).to_contain_text(protocol.ALARM)
             self.assert_paused(side, peer)
             self.shot(side.drawer, shot)
@@ -522,7 +518,7 @@ class DevicesJourney(unittest.TestCase):
         expect(page.locator(".device-modal-title")).to_have_text(f"移除「{LAPTOP}」？", timeout=30000)
         expect(page.locator(".device-kv-grid")).to_contain_text(LAPTOP)
         self.confirm(page, "确认移除")
-        expect(page.locator(".device-list .device-row-name")).to_have_text([DESK], timeout=30000)
+        expect(page.locator(".device-list .device-row-name")).to_have_text([OWN if side is self.a else DESK], timeout=30000)
 
     def substitute_request(self):
         # B needs a real pending request, so exercise substitution during re-enrolment.
@@ -568,7 +564,7 @@ class DevicesJourney(unittest.TestCase):
         expect(page.locator(".device-steps-list")).to_contain_text(DESK)
         self.shot(page, "25-reset-preview")
         self.confirm(page, "确认重置")
-        expect(page.locator(".device-list .device-row-name")).to_have_text([LAPTOP], timeout=30000)
+        expect(page.locator(".device-list .device-row-name")).to_have_text([OWN], timeout=30000)
         new_id = self.status(self.b)["me"]
         self.assertNotEqual(new_id, laptop)
         self.sync(self.a, "reset")
@@ -661,7 +657,7 @@ class DevicesJourney(unittest.TestCase):
         expect(notice).to_have_count(0)
         self.sync(self.a)
         expect(notice).to_have_count(0)
-        expect(self.a.drawer.locator(".device-list .device-row-name")).to_have_text([DESK])
+        expect(self.a.drawer.locator(".device-list .device-row-name")).to_have_text([OWN])
         self.sync(self.b, "removed")
         expect(self.b.drawer.locator(".device-banner--warn")).to_contain_text("本机已断开连接")
         self.assert_paused(self.b, desk)
