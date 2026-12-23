@@ -68,7 +68,7 @@ class OutboxFixture(RepositoryFixture):
                 patch.object(Git, "fetch", side_effect=AssertionError("network at handoff")):
             result = self.api.handoff_confirm(preview["token"], "file")
         self.assertTrue(result["ok"], result)
-        self.assertEqual(self.store.read()["handled"], {})   # a handoff is not a read
+        self.assertEqual(self.store.read()["handled"], {})   # opening the folder is not a read
         return keys
 
 

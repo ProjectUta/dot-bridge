@@ -106,8 +106,8 @@ Gemini CLI 已弃用：个人 Google 账号登录被拒（"client is no longer s
   - 选 CLI 时在仓库目录开新终端，Windows 用 `CREATE_NEW_CONSOLE`，macOS 用 Terminal 打开 `.command` 脚本。
   - 交接单路径必须在 `store` 的交接目录之下，并且只含可打印字符，否则拒绝（保留 `_check_path`）。
   - opener 抛错时返回 `failed` 和 `open_failed`，由用户在对话框里换个去处，不再改开文件夹或别的去处（2026-12 转交重做）。
-- 每次转交在 `handoffs[信件键]` 记一条记录（去处 id、方式、时间、结果），不再写 `handoff_backend`；转交不算已读。
-- **已定（2026-12 改）**：每次转交在对话框里选去处。列表先列本机装了的桌面应用，再列可用的 CLI，两组内都按 Claude、Codex、Antigravity 排序，最后总有“只打开交接单所在文件夹”和“复制交接提示”。设置里只选对话框先选好的那个（`set_handoff_default`）。
+- 每次转交在 `handoffs[信件键]` 记一条记录（去处 id、方式、时间、结果），不再写 `handoff_backend`；AI 拿到信就标为已读，只打开文件夹或复制提示不标（2026-12 改）。
+- **已定（2026-12 改）**：选好了默认去处、本机还有它时，转一封信直接转过去，不弹对话框；默认是“每次询问”（没有保存的去处）、一次转两封以上、有信不能转、要工作目录而没有可用的、复制交接提示而信来自几个仓库、或直接转失败时，在对话框里选。列表先列本机装了的桌面应用，再列可用的 CLI，两组内都按 Claude、Codex、Antigravity 排序，最后总有“只打开交接单所在文件夹”和“复制交接提示”。默认去处由 `set_handoff_default` 保存，null 就是“每次询问”。
   - 已保存的去处仍可用就先选好它；已选去处本机没有了时不预选、不替换，并说明。没选过时推荐当前分析后端的桌面应用、同一后端的 CLI、列表里的第一个去处。
   - 点击当前显示的默认去处也会保存。切换分析后端后重新读取设置：已选去处仍可用时继续用它，使用默认去处时按新后端重算。
   - 分析后端列表只列本机检测到的 CLI 和已配置的 API：没检测到的不列、不置灰、不提示安装；检测到但用不了的（例如 CLI 没登录）置灰并写原因；登录状态探测不到的（Antigravity）可以选，写“登录状态未知”。当前后端是例外：即使找不到也列出，置灰并说明原因。侧边栏「更多设置」的下拉框也只列这些，末尾另有一项不点名的“设置 API…”，进 API 配置；当前后端不可用时在下拉框下面写出原因（它的 `detail`）。安装脚本也只列检测到的 CLI。详见 [UI 接口的 AI 后端一节](../API-client-v2.md)。
@@ -118,7 +118,7 @@ Gemini CLI 已弃用：个人 Google 账号登录被拒（"client is no longer s
 - `get_state()`、`get_settings()`、`client_preferences()` 都给同一个 `handoff_targets`（TargetView）。不认识的去处显示“未知去处”，不再当成 Claude。
 - `letter` 新增 `analysis_backend_label`，表示这份分析由哪个后端生成；旧缓存没有这项时填 `"Claude"`。
 - 选 Claude Code CLI 时方式还可以是“交给正在运行的会话”（2026-12）：不起新终端，交接单放进 `data/handoff/inbox/`，工作目录里有带进交接单的钩子（用户在对话框里勾上才写）时，那里下一次发话的会话（或用户指定的那一个）由 UserPromptSubmit 钩子领取（`swall/session_inbox.py`，只用标准库、任何情况都以 0 退出）。Claude 桌面版没有供外部程序投递的入口，Codex、Antigravity 的钩子还没在真机核实，它们正在运行的会话用“复制交接提示”。
-- 转到 AI 后按结果如实提示（桌面应用只预填，要用户切过去按发送；CLI 在新终端里启动；只打开文件夹；复制了提示；交给了正在运行的会话）。任何结果都不同步回执，信件留在待审队列。
+- 转到 AI 后按结果如实提示（桌面应用只预填，要用户切过去按发送；CLI 在新终端里启动；只打开文件夹；复制了提示；交给了正在运行的会话）。AI 打开了、或会话领走了，就把信标为已读（同「标为已读」，能撤回）；其余结果不标，信件留在待审队列。
 - 新增方法，并加入 `_METHODS`：
   - `get_settings()`：只读，完整示例见 `docs/API-client-v2.md`。`backend` 和 `options` 给出分析后端及选项，`available` 表示能否解析出可执行文件。`handoff_targets` 是转交去处（TargetView）。
   - `set_handoff_default(id)`：接受当前可用的去处（含 `file`、`clipboard`），保存到 `data/settings.json` 的 `handoff_target`；传 null 删掉。
@@ -154,7 +154,7 @@ Gemini CLI 已弃用：个人 Google 账号登录被拒（"client is no longer s
   - 分析后端选项下方用小字显示 `detail`；`available: false` 的选项置灰，不能选。
   - 点选后调用对应的 `set_backend` 或 `set_handoff_default`，用现有的提示样式显示返回的 `message` 或 `error`。
   - 点面板外部或按 Esc 关闭面板。
-- 交接按钮写“转到 AI…”，点了弹出对话框每次选去处（2026-12 改）。卡片在按钮下方写最近一次“已转给 <去处> · 时间”和“打开交接单”。
+- 交接按钮写明会转到哪里，点了直接转，旁边另有换去处的入口；默认是“每次询问”时写“转到 AI…”，点了弹出对话框选（2026-12 改）。卡片在按钮下方写最近一次“已转给 <去处> · 时间”和“打开交接单”。
 - 分析卡片的角落用小字显示"由 ${analysis_backend_label} 分析"。
 - 预览用的模拟数据同步设置和交接接口，方便脱离后端预览。
 - `tests/test_web_static.py` 如果会检查静态文本，同步修改。

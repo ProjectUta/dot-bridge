@@ -300,6 +300,21 @@ _MESSAGES = {
         "This handoff file was made again from the reviewed copy. The safety-wall analysis from the earlier handoff is no longer on this device and the letter was not analyzed again. Please check the contents yourself.",
         "この引き継ぎファイルは確認済みコピーから作り直したものです。前回の引き継ぎ時の安全ウォールの分析はこの端末になく、原文は再分析していません。ご自身で内容を確認してください。",
     ),
+    "handoff_before": (
+        "这封信之前可能已经转交过（最近一次：{at}，去处：{label}）。动手之前先看看是不是已经处理过，别重复做；拿不准就问用户。",
+        "This may have been handed off before (most recently: {at}, target: {label}). Before you start, check whether it has already been dealt with, and do not do the work twice. Ask the user if you are not sure.",
+        "以前にも引き継がれている可能性があります（直近：{at}、引き継ぎ先：{label}）。始める前に、すでに処理済みでないか確認し、同じ作業を繰り返さないでください。判断に迷うときはユーザーに確認してください。",
+    ),
+    "handoff_before_unknown": (
+        "这封信之前可能已经转交过。动手之前先看看是不是已经处理过，别重复做；拿不准就问用户。",
+        "This may have been handed off before. Before you start, check whether it has already been dealt with, and do not do the work twice. Ask the user if you are not sure.",
+        "以前にも引き継がれている可能性があります。始める前に、すでに処理済みでないか確認し、同じ作業を繰り返さないでください。判断に迷うときはユーザーに確認してください。",
+    ),
+    "handoff_letter_path": (
+        "{inbox}（归档后在 {archive}）",
+        "{inbox} (once archived: {archive})",
+        "{inbox}（アーカイブ後は {archive}）",
+    ),
     "handoff_note_gone": (
         "这封信的交接单已不在本机，已审副本里也没有这一版，无法再转。",
         "The handoff file of this letter is gone and the reviewed copy no longer has this version, so it cannot be handed off again.",
@@ -720,9 +735,9 @@ _MESSAGES = {
         "下書きは標準入力で渡し、返信には照合済みの元のファイル名を使います。プレビュー全体をユーザーに示し、同意を得てから PREVIEW_HASH を返されたハッシュに置き換えて確定してください。送信待ちの場合は TASK_ID を返されたタスク ID に置き換えて確認し、再送しないでください。橋のファイルを自分でコミットしないでください。",
     ),
     "receipt_note": (
-        "转交不会勾选 {me} 的回执。处理完后，由用户在 Dot Bridge 里点“标为已读”；AI 不要勾选回执，也不要归档。要回复时，请在 Dot Bridge 中预览收件人、正文、提醒设置和相关的聊天记忆，经用户确认后再由 Dot Bridge 发送到本群配置的分支 {branch}。回信里不要写本机路径（例如本单里的文件路径）。不要直接修改、提交或推送桥文件。",
-        "A handoff does not check {me}’s read receipt. When the work is done, the user marks the letter as read in Dot Bridge; the AI does not check receipts or archive letters. For replies, preview the recipients, body, mentions and any conversation memory changes in Dot Bridge. Only after the user confirms should Dot Bridge send the reply to this group’s configured branch {branch}. Do not put local paths (such as the file paths in this handoff file) in a reply. Do not edit, commit or push bridge files directly.",
-        "引き継いでも {me} の既読確認にはチェックが入りません。処理が済んだら、ユーザーが Dot Bridge で既読にします。AI は既読確認にチェックを入れたり、アーカイブしたりしないでください。返信するときは、Dot Bridge で宛先、本文、メンション設定、会話記録の変更をプレビューし、ユーザーの確認を得てから Dot Bridge でこのグループの設定先ブランチ {branch} に送信してください。返信にローカルのパス（この引き継ぎファイル内のファイルパスなど）を書かないでください。橋のファイルを直接編集、コミット、プッシュしないでください。",
+        "信交到 AI 手里后，{me} 的回执由 Dot Bridge 自动勾选；没勾上的，由用户在 Dot Bridge 里点“标为已读”。AI 不要勾选回执，也不要归档。要回复时，请在 Dot Bridge 中预览收件人、正文、提醒设置和相关的聊天记忆，经用户确认后再由 Dot Bridge 发送到本群配置的分支 {branch}。回信里不要写本机路径（例如本单里的文件路径）。不要直接修改、提交或推送桥文件。",
+        "Once an AI has the letter, Dot Bridge checks {me}’s read receipt by itself. If it did not, the user marks the letter as read in Dot Bridge; the AI does not check receipts or archive letters. For replies, preview the recipients, body, mentions and any conversation memory changes in Dot Bridge. Only after the user confirms should Dot Bridge send the reply to this group’s configured branch {branch}. Do not put local paths (such as the file paths in this handoff file) in a reply. Do not edit, commit or push bridge files directly.",
+        "手紙が AI に渡ると、{me} の既読確認には Dot Bridge が自動でチェックを入れます。入っていないときは、ユーザーが Dot Bridge で既読にします。AI は既読確認にチェックを入れたり、アーカイブしたりしないでください。返信するときは、Dot Bridge で宛先、本文、メンション設定、会話記録の変更をプレビューし、ユーザーの確認を得てから Dot Bridge でこのグループの設定先ブランチ {branch} に送信してください。返信にローカルのパス（この引き継ぎファイル内のファイルパスなど）を書かないでください。橋のファイルを直接編集、コミット、プッシュしないでください。",
     ),
     "receipt_invalid": (
         "此信格式错误，安全墙仅交接。请勿再勾选回执或归档。",

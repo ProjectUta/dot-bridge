@@ -877,7 +877,7 @@ class ScanTests(RepositoryFixture):
         (self.inbox / TWO).write_bytes(LETTER.replace("[ ]", "[x]").encode())
         self.publish()
         self.check_scan()
-        self.assertIn(ONE, [i["filename"] for i in self.store.pending()])   # a handoff is not a read
+        self.assertIn(ONE, [i["filename"] for i in self.store.pending()])   # opening the folder is not a read
         self.assertNotIn(key, self.store.read()["handled"])
         self.assertTrue(path.is_file())
         (self.inbox / ONE).write_bytes(LETTER.replace("[ ]", "[x]").encode())
@@ -886,6 +886,7 @@ class ScanTests(RepositoryFixture):
         self.assertNotIn(ONE, [i["filename"] for i in self.store.pending()])
         self.assertEqual(self.store.read()["handled"][key], "read_elsewhere")
         self.assertEqual(len(self.store.read()["handoffs"][key]), 1)   # its record stays: it can go again
+        self.assertTrue(path.is_file())   # and its file: an AI may be working from it
 
     def test_a_day_after_a_handoff_one_notice_and_the_letter_keeps_waiting(self):
         self.check_scan()

@@ -1,6 +1,9 @@
-"""Handing a letter off to an AI: where it opens, what the handoff file says, that it is not a read, that it can go
-again, the one view of targets, and the migration of the old state. Fictional groups and members only."""
+"""Handing a letter off to an AI: where it opens, what the handoff file says, that the AI having it marks it as read,
+that it can go again (and then says so), the one view of targets, and the migration of the old state. Fictional
+groups and members only."""
+import contextlib
 import hashlib
+import io
 import json
 import os
 import re
@@ -13,9 +16,10 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
-from swall import groupadmin, handoff, i18n, migration, send, session_inbox, state as state_module, webui
+from main import entry
+from swall import groupadmin, handoff, i18n, migration, scan, send, session_inbox, state as state_module, webui
 from swall.analyze import SCHEMA_VERSION
-from swall.groups import delivery_guard
+from swall.groups import delivery_guard, group_key
 from swall.locations import reviewed_copy
 from swall.state import Store, pending_keys
 from tests.test_analyze import VALID
@@ -269,21 +273,37 @@ class _Flow(OutboxFixture):
         self.assertTrue(preview["ok"], preview)
         return preview, self.api.handoff_confirm(preview["token"], target)
 
+    def push_letter(self, name):
+        """The sender pushes one more letter."""
+        (self.peer.repo / INBOX / name).write_bytes((self.peer.repo / INBOX / B).read_bytes())
+        self.peer.run("add", "--all")
+        self.peer.run("commit", "-m", "another letter")
+        self.peer.run("push", "origin", "main")
+
+    def follow(self):
+        """A scan has checked what the remote has now (its commit is returned)."""
+        self.reader.fetch("main")
+        tip = self.reader.pin("main")
+        with self.store.edit() as state:
+            state["repos"][GROUP].update(checked_sha=tip, approved_sha=tip)
+        return tip
+
 
 class HandoffFlowTests(_Flow):
-    """T3, T4: a handoff of any outcome is not a read, and the same letter can go again, elsewhere."""
+    """T3, T4: an AI that got the letter marks it as read, as the button does; opening the folder or copying the prompt
+    does not. The same letter can go again, elsewhere."""
 
-    def test_no_outcome_reads_the_letter_and_it_can_go_again_elsewhere(self):
+    def test_the_folder_and_the_clipboard_leave_the_letter_to_review(self):
         key = self.queue(A)
         before = self.store.read()
         unread = self.api.drawer_data()["groups"][0]["unread"]
         outcomes = []
-        for target, outcome in (("codex", "prefilled"), ("claude-cli", "started"), ("file", "folder"),
-                                ("clipboard", "clipboard")):
+        for target, outcome in (("file", "folder"), ("clipboard", "clipboard")):
             with self.subTest(target=target):
                 preview, result = self.hand([A], target)
                 self.assertTrue(result["ok"], result)
-                self.assertEqual(result["results"][0]["outcome"], outcome)
+                self.assertEqual([(r["outcome"], r["read"]) for r in result["results"]], [(outcome, False)])
+                self.assertEqual((result["tasks"], result.get("queued")), ([], None))
                 outcomes.append(outcome)
                 state = self.store.read()
                 self.assertEqual(state["outbox"], {})
@@ -294,8 +314,157 @@ class HandoffFlowTests(_Flow):
                 self.assertTrue(message["pending"])
                 self.assertEqual([r["outcome"] for r in message["handoffs"]], outcomes)
         self.assertFalse(self.api._outbox_wake.is_set())
-        self.assertEqual(len(self.store.read()["handoffs"][key]), 4)
+        self.assertEqual(len(self.store.read()["handoffs"][key]), 2)
+
+    def test_an_ai_that_got_the_letter_marks_it_as_read(self):
+        for name, target, outcome in ((A, "codex", "prefilled"), (B, "claude-cli", "started")):
+            with self.subTest(target=target):
+                key = self.queue(name)
+                self.api._outbox_wake.clear()
+                preview, result = self.hand([name], target)
+                self.assertEqual([(r["outcome"], r["read"]) for r in result["results"]], [(outcome, True)])
+                task, = self.store.read()["outbox"].values()
+                self.assertEqual((task["kind"], task["queue_key"], task["status"]), ("read", key, "pending"))
+                self.assertEqual([(row["id"], row["filename"], row["kind"]) for row in result["tasks"]],
+                                 [(task["id"], name, "read")])
+                self.assertTrue(result["queued"])
+                self.assertTrue(self.api._outbox_wake.is_set())
+                message = self.message(name)
+                self.assertTrue(message["read_pending"])
+                self.assertEqual([r["outcome"] for r in message["handoffs"]], [outcome])
+                # It can go again at once, and later: no second receipt.
+                again = self.hand([name], target)[1]
+                self.assertEqual([(r["outcome"], r["read"]) for r in again["results"]], [(outcome, False)])
+                self.assertEqual((again["tasks"], list(self.store.read()["outbox"])), ([], [task["id"]]))
+                self.assertTrue(self.drain())
+                self.assertEqual(self.store.read()["handled"][key], "marked_read")
+                self.hand([name], target)
+                self.assertEqual(self.store.read()["outbox"], {})
         self.assertEqual(self.calls["launcher"].call_args.args[1], self.work)
+        for name, folder in ((A, INBOX), (B, ARCHIVE)):   # only this member's tick; the last one archives it
+            original = self.reader.blob(self.sha, f"{INBOX}/{name}")
+            self.assertEqual(self.remote.blob("main", f"{folder}/{name}"), original.replace(b"- [ ] Wren", b"- [x] Wren"))
+
+    def test_the_record_is_there_before_the_receipt(self):
+        key = self.queue(A)
+        real, recorded = webui.outbox.enqueue, []
+
+        def enqueue(store, tasks, **kwargs):
+            recorded.append([r["outcome"] for r in store.read().get("handoffs", {}).get(key, [])])
+            return real(store, tasks, **kwargs)
+
+        with patch.object(webui.outbox, "enqueue", enqueue):
+            self.assertTrue(self.hand([A], "codex")[1]["results"][0]["read"])
+        self.assertEqual(recorded, [["prefilled"]])
+
+    def test_undone_in_its_window_it_waits_again_quietly_and_can_go_again(self):
+        key = self.queue(A)
+        self.store.snapshot(tray_repos=[GROUP])
+        self.assertEqual(pending_keys(self.store.read()), {key})   # it does blink before
+        with patch("swall.outbox.UNDO_SECONDS", 10):
+            result = self.hand([A], "codex")[1]
+            self.assertAlmostEqual(result["undo_until"], time.time() + 10, delta=5)
+            self.assertFalse(self.drain())   # nothing goes out in the window
+            self.assertTrue(self.api.client_cancel_outbox([result["tasks"][0]["id"]])["ok"])
+            state = self.store.read()
+            self.assertEqual((state["outbox"], pending_keys(state)), ({}, set()))   # nothing new: it does not blink
+            message = self.message(A)
+            self.assertEqual((message["pending"], [r["outcome"] for r in message["handoffs"]]), (True, ["prefilled"]))
+            preview, result = self.hand([A], "codex")
+            self.assertEqual((preview["letters"][0]["source"], result["results"][0]["read"]), ("pending", True))
+        # Undone again, the day after it is reminded of; not while its receipt waits to go out (no network).
+        later = time.time() + handoff.REMIND_SECONDS + 60
+        self.assertEqual(handoff.remind(self.store, [self.repo], later), 0)
+        self.assertTrue(self.api.client_cancel_outbox([result["tasks"][0]["id"]])["ok"])
+        self.assertEqual(handoff.remind(self.store, [self.repo], later), 1)
+
+    def test_one_that_cannot_be_marked_is_handed_off_all_the_same(self):
+        keys = {name: self.queue(name) for name in (A, B)}
+        real = webui.outbox.read_task
+
+        def refusing(config, repo, store, item, *args, **kwargs):
+            if item["filename"] == A:
+                raise RuntimeError("fixture: refused \udc80")   # the log cannot take this text either
+            return real(config, repo, store, item, *args, **kwargs)
+
+        with patch.object(webui.outbox, "read_task", refusing):
+            result = self.hand([A, B], "codex")[1]
+        self.assertTrue(result["ok"], result)
+        self.assertEqual({r["filename"]: (r["outcome"], r["read"]) for r in result["results"]},
+                         {A: ("prefilled", False), B: ("prefilled", True)})
+        state = self.store.read()
+        self.assertEqual([row["queue_key"] for row in state["outbox"].values()], [keys[B]])
+        for key in keys.values():
+            self.assertEqual([r["outcome"] for r in state["handoffs"][key]], ["prefilled"])
+        self.assertTrue(self.message(A)["pending"])
+        # Nothing can be written after the AI was opened: still a handoff, with its record.
+        self.assertTrue(self.api.client_cancel_outbox([result["tasks"][0]["id"]])["ok"])
+        with patch.object(webui.outbox, "enqueue", side_effect=OSError("fixture: disk full")), \
+                patch.object(self.store, "log_event", side_effect=OSError("fixture: disk full")):
+            result = self.hand([A, B], "codex")[1]
+        self.assertEqual((result["ok"], [r["read"] for r in result["results"]], result["tasks"]),
+                         (True, [False, False], []))
+        self.assertEqual([len(self.store.read()["handoffs"][key]) for key in keys.values()], [2, 2])
+
+    def test_a_scan_that_ends_while_the_ai_opens_does_not_stop_the_receipt(self):
+        key = self.queue(A)
+        self.push_letter("20260102-0900-other.md")
+        self.calls["opener"].side_effect = lambda *args, **kwargs: self.follow()
+        self.assertTrue(self.hand([A], "codex")[1]["results"][0]["read"])
+        task, = self.store.read()["outbox"].values()
+        self.assertNotEqual(task["pinned"], self.sha)
+        self.assertTrue(self.drain())
+        self.assertEqual(self.store.read()["handled"][key], "marked_read")
+
+    def test_two_groups_of_one_repository_each_get_their_own_receipt(self):
+        root = self.peer.repo / ".bridge"
+        (root / "groups/chat/inbox").mkdir(parents=True)
+        for name in ("contracts.md", f"inbox/{B}"):
+            (root / "groups/chat" / name).write_bytes((root / name).read_bytes())
+        self.peer.run("add", "--all")
+        self.peer.run("commit", "-m", "a second group")
+        self.peer.run("push", "origin", "main")
+        self.reader.fetch("main")
+        self.sha = self.reader.pin("main")
+        second = dict(self.repo, subgroup="chat", workdir=str(_clone(self.folder / "work-chat")))
+        group = group_key(second)
+        self.config["repos"].append(second)
+        self.api = webui.Api(self.config, self.store)
+        with self.store.edit() as state:
+            for name in (GROUP, group):
+                state["repos"][name] = dict(checked_sha=self.sha, approved_sha=self.sha)
+        self.queue(A)
+        item = send.inbox_read_item(self.config, second, self.sha, B, state=None)
+        self.store.put(dict(item, parsed={"sender": "Fern", "to": ["Wren"]}, raw="Fruit"))
+        refs = [{"group": GROUP, "filename": A, "blob": None}, {"group": group, "filename": B, "blob": None}]
+        self.calls["opener"].side_effect = [OSError("fixture: not opened"), None]
+        result = self.api.handoff_confirm(self.api.handoff_preview(refs)["token"], "codex")
+        self.assertEqual([(r["group"], r["outcome"], r["read"]) for r in result["results"]],
+                         [(GROUP, "failed", False), (group, "prefilled", True)])   # each its own
+        tasks = result["tasks"]
+        self.calls["opener"].side_effect = None
+        result = self.api.handoff_confirm(self.api.handoff_preview(refs[:1])["token"], "codex")
+        self.assertEqual([(r["group"], r["outcome"], r["read"]) for r in result["results"]], [(GROUP, "prefilled", True)])
+        self.assertEqual([row["group"] for row in tasks + result["tasks"]], [group, GROUP])
+        self.assertTrue(self.drain())
+        self.assertTrue(webui.outbox.drain_group(self.config, second, self.store))
+        self.assertIn(b"- [x] Wren", self.remote.blob("main", f"{INBOX}/{A}"))
+        self.assertIn(b"- [x] Wren", self.remote.blob("main", f".bridge/groups/chat/archive/{B}"))
+        self.assertIn(b"- [ ] Wren", self.remote.blob("main", f"{INBOX}/{B}"))   # the other group's of that name
+
+    def test_unread_here_only_is_read_here_again_and_nothing_is_pushed(self):
+        key = self.queue(A)
+        self.assertTrue(self.api.client_mark_read(GROUP, A)["ok"])
+        self.assertTrue(self.drain())
+        tip = self.follow()
+        self.assertTrue(self.api.client_mark_unread(GROUP, A)["ok"])
+        self.assertIn(key, self.store.read()["local_unread"])
+        result = self.hand([A], "codex")[1]
+        self.assertEqual((result["results"][0]["read"], result["tasks"]), (True, []))
+        state = self.store.read()
+        self.assertEqual((state["local_unread"], state["outbox"], state["handled"][key]), ({}, {}, "marked_read"))
+        self.assertFalse(self.drain())
+        self.assertEqual(self.remote.text("rev-parse", "main"), tip)
 
     def test_a_failed_handoff_is_recorded_and_opens_nothing(self):
         key = self.queue(A)
@@ -362,7 +531,7 @@ class HandoffFlowTests(_Flow):
         self.assertEqual(preview["letters"][0]["source"], "rebuild")
         self.assertTrue(result["ok"], result)
         text = Path(result["note_path"]).read_text("utf-8")
-        self.assertTrue(text.startswith(i18n.t("handoff_rebuilt_notice", "zh")))
+        self.assertEqual(text.split("\n\n")[1], i18n.t("handoff_rebuilt_notice", "zh"))   # after "handed off before"
         self.assertIn("Fruit", text)
         self.assertEqual(self.store.read()["outbox"], {})
         # Never handed off: nothing to go again from.
@@ -409,6 +578,167 @@ class HandoffFlowTests(_Flow):
         handoff.note_path(self.store, record["note"]).unlink()
         self.assertEqual(self.api.client_open_handoff_note(record["id"])["code"], "note_missing")
         self.assertEqual(self.api.client_open_handoff_note("f" * 32)["code"], "note_missing")
+
+
+class HandedBeforeTests(_Flow):
+    """A letter that reached a target before: its handoff file starts by saying so, once, with the latest time and
+    target; the letter's own words are never touched."""
+
+    AT = 1_790_000_000.0
+
+    def said(self, target, lang="zh", at=AT):
+        return i18n.t("handoff_before", lang, at=time.strftime("%Y-%m-%d %H:%M", time.localtime(at)),
+                      label=handoff.target_label(target, lang)) + "\n\n"
+
+    def hand_at(self, names, target, at=AT):
+        with patch.object(webui.time, "time", return_value=at):
+            result = self.hand(names, target)[1]
+        self.assertTrue(result["ok"], result)
+        return Path(result["note_path"]).read_bytes().decode("utf-8")
+
+    def test_the_latest_one_only_waiting_kept_and_made_again(self):
+        key = self.queue(A)
+        # The sender wrote the same words: they stay as they are.
+        item = next(i for i in self.store.pending() if i["filename"] == A)
+        own = self.said("codex")
+        self.store.put(dict(item, raw=item["raw"] + "\n" + own))
+        plain = self.hand_at([A], "file")
+        self.assertTrue(plain.startswith(i18n.t("no_ai_notice", "zh")))   # the first time: nothing to say
+        self.assertEqual(plain.count(own), 1)
+        second = self.hand_at([A], "codex", self.AT + 3600)
+        self.assertEqual(second, self.said("file") + plain)
+        self.assertIsNotNone(handoff._HANDED_BEFORE.fullmatch(second.partition("\n\n")[0]))
+        # Marked as read by that: the same file goes again, in the language used now.
+        i18n.save(self.store.data, "en")
+        third = self.hand_at([A], "clipboard", self.AT + 7200)
+        self.assertEqual(third, self.said("codex", "en", self.AT + 3600) + plain)
+        i18n.save(self.store.data, "ja")
+        self.assertEqual(self.hand_at([A], "file"), self.said("clipboard", "ja", self.AT + 7200) + plain)
+        # Its file gone: made again, and says it too.
+        parts = json.loads(key)
+        self.store.handoff_path(dict(repo=parts[0], filename=parts[1], fingerprint=parts[2])).unlink()
+        again = self.hand_at([A], "file")
+        self.assertTrue(again.startswith(self.said("file", "ja") + i18n.t("handoff_rebuilt_notice", "ja")), again[:400])
+
+    def test_a_file_that_does_not_say_it_yet_keeps_every_word(self):
+        self.queue(A)
+        first = self.hand_at([A], "codex")   # and marked as read by that: next time the file kept goes
+        self.assertTrue(first.startswith(i18n.t("no_ai_notice", "zh") + "\n\n# "), first[:200])
+        self.assertEqual(self.hand_at([A], "file", self.AT + 60), self.said("codex") + first)
+
+    def test_what_reached_nothing_does_not_count_and_an_unknown_target_is_not_named(self):
+        key = self.queue(A)
+        unknown = i18n.t("handoff_before_unknown", "zh")
+        rows = {"none": ([], None), "failed": ([("codex", "failed")], None), "unclaimed": ([("codex", "unclaimed")], None),
+                "waiting": ([("claude-cli", "queued_for_session")], None), "legacy": ([(None, "legacy")], unknown),
+                "claimed": ([("claude-cli", "claimed"), ("codex", "failed")], self.said("claude-cli").strip()),
+                "known": ([("codex", "started"), (None, "legacy")], self.said("codex").strip()),
+                "advised": ([("api-openai", "advised")], self.said("api-openai").strip())}
+        for name, (records, expected) in rows.items():
+            with self.subTest(name=name):
+                with self.store.edit() as state:
+                    state["handoffs"] = {key: [handoff.new_record(target, {"outcome": outcome}, at=self.AT)
+                                               for target, outcome in records]}
+                self.assertEqual(handoff._handed_before(self.store, key, "zh"), [] if expected is None else [expected])
+
+    def test_in_one_file_for_several_letters_each_says_its_own(self):
+        self.queue(A)
+        self.queue(B)
+        self.hand_at([A], "file")
+        text = self.hand_at([A, B], "file", self.AT + 60)
+        notice = i18n.t("no_ai_notice", "zh")
+        self.assertTrue(text.startswith("\n\n".join([notice, i18n.t("batch_handoff_header", "zh", count=2),
+                                                    self.said("file") + notice, "# "])), text[:600])
+        self.assertEqual(text.count(self.said("file")), 1)
+        # Both say it: the file still starts with the notice.
+        text = self.hand_at([A, B], "file", self.AT + 120)
+        self.assertTrue(text.startswith(notice))
+        self.assertEqual(text.count(self.said("file", at=self.AT + 60)), 2)
+
+
+class ArchivedTests(_Flow):
+    """The last reader's tick moves the letter to archive/ while its AI works: what the handoff file says still finds
+    it, with real Git and a scan."""
+
+    def scan(self):
+        with patch("swall.updates.check"), patch("swall.invites.follow_up"):
+            self.assertEqual(scan.scan(self.config, self.store, launch=Mock(), gh_runner=Mock(side_effect=OSError)), [])
+
+    def verify(self, text):
+        token = re.search(r"verify-handoff --id ([0-9a-f]{24})", text)[1]
+        with contextlib.redirect_stdout(io.StringIO()):
+            return entry(["verify-handoff", "--id", token], store=self.store, config=self.config)
+
+    def test_the_file_the_check_and_a_reply_still_find_it(self):
+        self.repo.update(scope="bridge", key=GROUP)
+        self.config.update(max_analyses_per_scan=0)
+        with self.store.edit() as state:
+            state["managed_clones"] = {GROUP: groupadmin._clone_identity(self.reader.repo)}
+        self.api = webui.Api(self.config, self.store)
+        self.scan()
+        with contextlib.redirect_stdout(io.StringIO()):
+            scan.ack(self.store, GROUP, self.sha)   # what the first scan shows; the copy follows by itself after it
+        original = self.reader.blob(self.sha, f"{INBOX}/{B}")
+        result = self.hand([B], "codex")[1]
+        self.assertTrue(result["results"][0]["read"], result)
+        text = Path(result["note_path"]).read_text("utf-8")
+        copy = reviewed_copy(self.repo)
+        inbox, archive = copy / "inbox" / B, copy / "archive" / B
+        self.assertIn(i18n.t("handoff_letter_path", "zh", inbox=inbox, archive=archive), text)
+        self.assertEqual((inbox.read_bytes(), archive.exists(), self.verify(text)), (original, False, 0))
+        self.assertTrue(self.drain())
+        self.assertEqual(self.verify(text), 1)   # pushed and archived there; this copy follows at the next scan
+        self.scan()
+        self.assertFalse(inbox.exists())
+        self.assertEqual(archive.read_bytes(), original.replace(b"- [ ] Wren", b"- [x] Wren"))
+        self.assertEqual(self.verify(text), 1)
+        draft = send.compose_preview(self.config, self.repo, self.store, ["Fern"], "回复", "", "Done.", reply_to=B)
+        self.assertIn(f"reply_to: {B}\n", draft["text"])
+        # Made again from there after its file has gone: the check knows that version.
+        Path(result["note_path"]).unlink()
+        preview, again = self.hand([B], "file")
+        self.assertEqual(preview["letters"][0]["source"], "rebuild")
+        text = Path(again["note_path"]).read_text("utf-8")
+        self.assertNotIn("None", text.split("<<<LETTER_START>>>")[0])
+        self.assertEqual(self.verify(text), 0)
+
+    def test_the_check_lasts_as_long_as_the_file_that_goes_again(self):
+        day = 86400
+        self.queue(A)
+        note = Path(self.hand([A], "codex")[1]["note_path"])
+        self.assertTrue(self.drain())
+        self.follow()
+        token = re.search(r"verify-handoff --id ([0-9a-f]{24})", note.read_text("utf-8"))[1]
+        record, now = note.parent.parent / (token + ".json"), time.time()
+
+        def kept():
+            return note.is_file(), record.is_file()
+
+        for path in (note, record):
+            os.utime(path, (now - 10 * day, now - 10 * day))
+        preview, _ = self.hand([A], "file")   # again, ten days later
+        self.assertEqual(preview["letters"][0]["source"], "note")
+        handoff.sweep(self.store, now=now + 25 * day)   # 35 days after the first time, 25 after this one
+        self.assertEqual(kept(), (True, True))
+        self.assertEqual(self.verify(note.read_text("utf-8")), 1)
+        # The record of its ID gone, the file still there: made again, and the check knows it.
+        record.unlink()
+        preview, result = self.hand([A], "file")
+        self.assertEqual(preview["letters"][0]["source"], "rebuild")
+        self.assertEqual(self.verify(Path(result["note_path"]).read_text("utf-8")), 0)
+        # Not handed off again, both go (the control: that sweep does remove them).
+        handoff.sweep(self.store, now=time.time() + 31 * day)
+        self.assertEqual(kept(), (False, False))
+
+    def test_read_on_another_device_the_file_an_ai_has_stays(self):
+        for name, target in ((A, "file"), (B, None)):   # B, never handed off, is the control
+            key = self.queue(name)
+            item = next(i for i in self.store.pending() if self.store.item_key(i) == key)
+            path = handoff.write_handoff(self.store, item, self.repo)
+            if target:
+                self.hand([name], target)
+            self.store.finish(item, "read_elsewhere")
+            self.assertEqual(path.exists(), bool(target))
 
 
 class TwoGroupTests(_Flow):
@@ -536,14 +866,18 @@ run(async () => {
         real = {"handoff_preview": preview, "handoff_confirm": self.api.handoff_confirm(preview["token"], "file"),
                 "set_handoff_default": self.api.set_handoff_default("file"),
                 "client_preferences": self.api.client_preferences()}
+        # The document's example went to an AI: marked as read, with its receipt (the other keys are the same).
+        opened = dict(real, handoff_confirm=self.hand([A], "codex")[1])
+        self.assertTrue(opened["handoff_confirm"]["tasks"])
         mock, document = self.mock(), self.document()
         # client_preferences: its handoff part (the other keys are the wizard's and the devices', checked there).
         part = {"client_preferences": lambda result: result["handoff_targets"]}
         for name in self.METHODS:
             pick = part.get(name, lambda result: result)
-            with self.subTest(name=name):
+            with self.subTest(name=name, other="mock"):
                 self.assertEqual(shape(pick(mock[name])), shape(pick(real[name])), name + ": mock")
-                self.assertEqual(shape(pick(document[name])), shape(pick(real[name])), name + ": document")
+            with self.subTest(name=name, other="document"):
+                self.assertEqual(shape(pick(document[name])), shape(pick(opened[name])), name + ": document")
         # The check sees a key the mock forgot (positive control).
         broken = json.loads(json.dumps(mock["handoff_preview"]))
         del broken["targets"]["options"][0]["folder"]

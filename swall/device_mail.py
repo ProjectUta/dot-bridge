@@ -221,7 +221,7 @@ def messages(store, peer, project="all"):
                         analysis_notice=i18n.t("no_ai_notice", lang) if manual else None,
                         analysis_state="none" if manual else "error" if error else "ready" if report else "pending",
                         prior_risk=analyze.prior_risk(item, me),
-                        # A read message handed off before can go again, elsewhere: a handoff is not a read.
+                        # A read message handed off before can go again, elsewhere; one only marked as read cannot.
                         handoff_ready=(reviewable(item) or item["id"] in handed)
                         and (manual or bool(report and not error)))
             if records[item["id"]]:
@@ -370,7 +370,7 @@ def plan(config, store, data, snap, action, values, *, preview=True):
     p.require(item and item["pinned"] == snap.pin and data["pin"] == snap.pin, STALE)
     check_original(config, data, snap, item)
     base.update(id=item["id"], pin=snap.pin)
-    # Handing off (or continuing a card) again is never refused for being read: it is not a read.
+    # Handing off (or continuing a card) again is never refused for being read: the handoff itself marks it so.
     p.require(item["to"] == me and (not item["read"] or action != "read"), STALE)
     base.update(sender=members[item["from"]], raw=item["raw"])
     if action in ("handoff", "continue"):
@@ -431,12 +431,25 @@ def confirm(config, store, data, snap, plan, item):
     seed = p.load_seed(store, snap.roster.members[me])
     path = remote.RECEIPTS + "/" + item["id"] + ".json"
     pending = any(t["group"] == repo["key"] and t["filename"] == path for t in store.read()["outbox"].values())
-    # A handoff is not a read: a receipt on its way (or failed and kept for a retry) only stops another read.
-    p.require(not pending or action != "read", "回执已在队列")
     if action in ("handoff", "continue"):
-        return _hand_off(config, store, repo, plan, item)
+        result = dict(_hand_off(config, store, repo, plan, item), read=False)
+        # A message an AI was opened with is marked as read, as a letter is. A card is not: the user says when its work
+        # is done.
+        if action == "handoff" and result["outcome"] in handoff.OPENED and not item["read"] and not pending:
+            try:
+                receipt = _queue_receipt(store, repo, snap, seed, item, path)
+                result.update(read=True, **{k: receipt[k] for k in ("queued", "job", "undo_until")})
+            except Exception as error:   # the AI has it whatever goes wrong here: it only stays unread
+                handoff.log_unread(store, repo["key"], error)
+        return result
+    # A receipt on its way (or failed and kept for a retry) stops another read, never a handoff.
+    p.require(not pending, "回执已在队列")
     p.require(not item["read"], STALE)
-    row = p.sign(seed, "receipt", {"from": me, "to": item["from"], "at": p.now(), "message": item["id"]})
+    return _queue_receipt(store, repo, snap, seed, item, path)
+
+
+def _queue_receipt(store, repo, snap, seed, item, path):
+    row = p.sign(seed, "receipt", {"from": repo["me"], "to": item["from"], "at": p.now(), "message": item["id"]})
     # As a letter's: the receipt waits its undo window (outbox.UNDO_SECONDS) before it goes out; cancel() until then.
     task = outbox._task(repo, "device", path, snap.pin, undo=True, envelope=row)
     with store.edit() as state:
@@ -473,9 +486,9 @@ def cancel(store, id):
 
 
 def _hand_off(config, store, repo, plan, item):
-    """A device message handed off, or a card continued: one record, never a read (no receipt is queued, the message
-    stays as it was) and never refused for having been done before. A card is checked out in its project folder
-    first; an API is only sent the review (api_payload) and its answer is kept (handoff.ask_api)."""
+    """A device message handed off, or a card continued: one record (confirm then marks a message as read), and never
+    refused for having been done before. A card is checked out in its project folder first; an API is only sent the
+    review (api_payload) and its answer is kept (handoff.ask_api)."""
     check_handoff(store, repo, item)
     target, workspace = plan["target"], plan["workspace"]
     if plan["action"] == "continue" and "host" not in plan:
@@ -503,7 +516,7 @@ def _hand_off(config, store, repo, plan, item):
                                 note=handoff.note_name(store, note) if note else None)
     handoff.add_records(store, [(store.key("devices", item["id"]), record)])
     result = dict(ok=outcome["outcome"] != "failed", outcome=outcome["outcome"],
-                  launched=outcome["outcome"] in ("prefilled", "started"), queued=False, groups=[], record=record["id"])
+                  launched=outcome["outcome"] in handoff.OPENED, queued=False, groups=[], record=record["id"])
     result.update((k, outcome[k]) for k in ("code", "error", "response") if outcome.get(k))
     return result
 
