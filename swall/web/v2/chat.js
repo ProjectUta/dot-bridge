@@ -67,12 +67,13 @@
   // Letter types are wire values: letters carry them as they are; only their display goes through wire().
   var MSG_TYPES = ["提问", "请求", "交接", "闲聊"];  // i18n: wire
   var KEY_POINT_GROUPS = [
-    { kind: "did", label: "chat.digest_did" },
     { kind: "situation", label: "chat.digest_situation" },
-    { kind: "said", label: "chat.digest_said" }
+    { kind: "differs", label: "chat.digest_differs" },
+    { kind: "said", label: "chat.digest_said" },
+    { kind: "did", label: "chat.digest_did" }
   ];
   // Prefixes and bullets the model may write in front of a key point; the model's output is not translated.
-  var KEY_POINT_PREFIX_RE = /^(做了什么|影响我们|影响|说了什么|需要你定|要点)[：:]\s*/;  // i18n: model
+  var KEY_POINT_PREFIX_RE = /^(做了什么|影响我们|影响|和我们有关|和我们的计划不同|说了什么|需要你定|要点)[：:]\s*/;  // i18n: model
   var KEY_POINT_BULLET_RE = /^(?:\d+\s*[.、)\]]|[-•*])\s*/;  // i18n: model
   var DOT_PALETTE = [
     "who-dot--violet",
@@ -1028,7 +1029,8 @@
     if (!Array.isArray(msg.key_points) || !msg.key_points.length) {
       return [];
     }
-    var buckets = { did: [], situation: [], said: [], other: [] };
+    var buckets = { other: [] };
+    KEY_POINT_GROUPS.forEach(function (def) { buckets[def.kind] = []; });
     msg.key_points.forEach(function (pt) {
       var kind = "other";
       var rawText = "";
@@ -1036,7 +1038,7 @@
         rawText = pt.trim();
       } else if (pt && typeof pt === "object" && typeof pt.text === "string") {
         rawText = pt.text.trim();
-        if (pt.kind === "did" || pt.kind === "situation" || pt.kind === "said") {
+        if (KEY_POINT_GROUPS.some(function (def) { return def.kind === pt.kind; })) {
           kind = pt.kind;
         }
       }

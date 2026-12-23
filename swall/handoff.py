@@ -15,7 +15,7 @@ from urllib.parse import quote
 import uuid
 
 from . import apibackends, backends, i18n, session_inbox, settings as prefs, tools
-from .analyze import END, START, cached_analysis, prior_risk, strip_letter_markers, translation_too_long
+from .analyze import END, POINTS, START, cached_analysis, prior_risk, strip_letter_markers, translation_too_long
 from .bridgeroot import bridge_root, paths
 from .executable import ROOT
 from .gitio import Git, checked_sha
@@ -187,7 +187,8 @@ def _append_review(sections, item, report, lang, *, notice=None):
     if report is not None:
         suspicious = "\n".join("- " + s for s in report["suspicious_instructions"])
         analysis = t("analysis_report", lang, suspicious=suspicious or t("nothing", lang),
-                     **dict(report, risk_level=t("risk_" + report["risk_level"], lang)))
+                     risk_level=t("risk_" + report["risk_level"], lang),
+                     **{k: report[k].strip() or t("nothing", lang) for k in POINTS})
         # Quote model output so it cannot forge fixed headings.
         sections.extend(["## " + t("analysis_title", lang), _quote(strip_letter_markers(analysis))])
     if report and report["translated_body"] and not translation_too_long(item["raw"], parsed.get("body")):

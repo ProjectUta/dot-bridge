@@ -178,6 +178,8 @@ JS 在启动时调用，每次操作后调用，空闲时每 2 秒轮询一次�
 ## 7. 信件分析改版（`swall/analyze.py`）
 
 ### 7.1 新 schema
+（已改，以 SPEC.md §4 为准：多一栏 `differs`，各栏写得短，没有可写的留空。）
+
 `said`（≤30000）、`did`（≤30000）、`situation`（≤30000）、`suspicious_instructions`（不变）、`risk_level`（不变）。去掉 `summary` 和 `sender_intent`。
 
 - `said`：对方说了什么，是信的主要内容和要点，可以分段或用要点。

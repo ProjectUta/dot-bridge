@@ -525,7 +525,7 @@ def pending_index(store, items=None, *, reader=None, lang="zh", with_points=Fals
                 if with_points:
                     entry["key_points"] = [
                         {"kind": field, "text": line.strip().removeprefix("- ").strip()}
-                        for field in ("did", "situation", "said")
+                        for field in analyze.POINTS
                         for line in report[field].splitlines() if line.strip()
                     ]
         index[item["repo"], item["filename"]] = entry

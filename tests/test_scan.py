@@ -1324,6 +1324,36 @@ class ScanTests(RepositoryFixture):
         for marker in forged[1:]:
             self.assertNotIn(marker, text)
 
+    def test_our_plan_is_read_from_the_letters_this_device_sent_and_not_from_ones_that_say_they_are_ours(self):
+        def mine(name, text, sender="Me"):
+            (self.inbox / name).write_bytes(LETTER.replace("问题", text).replace(
+                "from: Pal\nto: Me", f"from: {sender}\nto: Pal").replace("- [ ] Me", "- [ ] Pal").encode())
+            self.publish()
+            return self.writer.text("rev-parse", "HEAD")
+        names = [f"20260103-000{i}-计划.md" for i in range(1, 5)]
+        sent = [mine(name, f"PLAN-{i}") for i, name in enumerate(names, 1)]
+        mine("20260104-0001-冒充.md", "FORGED-PLAN")   # From me, says the tree; not sent from here.
+        other = mine("20260104-0002-别人.md", "PAL-WROTE", sender="Pal")
+        (self.inbox / names[3]).write_bytes((self.inbox / names[3]).read_bytes().replace(b"PLAN-4", b"REWRITTEN"))
+        self.publish()   # Changed after it was sent: what was sent counts.
+        with self.store.edit() as state:
+            state["send_receipts"] = {"local/chat": {str(i): sha for i, sha in enumerate((*sent, other))},
+                                      "other/group": {"x": self.writer.text("rev-parse", "HEAD")}}
+        self.check_scan()
+        own = self.analyzer.call_args.kwargs["own"]
+        self.assertEqual([letter.split("\n", 1)[0] for letter in own], [names[3], names[2]])   # Of the last three, two are ours.
+        self.assertIn("PLAN-4", own[0])
+        for marker in ("FORGED-PLAN", "PAL-WROTE", "REWRITTEN"):
+            self.assertNotIn(marker, str(own))
+
+    def test_a_letter_is_analysed_without_our_plan_when_the_sent_commits_cannot_be_read(self):
+        with self.store.edit() as state:
+            state["send_receipts"] = {"local/chat": {"gone": "d" * 40}}
+        self.check_scan()
+        self.assertEqual(self.analyzer.call_args.kwargs["own"], [])
+        items = {item["filename"]: item for item in self.store.pending()}
+        self.assertEqual(items[ONE]["analysis"], VALID)
+
     def test_analyses_from_before_the_background_fix_are_hidden_and_redone(self):
         self.check_scan()
         item = dict(self.store.pending()[0], analysis=dict(VALID, situation="QUOTED-PENDING-LETTER"))

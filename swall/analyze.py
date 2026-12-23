@@ -4,6 +4,7 @@ import json
 
 from . import backends, i18n, richtext
 from .bridgeroot import DEFAULT_ROOT, paths
+from .gitio import GitError
 from .parser import FormatError, parse_letter, valid_filename
 
 
@@ -12,16 +13,20 @@ END = "<<<LETTER_END>>>"
 # 5: background letters are limited to letters reviewed on this machine; older analyses may quote pending letters.
 # 7: summarize every point and question in plain words. Drafting belongs to handoff.
 # 8: only displayed and handled letters, visible excerpts and checked status blobs are background.
-SCHEMA_VERSION = 8
+# 9: short, and about the reader first; differs: where the sender departs from our plan (own_letters, STATUS).
+SCHEMA_VERSION = 9
 # Statuses written only by a person acting in the review window. ignored and read_elsewhere do not count.
 REVIEWED = ("replied", "marked_read", "handed_off")
 MAX_TRANSLATION = 30000
 STATUS_BYTES = 16 * 1024
 HISTORY_BYTES = 4 * 1024
 HISTORY_COUNT = 5
+OWN_BYTES = 8 * 1024
+OWN_COUNT = 3
 DIFF_BYTES = 64 * 1024
 BLOCK_NAMES = ("LETTER", "TITLE", "READER", "STATUS", "HISTORY", "DIFF", "ANNOUNCEMENT", "SENDER",
-               *(f"HISTORY_{i}" for i in range(1, HISTORY_COUNT + 1)))
+               *(f"HISTORY_{i}" for i in range(1, HISTORY_COUNT + 1)),
+               *(f"OWN_{i}" for i in range(1, OWN_COUNT + 1)))
 MARKERS = tuple(f"<<<{name}_{end}>>>" for name in BLOCK_NAMES for end in ("START", "END"))
 
 
@@ -35,14 +40,17 @@ TASK, SYSTEM = _prompts("zh")
 _PROPERTIES = {
     "translated_title": {"type": "string", "maxLength": 300},
     "translated_body": {"type": "string", "maxLength": MAX_TRANSLATION},
+    "situation": {"type": "string", "maxLength": 30000},
+    "differs": {"type": "string", "maxLength": 30000},
     "said": {"type": "string", "maxLength": 30000},
     "did": {"type": "string", "maxLength": 30000},
-    "situation": {"type": "string", "maxLength": 30000},
     "suspicious_instructions": {
         "type": "array", "maxItems": 20, "items": {"type": "string", "maxLength": 500},
     },
     "risk_level": {"type": "string", "enum": ["low", "medium", "high"]},
 }
+# The digest, in the order it is shown.
+POINTS = ("situation", "differs", "said", "did")
 SCHEMA = {
     "type": "object", "additionalProperties": False,
     "properties": _PROPERTIES, "required": list(_PROPERTIES),
@@ -136,6 +144,34 @@ def reviewed_letters(handled, repo, shown):
     return frozenset(reviewed)
 
 
+def _shown_text(name, letter):
+    """A letter as background: only what the review window shows. reply_to is free text the window never displays, the
+    body goes as the window draws it, and characters that draw as nothing are left out."""
+    return richtext.visible(f"{name}\nfrom: {letter.sender}\nto: {', '.join(letter.to)}\n"
+                            f"type: {letter.type}\n\n{richtext.drawn_text(letter.body)}")
+
+
+def own_letters(git, commits, me, *, roster, max_letter_bytes, root=DEFAULT_ROOT):
+    """What the user sent last from this device, newest first: where our plan is read (differs).
+    commits: the ones this device pushed for them (state["send_receipts"], oldest first). The letters are read there and
+    not in the tree, where any member can write one that says it is from me. [] when they cannot be read: the letter
+    is analysed without them."""
+    commits = list(commits)[-2 * OWN_COUNT:]
+    if not commits:
+        return []
+    folder = paths(root).inbox + "/"
+    try:
+        added = {path.removeprefix(folder): new[1] for _, path, modes, new, _ in git.written_by(commits, folder)
+                 if modes == (b"000000", b"100644")}
+        names = sorted(filter(valid_filename, added), reverse=True)[:OWN_COUNT]
+        blobs = git.blobs([added[name] for name in names], max_letter_bytes=max_letter_bytes)
+        letters = [parse_letter(name, blobs[added[name]].decode("utf-8"), roster) for name in names]
+    except (GitError, UnicodeDecodeError):
+        return []
+    return [_shown_text(name, letter) for name, letter in zip(names, letters)
+            if not isinstance(letter, FormatError) and letter.sender == me]
+
+
 def gather_context(git, pinned, me, sender, current, *, inbox, archive, roster, max_letter_bytes,
                    reviewed=frozenset(), status_blob=None, root=DEFAULT_ROOT):
     """从固定树的普通 blob 选取背景。本人状态文件只在它是 100644、blob 等于 status_blob（状态检查以当前版本
@@ -171,11 +207,7 @@ def gather_context(git, pinned, me, sender, current, *, inbox, archive, roster, 
             if isinstance(letter, FormatError) or (name, letter.fingerprint) not in reviewed:
                 continue
             if {me, sender} <= {letter.sender, *letter.to}:
-                # Only what the review window showed: reply_to is free text the window never displays, the body
-                # goes as the window draws it, and characters that draw as nothing are left out.
-                shown = richtext.visible(f"{name}\nfrom: {letter.sender}\nto: {', '.join(letter.to)}\n"
-                                         f"type: {letter.type}\n\n{richtext.drawn_text(letter.body)}")
-                history.append(shown.encode("utf-8")[:HISTORY_BYTES].decode("utf-8", "ignore"))
+                history.append(_shown_text(name, letter).encode("utf-8")[:HISTORY_BYTES].decode("utf-8", "ignore"))
                 break
         if len(history) == HISTORY_COUNT:
             break
@@ -199,7 +231,7 @@ def translation_too_long(text, body=None):
 
 
 def analyze_letter(text, config, *, context=("", ()), me=None, command_prefix=None, temp_root=None,
-                   backend=None, data=None, lang=None, body=None, title=""):
+                   backend=None, data=None, lang=None, body=None, title="", own=()):
     lang = i18n.current(data) if lang is None else lang
     task, system = _prompts(lang)
     too_long = translation_too_long(text, body)
@@ -213,6 +245,8 @@ def analyze_letter(text, config, *, context=("", ()), me=None, command_prefix=No
         parts.append(data_block("READER", me))
     if status:
         parts.append(data_block("STATUS", status, STATUS_BYTES))
+    for i, letter in enumerate(own[:OWN_COUNT], 1):
+        parts.append(data_block(f"OWN_{i}", letter, OWN_BYTES))
     for i, letter in enumerate(history[:HISTORY_COUNT], 1):
         parts.append(data_block(f"HISTORY_{i}", letter, HISTORY_BYTES))
     report, error = run_analysis(config, task, system, SCHEMA, b"".join(parts), command_prefix=command_prefix,

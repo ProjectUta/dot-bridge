@@ -827,16 +827,20 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
         "display_name": "风筝",
         "key_points": [
           {
-            "kind": "did",
-            "text": "完成草稿。"
+            "kind": "situation",
+            "text": "请我们核对字段。"
           },
           {
-            "kind": "situation",
-            "text": "需要核对字段。"
+            "kind": "differs",
+            "text": "对方想先发布；我们打算先核对。"
           },
           {
             "kind": "said",
-            "text": "请确认字段。"
+            "text": "字段名周五定稿。"
+          },
+          {
+            "kind": "did",
+            "text": "完成草稿。"
           }
         ],
         "reply_count": 0,
@@ -1303,9 +1307,10 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
       "translation_error": null,
       "translated_body": null,
       "analysis": {
+        "situation": "请我们核对字段。",
+        "differs": "",
+        "said": "字段名周五定稿。",
         "did": "完成草稿。",
-        "situation": "需要核对字段。",
-        "said": "请确认字段。",
         "risk_level": "low",
         "suspicious_instructions": []
       },

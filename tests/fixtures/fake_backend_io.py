@@ -22,7 +22,7 @@ def read_request(schema_flag):
         time.sleep(60)
     if mode == "exit":
         sys.exit(3)
-    report = {"said": "hello", "did": "nothing", "situation": "unknown", "risk_level": "low",
+    report = {"said": "hello", "did": "nothing", "situation": "unknown", "differs": "", "risk_level": "low",
               "suspicious_instructions": [], "translated_body": "Translated letter",
               "translated_title": "Translated title"}
     if set(schema["required"]) == {"summary", "detail"}:

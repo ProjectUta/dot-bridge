@@ -1094,6 +1094,7 @@
               { kind: "did", text: "复查了两次水位读数。" },
               { kind: "did", text: "拍摄了旧水尺。" },
               { kind: "situation", text: "北岸水位比上周高三厘米。" },
+              { kind: "differs", text: "对方想改成每两周测一次；我们定的是每周一次。" },
               { kind: "said", text: "本周的观测记录需要附照片吗？" }
             ],
             reply_count: 1,

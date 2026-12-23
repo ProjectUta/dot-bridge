@@ -421,6 +421,11 @@ class Git:
                 carried = (path, result) in written
             yield commit, path, modes, carried, old_oid, result[1] if result else None
 
+    def written_by(self, commits, path):
+        """What each of these commits itself changed under path, as _raw_changes gives it."""
+        return list(self._raw_changes("log", "--format=commit%x00%H", "--no-show-signature", "--no-notes", "--root",
+                                      "--no-walk", *commits, paths=(path,)))
+
     def merge_parents(self, old, pinned):
         """区间内每个合并提交的父提交数。"""
         out = self.run("rev-list", "--merges", "--parents", f"{old}..{pinned}", "--").stdout.decode("ascii")
