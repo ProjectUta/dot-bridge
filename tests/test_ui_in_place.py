@@ -1761,6 +1761,24 @@ run(async () => {
 });
 """)
 
+    def test_the_digest_starts_with_what_concerns_us_and_leaves_out_empty_groups(self):
+        self.node(CHAT + r"""
+const points = [["did", "Built it"], ["said", "News"], ["differs", "They wait; we ship"], ["situation", "Please review"]];
+run(async () => {
+  for (const [kept, titles] of [[4, ["For us:", "Differs from our plan:", "What they said:", "What they did:"]],
+                                [2, ["What they said:", "What they did:"]]]) {
+    chat.messages[1].key_points = points.slice(0, kept).map(([kind, text]) => ({kind, text}));
+    const page = card({client_handshake: () => ({ok: true, language: "en"}), get_state: () => ({ok: true, language: "en"})});
+    await page.ready;
+    await page.settle();
+    await open(page, "Title 2.md");
+    assert.deepEqual(one(".ai-digest").querySelectorAll(".digest-group-title").map(text), titles);
+    assert.equal(one(".ai-digest").querySelectorAll(".digest-item").length, kept);
+    page.close && page.close();
+  }
+});
+""")
+
     def test_an_open_letters_buttons_come_after_its_text_with_their_records_under_them(self):
         # The digest, the line that opens the original, the original, then Mark as read, Hand off to AI, Ignore and
         # Add reply, and what was done under them. Opening the original, or pressing a button, moves nothing above.

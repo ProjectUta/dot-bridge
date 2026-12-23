@@ -746,7 +746,7 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 `warnings` 是当前群仍待确认的告警数组，无告警时为 `[]`。每项包含抽屉告警的全部字段，另有字符串 `detail`。它按文件顺序拼接当前语言的缓存解读，每段首行为路径，段间隔一个空行；尚无解读时为空串。其他文件仍在分析时，也可先显示已完成的解读。文件 diff 在展开时按需调用 `get_change(group, sha, path)`。
 
-不占用 UI 写锁。按时间从早到晚返回全群消息。有效信件优先用原信的一句话摘要，缺少时取首个非空正文行（最多 200 字符）。`reply_count` 统计当前提交中直接以本信为 `reply_to` 的历史信件。`key_points` 每行一个对象，`did` 表示已做事项，`situation` 表示影响，`said` 表示核心内容及待答问题。没有通过校验的分析时返回空数组和 null 风险。格式错误项另含 `format_error: true`、`error`，发件人可能为空。未完成首次扫描时 `sha` 为 null、数组为空、`reason` 为 `not_scanned`。
+不占用 UI 写锁。按时间从早到晚返回全群消息。有效信件优先用原信的一句话摘要，缺少时取首个非空正文行（最多 200 字符）。`reply_count` 统计当前提交中直接以本信为 `reply_to` 的历史信件。`key_points` 每行一个对象，依次为 `situation`（要我们做什么、回答什么、有什么影响，含问我们的问题）、`differs`（和我们的计划不同的地方）、`said`（其余新的决定和消息）、`did`（对方做完的、影响我们的事），没有可写的那一类没有对象（见 SPEC.md §4）。没有通过校验的分析时返回空数组和 null 风险。格式错误项另含 `format_error: true`、`error`，发件人可能为空。未完成首次扫描时 `sha` 为 null、数组为空、`reason` 为 `not_scanned`。
 
 ```json
 {
@@ -827,16 +827,20 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
         "display_name": "风筝",
         "key_points": [
           {
-            "kind": "did",
-            "text": "完成草稿。"
+            "kind": "situation",
+            "text": "请我们核对字段。"
           },
           {
-            "kind": "situation",
-            "text": "需要核对字段。"
+            "kind": "differs",
+            "text": "对方想先发布；我们打算先核对。"
           },
           {
             "kind": "said",
-            "text": "请确认字段。"
+            "text": "字段名周五定稿。"
+          },
+          {
+            "kind": "did",
+            "text": "完成草稿。"
           }
         ],
         "reply_count": 0,
@@ -1335,9 +1339,10 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
       "translation_error": null,
       "translated_body": null,
       "analysis": {
+        "situation": "请我们核对字段。",
+        "differs": "",
+        "said": "字段名周五定稿。",
         "did": "完成草稿。",
-        "situation": "需要核对字段。",
-        "said": "请确认字段。",
         "risk_level": "low",
         "suspicious_instructions": []
       },
@@ -2375,7 +2380,7 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 {"args":["<对端 ID>"],"result":{"ok":true,"messages":[{"id":"<消息 ID>","from":"<本机 ID>","to":"<对端 ID>","at":"2026-01-02T12:05:00Z","seq":1,"body":"列出交付清单","read":false,"delivery":"published","handoff_ready":false}]}}
 ```
 
-会话返回 `{ok:true,messages:[...]}`，各行含信封字段（不含签名）、消息 `id`、`read`、`delivery`（pending、failed 或 published）、`handoff_ready`。有待同步回执时另有 `receipt`（pending 或 failed）、`outbox_id` 和 `attempts`：标为已读后回执同群信一样马上推送，推完之前页面显示“已读 · 同步中”。试过还没推出去的（`attempts` 大于 0）可以取消（`client_cancel_outbox([outbox_id])`），消息回到未读；失败的（`receipt` 为 failed）不再重试，再标已读会因回执还在队列里被拒绝，丢弃（同一接口）后才能再标已读。来信另含 `analysis_state`（none、pending、error、ready）、`analysis`、`analysis_error` 和 `prior_risk`。人工模式显示 `analysis_notice`，仍须核对全文。普通消息转到 AI 后标为已读（同群信），只打开文件夹或复制提示不标；接手卡片不算已读、不排回执，由用户点“标为已读”。来信行的 `handoffs` 从早到晚列出转交记录（形状同群信的 `handoffs`，API 给建议的记录 `outcome` 为 `advised`），`handoff_ready` 只看分析：分析好了（或没有 AI、由人审核）就是 true，和读没读、转没转过、回执推没推出去都无关，误标了已读的消息也还能转。卡片行另含 `card`、`card_state`（收到为 pending，在本机打开过 AI、交接单或复制过提示后为 continued，自己发出为 sent，投递进度另看 delivery）及 `chain`。continued 时另有 `continued_at` 和 `continued_by`（最后一次的目标 ID），卡片仍可再接着做。`chain` 从早到晚列出本机可核验的前序卡片 `{id,device,from_ai}`，不含当前卡，遇到缺失或设备不衔接时停止。卡片 ID 为签名信封的 SHA-256。
+会话返回 `{ok:true,messages:[...]}`，各行含信封字段（不含签名）、消息 `id`、`read`、`delivery`（pending、failed 或 published）、`handoff_ready`。有待同步回执时另有 `receipt`（pending 或 failed）、`outbox_id` 和 `attempts`：标为已读后回执同群信一样马上推送，推完之前页面显示“已读 · 同步中”。试过还没推出去的（`attempts` 大于 0）可以取消（`client_cancel_outbox([outbox_id])`），消息回到未读；失败的（`receipt` 为 failed）不再重试，再标已读会因回执还在队列里被拒绝，丢弃（同一接口）后才能再标已读。来信另含 `analysis_state`（none、pending、error、ready；已读、没转交过的消息，分析因升级或换语言作废后不重做，这时为 null，页面不显示分析）、`analysis`、`analysis_error` 和 `prior_risk`。人工模式显示 `analysis_notice`，仍须核对全文。普通消息转到 AI 后标为已读（同群信），只打开文件夹或复制提示不标；接手卡片不算已读、不排回执，由用户点“标为已读”。来信行的 `handoffs` 从早到晚列出转交记录（形状同群信的 `handoffs`，API 给建议的记录 `outcome` 为 `advised`），`handoff_ready` 只看分析：分析好了（或没有 AI、由人审核）就是 true，和读没读、转没转过、回执推没推出去都无关，误标了已读的消息也还能转。卡片行另含 `card`、`card_state`（收到为 pending，在本机打开过 AI、交接单或复制过提示后为 continued，自己发出为 sent，投递进度另看 delivery）及 `chain`。continued 时另有 `continued_at` 和 `continued_by`（最后一次的目标 ID），卡片仍可再接着做。`chain` 从早到晚列出本机可核验的前序卡片 `{id,device,from_ai}`，不含当前卡，遇到缺失或设备不衔接时停止。卡片 ID 为签名信封的 SHA-256。
 
 #### 文件气泡与管理
 

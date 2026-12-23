@@ -648,8 +648,9 @@ class DevicesTests(RepositoryFixture):
 
     def test_a_message_marked_as_read_can_still_be_handed_off(self):
         # By mistake, or while its analysis was under way: only whether there is one counts (or that there is no AI).
-        # "Going" is marked and its receipt pushed during the analysis, "Queued" is marked with its receipt waiting.
-        a, b, ids = self.unread("Going", "Queued")
+        # "Early" is marked and its receipt pushed before its analysis, "Going" during it, "Queued" is marked with its
+        # receipt waiting.
+        a, b, ids = self.unread("Early", "Going", "Queued")
         store = self.b._store
         row = lambda body: next(m for m in self.b.client_devices_messages(a)["messages"] if m["body"] == body)
         args = lambda body: dict(id=ids[body], target="codex")
@@ -657,6 +658,9 @@ class DevicesTests(RepositoryFixture):
         self.sync(self.b)
         self.assertFalse(row("Going")["handoff_ready"])
         self.assertFalse(self.b.client_devices_preview("handoff", args("Going"))["ok"])  # the control: not analyzed yet
+        self.mark(self.b, ids["Early"])
+        self.sync(self.b)
+        self.assertEqual([row("Early")[k] for k in ("read", "handoff_ready", "analysis_state")], [True, False, "pending"])
 
         def analyzer(raw, *_args, **_kwargs):
             if "Going" in raw:
@@ -665,17 +669,17 @@ class DevicesTests(RepositoryFixture):
                 self.assertEqual((row("Going")["read"], row("Going")["handoff_ready"]), (True, False))
             return VALID, None
 
-        devices.sync(self.config, store, analyzer=analyzer, budget=2)
+        devices.sync(self.config, store, analyzer=analyzer, budget=3)
         job = self.mark(self.b, ids["Queued"])["job"]
         self.assertEqual([(row(body)["read"], row(body).get("receipt"), row(body)["handoff_ready"], row(body)["analysis"])
-                          for body in ids], [(True, None, True, VALID), (False, "pending", True, VALID)])
+                          for body in ids], [(True, None, True, VALID)] * 2 + [(False, "pending", True, VALID)])
         with patch("swall.handoff.available_targets", return_value=["codex"]), \
                 patch("swall.handoff.open_handoff", return_value={"outcome": "started"}) as launch:
             for body in ids:
                 result = self.apply(self.b, "handoff", **args(body))
                 self.assertEqual((result["outcome"], result["read"], list(store.read()["outbox"])),
                                  ("started", False, [job]))             # no second receipt
-        self.assertEqual(launch.call_count, 2)
+        self.assertEqual(launch.call_count, 3)
 
     def test_a_message_being_sent_is_not_taken_back_as_a_receipt_is(self):
         # client_cancel_outbox takes back the read receipts of device messages only, not a message on its way.
