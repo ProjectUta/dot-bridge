@@ -1,6 +1,7 @@
 """What this installation writes into the user's folders and the user's global AI files, in one place.
 
-- A group's working folder: its .claude/settings.local.json gets the Claude Code hooks (install_snapshot.HOOK_EVENTS)
+- A group's working folder, and a remote group's (remote: with all the hooks, while this computer is in the group):
+  its .claude/settings.local.json gets the Claude Code hooks (install_snapshot.HOOK_EVENTS)
   and env.BRIDGE_ME, with two switches: the letter reminder is the session report at SessionStart (with BRIDGE_ME);
   the hooks for running sessions (install_snapshot.RUNNING: recording the session at SessionStart, taking in
   handoffs at UserPromptSubmit, forgetting the session at SessionEnd, waking it at FileChanged when the folder's bell
@@ -182,12 +183,25 @@ def wanted_in(root, config, data, folder):
     return wanted(config, data)
 
 
+def remote(data):
+    """The folders of the remote groups this computer is in (remote_groups), as entries like a chat group's: their open
+    sessions take in the messages of the user's other computers by the same hooks."""
+    from .state import read_json
+    try:
+        state = read_json(Path(data) / "state.json", {}) or {}
+        repo = state["devices"]["repo"]
+        return [dict(workdir=row["folder"], me=repo["key"].split("/")[0])
+                for row in state["remote"]["bindings"].values() if row["me"] == repo["me"]]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []
+
+
 def kept_by(root, config, folder, leaving=None):
     """The groups other than leaving that what this installation wrote into folder is for: those that work there
     (locations.linked_groups), but for an old whole-repository group whose user linked another folder, or none
-    (workdir)."""
+    (workdir); and the remote groups there."""
     target = Path(folder).resolve()
-    return [row for row in locations.linked_groups(config, folder, root)
+    return [row for row in [*locations.linked_groups(config, folder, root), *remote(locations.data_dir(root))]
             if row is not leaving and workdir(row, root) == target]
 
 
@@ -1016,7 +1030,7 @@ def sync(root, config, *, preview=False, as_is=False):
     root = Path(root)
     notes = []
     linked, written = set(), set()   # written: once each, also where several groups work in one folder
-    for entry in config.get("repos", ()):
+    for entry in [*config.get("repos", ()), *remote(locations.data_dir(root))]:
         if not isinstance(entry, dict):
             continue
         folder = installer.hook_folder(root, entry)

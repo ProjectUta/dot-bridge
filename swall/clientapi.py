@@ -43,7 +43,7 @@ CLIENT_METHODS = SETUP_METHODS + ("open_setup_wizard", "client_setup_health", "c
                   "client_device_card_continue",
                   "client_devices_messages", "client_devices_send", "client_devices_mark_read",
                   "client_devices_dismiss_notice", "open_device_chat",
-                  "client_remote_status", "client_remote_messages", "client_remote_change",
+                  "client_remote_status", "client_remote_messages", "client_remote_sessions", "client_remote_change",
                   "client_add_group_check", "client_add_group", "client_write_request", "client_leave_group_preview", "client_leave_group_confirm",
                   "client_notices", "client_notice_history", "client_mark_notices_read", "client_mark_notices_unread",
                   "client_pending_invites",
@@ -247,6 +247,9 @@ class ClientApi(SetupApi):
 
     def client_remote_messages(self, group):
         return remote_groups.messages(self._store, group)
+
+    def client_remote_sessions(self, group):
+        return remote_groups.sessions(self._store, group)
 
     @_api_write
     def client_remote_change(self, action, values):

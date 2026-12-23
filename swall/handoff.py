@@ -810,7 +810,8 @@ def _session_ended(data, key):
 # What a session is told, by where the handoff file it is given comes from: its line for one in the file and for several
 # (what the user did, and whether to wait for them), and what wakes it.
 TOLD = {"clicked": ("handoff_inbox_line", "handoff_inbox_many", "handoff_wake_line"),
-        "device": ("handoff_inbox_device", "handoff_inbox_device", "handoff_wake_line")}
+        "device": ("handoff_inbox_device", "handoff_inbox_device", "handoff_wake_line"),
+        "remote": ("remote_inbox_line", "remote_inbox_line", "remote_wake_line")}
 
 
 def queue_for_session(store, folder, note, *, session=None, lang="zh", origin="clicked", count=1):
@@ -818,8 +819,8 @@ def queue_for_session(store, folder, note, *, session=None, lang="zh", origin="c
     key) takes it in, with the line saying which file to read (and where the file is in the data folder, for the hook
     to name it there should a portable install folder move meanwhile). It wakes nobody (push_to_session does). origin:
     what the line says of where it comes from (TOLD): "clicked", letters of the group (count of them in the file) the
-    user just handed off, or "device", a message from another device of theirs. Returns the delivery's name (records
-    keep it)."""
+    user just handed off; "device", a message from another device of theirs; "remote", one to a remote group, to be done
+    without asking (remote_groups). Returns the delivery's name (records keep it)."""
     one, many, wake = TOLD[origin]
     line = t(one if count == 1 else many, lang, path=Path(note), n=count)
     try:

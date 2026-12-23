@@ -1,9 +1,10 @@
 """Remote groups: one project each, shared by one user's own computers through their one device repository.
 
-A message to a computer goes straight to the AI there, in the folder that computer chose for the group. What stands for
-the user is the device's signature: only a device on the signed list (device_protocol.Roster) can write one, and nothing
-else is asked. The files are beside .bridge/, not in it: a version that does not know them never lists them, and goes on
-exchanging device messages (inside .bridge/ it would stop, device_repo.snapshot).
+A message to a computer goes straight to the AI there, in the folder that computer chose for the group: to a Claude
+Code session open there (handoff.push_to_session), else to a new one. What stands for the user is the device's
+signature: only a device on the signed list (device_protocol.Roster) can write one, and nothing else is asked. The files
+are beside .bridge/, not in it: a version that does not know them never lists them, and goes on exchanging device
+messages (inside .bridge/ it would stop, device_repo.snapshot).
 
     .remote/groups/<group>/group.json                 its name, signed by the device that made it
     .remote/groups/<group>/members/<device>.json      whether that device takes its messages, signed by it
@@ -12,6 +13,7 @@ exchanging device messages (inside .bridge/ it would stop, device_repo.snapshot)
 
 The folder of a group is only ever kept on this computer (state["remote"]["bindings"]).
 """
+import contextlib
 import json
 import os
 import re
@@ -19,7 +21,8 @@ import secrets
 import time
 from pathlib import Path
 
-from . import device_protocol as p, device_repo as remote, handoff, i18n, outbox, send as letters
+from . import (device_protocol as p, device_repo as remote, handoff, hooks, i18n, locations, outbox, send as letters,
+               session_inbox)
 from .state import write_text_atomic
 
 TOP = ".remote"
@@ -28,14 +31,18 @@ BAD = "已忽略无法验证的远程群组数据"
 STALE = "远程群组已变化，请重新同步"
 GONE = "这个远程群组不在了，或那台电脑没有加入"
 MEMBER_STATES = ("on", "paused", "left")
-# What a receipt says of a message: an AI session was opened with it, a running one took it, it may have been started
-# (Dot Bridge stopped in between: never tried again), or it could not be.
-RECEIPT_STATES = ("started", "taken", "unsure", "failed")
+# What a receipt says of a message: it waits for a session that is at work (the one thing a later receipt replaces), an
+# AI session was opened with it, a running one took it, it may have been started (Dot Bridge stopped in between: never
+# tried again), or it could not be.
+RECEIPT_STATES = ("queued", "started", "taken", "unsure", "failed")
 CODES = ("", "no_ai", "no_folder", "open_failed", "left")
 LETTER = {"group", "from", "to", "at", "seq", "body", "sig"}
 FILE = re.compile(r"([0-9a-f]{32})/(?:group\.json|(members|letters|receipts)/([0-9a-f-]+)\.json)")
 SMALL = 1024
 STARTING = 120   # seconds a start may take before it counts as one that was interrupted
+# A message left for an open session, in seconds: taken back from one that did not hear the bell; the sender is told
+# that the session is at work; taken back from it all the same (it is most likely asking someone who is not there).
+UNHEARD, BUSY, STUCK = 60, 15, 900
 PERMISSIONS = ("", "acceptEdits", "auto", "bypassPermissions")   # Claude Code's --permission-mode; "": as the user has it set
 
 
@@ -194,38 +201,121 @@ def create(store, name, folder, *, permissions=""):
         seed = _seed(store, data)
         gid = secrets.token_hex(16)
         _queue(state, data, seed, "remote-group", path(gid, "group"), dict(group=gid, name=name))
-        _join(state, data, seed, gid, folder, permissions)
+        _join(state, store, seed, gid, folder, permissions)
     return dict(ok=True, group=gid)
 
 
-def _join(state, data, seed, gid, folder, permissions):
-    local = _local(state)
-    if _binding(state, gid) is None:
-        _close(state, data, gid)
-    local["bindings"][gid] = dict(folder=folder, permissions=permissions, me=data["repo"]["me"])
-    _queue(state, data, seed, "remote-member", path(gid, "members", data["repo"]["me"]), dict(group=gid, state="on"))
+def _join(state, store, seed, gid, folder, permissions, session=""):
+    data, local, before = state["devices"], _local(state), _binding(state, gid)
+    binding = dict(folder=folder, permissions=permissions, session=session, me=data["repo"]["me"])
+    if before is None:
+        _close(state, store, gid)
+    elif before["folder"] != folder:
+        binding.update(session="", paused=before.get("paused", False))   # that session is in the folder before
+        _recall(state, store, gid)
+    else:
+        binding.update({key: before[key] for key in ("paused", "added") if key in before})
+    local["bindings"][gid] = binding
+    _queue(state, data, seed, "remote-member", path(gid, "members", data["repo"]["me"]),
+           dict(group=gid, state="paused" if binding.get("paused") else "on"))
 
 
-def _close(state, data, gid):
+def _take_back(store, run):
+    """Take a message left for an open session back, before it has it. Returns whether that was in time."""
+    return run["state"] == "handed" and session_inbox.withdraw(store.data, run["delivery"])
+
+
+def _recall(state, store, gid=None):
+    """What the sessions open here (in one group's folder) have not taken yet waits again."""
+    for run in _local(state)["runs"].values():
+        if gid in (None, run["group"]) and _take_back(store, run):
+            run["state"] = "again"
+
+
+def _close(state, store, gid):
     """What was sent here while this computer was in the group, and was not begun, is not begun in another folder
     after it left or joined again."""
-    me = data["repo"]["me"]
+    data = state["devices"]
     runs = _local(state)["runs"]
+    _recall(state, store, gid)
     for item in (data.get("remote") or {}).get("messages", {}).values():
-        if (item["group"] == gid and item["to"] == me and "answers" not in item and "receipt" not in item
-                and item["id"] not in runs):
+        if item["group"] == gid and item["to"] == data["repo"]["me"] and _to_begin(item, runs):
             runs[item["id"]] = dict(state="failed", code="left", at=time.time(), group=gid)
 
 
-def join(store, gid, folder, *, permissions=""):
-    """This computer takes the group's messages in folder from now on; again: another folder."""
-    p.require(permissions in PERMISSIONS)
+def _to_begin(item, runs):
+    """Whether this message to this computer has not been begun, or was taken back from a session that had not."""
+    run = runs.get(item["id"])
+    return "answers" not in item and (run["state"] == "again" if run else "receipt" not in item)
+
+
+def join(store, gid, folder, *, permissions="", session=""):
+    """This computer takes the group's messages in folder from now on; again: another folder. session: the open one
+    they go to (sessions) while it is open; "", the one spoken in last."""
+    p.require(permissions in PERMISSIONS and (not session or session_inbox.SESSION.fullmatch(session)))
     folder = _folder(folder, store.data)
     with store.edit() as state:
         data = _active(state)
         p.require(gid in _view(state)["groups"], GONE)
-        _join(state, data, _seed(store, data), gid, folder, permissions)
+        _join(state, store, _seed(store, data), gid, folder, permissions, session)
     return dict(ok=True, group=gid)
+
+
+def _root(store):
+    return locations.root_of_data(store.data).resolve()
+
+
+def _login(state):
+    return state["devices"]["repo"]["key"].split("/")[0]
+
+
+def _hook(config, store, gid):
+    """Claude Code sessions opened in the group's folder from now on can take its messages (the hooks swall.hooks
+    writes; the dialog says so). Where that cannot be, each message opens a new session."""
+    state = store.read()
+    folder, root = Path(_binding(state, gid)["folder"]), _root(store)
+    if (not any(target.startswith("claude") for target in handoff.available_targets(config))
+            or hooks.takes_handoffs(root, folder)):
+        return
+    reminded = hooks.active(root, folder)   # the folder of a chat group too, whose user did not tick these
+    with contextlib.suppress(OSError, ValueError):
+        hooks.install(root, folder, _login(state), running=True, keep_me=True)
+        with store.edit() as state:
+            binding = _binding(state, gid)
+            if reminded and binding is not None:
+                binding["added"] = True
+
+
+def _unhook(config, store, binding):
+    """What was written into a folder the group no longer works in is taken back, as far as nothing else there is
+    for it."""
+    root, folder = _root(store), Path(binding["folder"])
+    state = store.read()
+    shared = any(other["folder"] == binding["folder"] for other in state["remote"]["bindings"].values())
+    with contextlib.suppress(OSError, ValueError), contextlib.ExitStack() as undo:
+        gone = hooks.take_back(root, folder, _login(state), undo, config=config, leaving={})
+        if not gone and binding.get("added") and not shared:
+            hooks.drop_running(root, folder, undo)
+            gone = True
+        undo.pop_all()
+        if gone:
+            handoff.withdraw_folder(store, folder)
+
+
+def _there(store, folder):
+    """The sessions open in a group's folder that a message can go to, the default first. Only those that wake up by
+    themselves: nobody is at this computer to speak to another."""
+    taking = hooks.takes_handoffs(_root(store), folder)
+    return [row for row in handoff.open_sessions(store, folder, taking=taking) if row["open"] and row["can_wake"]]
+
+
+def sessions(store, gid):
+    """For the group's settings: whether open sessions can take its messages, those there are, and the one chosen."""
+    binding = _binding(store.read(), gid)
+    p.require(binding is not None, GONE)
+    rows, chosen = _there(store, binding["folder"]), binding.get("session", "")
+    return dict(ok=True, taking=hooks.takes_handoffs(_root(store), binding["folder"]),
+                sessions=rows, chosen=chosen if any(row["id"] == chosen for row in rows) else "")
 
 
 def _asks_first(config, store, gid):
@@ -273,10 +363,12 @@ def set_state(store, gid, wanted):
         local = _local(state)
         p.require(_binding(state, gid) is not None, GONE)
         if wanted == "left":
-            _close(state, data, gid)
+            _close(state, store, gid)
             del local["bindings"][gid]
         else:
             local["bindings"][gid]["paused"] = wanted == "paused"
+            if wanted == "paused":
+                _recall(state, store, gid)
         _queue(state, data, _seed(store, data), "remote-member", path(gid, "members", data["repo"]["me"]),
                dict(group=gid, state=wanted))
     return dict(ok=True, group=gid)
@@ -287,6 +379,8 @@ def pause_all(store, paused):
     p.require(type(paused) is bool)
     with store.edit() as state:
         _local(state)["paused"] = paused
+        if paused:
+            _recall(state, store)
     return dict(ok=True, paused=paused)
 
 
@@ -410,19 +504,29 @@ def send(config, store, gid, to, body, *, answers=None):
 
 def change(config, store, action, values):
     """The windows' one way in: everything here is the user's own choice on this computer, or a message of theirs."""
-    fields = {"create": {"name", "folder", "permissions"}, "join": {"group", "folder", "permissions"},
+    fields = {"create": {"name", "folder", "permissions"}, "join": {"group", "folder", "permissions", "session"},
               "state": {"group", "state"}, "pause_all": {"paused"}, "read": {"group"}, "open": {"group"},
               "send": {"group", "to", "body"}}
     p.require(isinstance(action, str) and action in fields and isinstance(values, dict)
               and values.keys() == fields[action] and all(isinstance(values[k], str) for k in values if k != "paused"),
               "无效的设备操作")
-    if action in ("create", "join"):
-        result = (create(store, values["name"], values["folder"], permissions=values["permissions"])
-                  if action == "create" else
-                  join(store, values["group"], values["folder"], permissions=values["permissions"]))
+    if action in ("create", "join", "state"):
+        state = store.read()
+        before = _binding(state, values["group"]) if action != "create" and "devices" in state else None
+        if action == "create":
+            result = create(store, values["name"], values["folder"], permissions=values["permissions"])
+        elif action == "join":
+            result = join(store, values["group"], values["folder"], permissions=values["permissions"],
+                          session=values["session"])
+        else:
+            result = set_state(store, values["group"], values["state"])
+        now = _binding(store.read(), result["group"])
+        if before and (now is None or now["folder"] != before["folder"]):
+            _unhook(config, store, before)
+        if action == "state":
+            return result
+        _hook(config, store, result["group"])
         return dict(result, open_once=_asks_first(config, store, result["group"]))
-    if action == "state":
-        return set_state(store, values["group"], values["state"])
     if action == "pause_all":
         return pause_all(store, values["paused"])
     if action == "read":
@@ -475,9 +579,11 @@ def prepare(config, data, snap, task):
     if entry is None:
         return name, (*remote.ADD, raw)
     p.require(entry[0] == b"100644", STALE)
-    if snap.git.blob(snap.pin, name) == raw:
+    there = snap.git.blob(snap.pin, name)
+    if there == raw:
         return None, None
-    p.require("state" in row and "message" not in row, STALE)   # only a device's own state is written again
+    # Only a device's own state is written again, and what became of a message that waited for a session.
+    p.require("state" in row and ("message" not in row or p.parse(there)["state"] == "queued"), STALE)
     return name, (b"100644", b"100644", raw)
 
 
@@ -493,20 +599,25 @@ def due(state):
     seen = data.get("remote") or {}
     runs = local.get("runs", {})
     rows = [m for m in seen.get("messages", {}).values()
-            if m["to"] == me and "answers" not in m and "receipt" not in m and m["id"] not in runs
-            and m["group"] in seen.get("groups", {})
+            if m["to"] == me and _to_begin(m, runs) and m["group"] in seen.get("groups", {})
             and (binding := _binding(state, m["group"])) and not binding.get("paused")]
     return sorted(rows, key=lambda m: (m["at"], m["from"], m["seq"]))
 
 
+def _said(run):
+    """What a run's receipt says; None while there is nothing to say."""
+    return run["state"] if run["state"] in RECEIPT_STATES else "queued" if run.get("queued") else None
+
+
 def _untold(state):
-    """[(message, run)] that have come to an end here, whose sender has not been told."""
+    """[(message, run)] whose sender has not been told how it stands here."""
     data = state.get("devices", {})
     if data.get("status") != "active":
         return []
     known = _view(state)["messages"]
+    told = {key: item.get("receipt", {}).get("state") for key, item in known.items()}
     return [(known[key], run) for key, run in state.get("remote", {}).get("runs", {}).items()
-            if run["state"] != "starting" and key in known and "receipt" not in known[key]]
+            if key in known and told[key] in (None, "queued") and _said(run) not in (None, told[key])]
 
 
 def _tell(store, state):
@@ -517,8 +628,32 @@ def _tell(store, state):
         seed = _seed(store, data)
         for item, run in rows:
             _queue(state, data, seed, "remote-receipt", path(item["group"], "receipts", item["id"]),
-                   dict(group=item["group"], to=item["from"], message=item["id"], state=run["state"],
+                   dict(group=item["group"], to=item["from"], message=item["id"], state=_said(run),
                         code=run.get("code", "")))
+
+
+def _followed(store, state, now):
+    """{message: (its run's state, what has changed of the run)}: a start that was cut off, and what became of those left
+    for an open session. One taken back from it (_take_back: never once a session has it) is begun anew elsewhere."""
+    moved = {}
+    for key, run in state.get("remote", {}).get("runs", {}).items():
+        age, change = now - run["at"], None
+        if run["state"] == "starting" and age > STARTING:
+            change = dict(state="unsure")
+        elif run["state"] == "handed":
+            where = handoff.delivery_state(store, run["delivery"])
+            limit = {"waiting": UNHEARD, "busy": STUCK}.get(where)
+            if limit and age > limit and _take_back(store, run):
+                where = "withdrawn"
+            if where == "withdrawn":
+                change = dict(state="again", tried=[*run.get("tried", ()), run["session"]])
+            elif where in ("taken", None):   # None: not known any more, so it may have been taken
+                change = dict(state="taken" if where else "unsure")
+            elif where == "busy" and age > BUSY and not run.get("queued"):
+                change = dict(queued=True)
+        if change:
+            moved[key] = run["state"], change
+    return moved
 
 
 def run_due(config, store, *, opener=None, now=None):
@@ -527,30 +662,33 @@ def run_due(config, store, *, opener=None, now=None):
     changed here."""
     now = time.time() if now is None else now
     state = store.read()
-    cut = [key for key, run in state.get("remote", {}).get("runs", {}).items()
-           if run["state"] == "starting" and now - run["at"] > STARTING]
-    changed = bool(cut or _untold(state))
+    moved = _followed(store, state, now)
+    changed = bool(moved or _untold(state))
     if changed:
         with store.edit() as live:
-            for key in cut:
-                if live["remote"]["runs"][key]["state"] == "starting":
-                    live["remote"]["runs"][key].update(state="unsure", code="", ended=now)
+            for key, (before, change) in moved.items():
+                run = live["remote"]["runs"][key]
+                if run["state"] == before:
+                    run.update(change)
             _tell(store, live)
+        state = store.read()
     for item in due(state):
         with store.edit() as live:
             # Again under the lock: another process of this installation may have begun it, or the user paused.
             if all(m["id"] != item["id"] for m in due(live)):
                 continue
             local = _local(live)
-            local["runs"][item["id"]] = dict(state="starting", at=now, group=item["group"])
-            binding = dict(local["bindings"][item["group"]])
+            before = local["runs"].get(item["id"], {})
+            local["runs"][item["id"]] = dict({key: before[key] for key in ("tried", "queued") if key in before},
+                                             state="starting", at=now, group=item["group"])
+            binding = dict(local["bindings"][item["group"]], tried=before.get("tried", []))
         changed = True
         try:
-            outcome, code = (opener or _open)(config, store, item, binding)
+            result = (opener or _open)(config, store, item, binding)
         except (OSError, ValueError, RuntimeError):
-            outcome, code = "failed", "open_failed"
+            result = dict(state="failed", code="open_failed")
         with store.edit() as live:
-            _local(live)["runs"][item["id"]].update(state=outcome, code=code, ended=time.time())
+            _local(live)["runs"][item["id"]].update(result)
             _tell(store, live)
     return changed
 
@@ -585,14 +723,22 @@ def _target(config, store, binding):
 
 
 def _open(config, store, item, binding):
-    """A new session in the group's folder. The one place that will first look for a session already open there."""
+    """Give a message to a session open in the group's folder (the one chosen for it, else the default; none it was
+    taken back from), else to a new one. Returns what its run says now."""
     try:
         folder = _folder(binding["folder"], store.data)
     except (OSError, ValueError):
-        return "failed", "no_folder"
+        return dict(state="failed", code="no_folder")
+    rows = [row for row in _there(store, folder) if row["id"] not in binding["tried"]]
+    if rows:
+        row = next((row for row in rows if row["id"] == binding.get("session")), rows[0])
+        pushed = handoff.push_to_session(store, folder, note(store, item), session=row["id"],
+                                         lang=i18n.current(store.data), origin="remote")
+        if pushed:
+            return dict(state="handed", delivery=pushed["delivery"], session=row["id"])
     target, extra = _target(config, store, binding)
     if target is None:
-        return "failed", "no_ai"
+        return dict(state="failed", code="no_ai")
     result = handoff.open_handoff(dict(kind="devices"), note(store, item), target, config=config, data=store.data,
                                   workspace=folder, available=[target], arguments=extra)
-    return ("started", "") if result["outcome"] == "started" else ("failed", "open_failed")
+    return dict(state="started") if result["outcome"] == "started" else dict(state="failed", code="open_failed")

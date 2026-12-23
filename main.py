@@ -364,6 +364,15 @@ def _report_project(path, config):
     return None, "该仓库路径未在 config.json 中配置"
 
 
+def _only_remote(path, data):
+    """这个文件夹只绑了远程群组（swall.remote_groups）、没关联群聊：它的会话只收消息，开头没有要报告的。"""
+    try:
+        from swall import hooks
+        return path is not None and any(Path(row["workdir"]).resolve() == Path(path).resolve() for row in hooks.remote(data))
+    except REPORT_ERRORS:
+        return False
+
+
 def _setup_hint(data, config=None):
     # A broken installation must never suppress the independent health verdict.
     try:
@@ -478,6 +487,8 @@ def session_report_command(args, *, data, config=None, store=None, gh_runner=Non
         except REPORT_ERRORS as e:
             config_error = _report_error(e)
     project = _report_project(_repo_arg(args), config)
+    if project[0] is None and _only_remote(_repo_arg(args), data):
+        return 0
     repos = project[0] or []
     scope = []
     if repos:

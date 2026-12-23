@@ -2687,6 +2687,10 @@
     remoteMessages: function (group) {
       return isPywebviewPresent() ? callApi("client_remote_messages", [group]) : Promise.resolve({ok: true, messages: []});
     },
+    remoteSessions: function (group) {
+      return isPywebviewPresent() ? callApi("client_remote_sessions", [group])
+        : Promise.resolve({ok: true, taking: false, sessions: [], chosen: ""});
+    },
     remoteChange: function (action, values) {
       return isPywebviewPresent() ? callApi("client_remote_change", [action, values])
         : Promise.resolve({ok: false, error: DotBridgeI18n.T("mock.api_unavailable")});

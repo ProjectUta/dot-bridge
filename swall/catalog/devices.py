@@ -11,6 +11,16 @@ MESSAGES = {
         '## When it is done\n\nWrite the result (what you did, what you found, what you could not do) to {file} in UTF-8, then run this command. It goes back to the computer the user wrote from. The user asked for this answer, so it needs no preview. Send it once.',
         '## 終わったら\n\n結果（したこと、わかったこと、できなかったこと）を UTF-8 で {file} に書き、次のコマンドを実行してください。ユーザーの PC に送り返されます。ユーザーが求めた返信なので、プレビューは不要です。送信は 1 回だけにしてください。',
     ),
+    "remote_inbox_line": (
+        '[Dot Bridge] 用户本人从自己的另一台电脑发来一条消息，要你直接照做，不用等确认。请读 {path}，做完按里面写的把结果发回去。',
+        '[Dot Bridge] The user sent a message from another computer of their own. Do what it says without waiting for a confirmation: read {path}, and send the result back as it describes when you are done.',
+        '[Dot Bridge] ユーザー本人が自分の別の PC からメッセージを送りました。確認を待たず、そのまま実行してください。{path} を読み、終わったら書かれている方法で結果を送り返してください。',
+    ),
+    "remote_wake_line": (
+        '[Dot Bridge] 用户从自己的另一台电脑发来一条消息。',
+        '[Dot Bridge] The user sent a message from another computer of their own.',
+        '[Dot Bridge] ユーザーが自分の別の PC からメッセージを送りました。',
+    ),
     "remote_answered": ('结果已发回「{device}」', 'Answer sent to “{device}”', '結果を「{device}」に送りました'),
     "remote_answer_queued": (
         '结果已排队，联网后自动发回「{device}」，不用重发',

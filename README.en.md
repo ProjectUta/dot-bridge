@@ -161,7 +161,7 @@ Handing messages to a running session needs four more hooks (SessionStart record
 
 1. In **Remote Sessions**, select **New remote group**, give it a name and choose the project's folder on this computer.
 2. On the other computer, click the group in **Remote Sessions**, choose the project's folder there and select **Join**. If you are asked to open it once first, select **Open now** and answer what the AI asks.
-3. Open the group, choose a computer, write what is to be done and select **Send**. The AI there opens a new session in its own project folder, does the work and sends the result back to the group.
+3. Open the group, choose a computer, write what is to be done and select **Send**. The AI there does the work in its own project folder and sends the result back to the group. A Claude Code session open in that folder gets the message, the one used last unless you choose another in the group's **Settings**. With none open, a new session starts.
 
 Messages in a group are carried out on arrival, without asking each time. Dot Bridge only obeys the computers on your own list: a message whose device signature does not match is discarded. Each message is begun at most once, and nothing is repeated by itself after a power cut or an interruption. To stop a computer from taking work, pause or leave the group under its **Settings**, or select **Pause all remote work** in the **Remote Sessions** menu.
 

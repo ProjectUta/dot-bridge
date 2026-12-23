@@ -7,6 +7,7 @@ Screenshots go to build/devices-check. All Git writes use a temporary origin.
 import json
 import os
 import shutil
+import time
 import unittest
 from contextlib import ExitStack
 from pathlib import Path
@@ -22,7 +23,7 @@ except ImportError:
     sync_playwright = None
 
 from swall import backends, desktop, device_mail, device_protocol as protocol, device_repo
-from swall import devices, handoff, health, i18n, outbox, remote_groups, scan, webui
+from swall import devices, handoff, health, i18n, outbox, remote_groups, scan, session_inbox, webui
 from swall.gitio import Git
 from swall.state import write_json
 from tests import test_devices
@@ -765,7 +766,44 @@ class DevicesJourney(unittest.TestCase):
         there.locator("#remote-settings-btn").click()
         expect(there.locator("#remote-folder")).to_have_value(str(folders[1]))
         expect(there.locator("#remote-permissions")).to_have_value("bypassPermissions")
+        expect(there.locator("#remote-session option")).to_have_text(["最近在用的会话，没有就开新的"])
         self.shot(there, "r09-settings")
+        # Two sessions open there: the one chosen gets the next message, and no new one starts.
+        store = self.b.store
+        self.launch.reset_mock()
+        self.stack.enter_context(patch.object(session_inbox, "bell_made", return_value=None))
+        for name, pid in (("整理素材", os.getppid()), ("剪片头", os.getpid())):
+            session_inbox.register(store.data, folders[1], name, title=name, pid=pid, can_wake=True)
+        there.get_by_text("取消", exact=True).click()
+        there.locator("#remote-settings-btn").click()
+        expect(there.locator("#remote-session option")).to_have_count(3)
+        there.locator("#remote-session").select_option("整理素材")
+        self.shot(there, "r09-sessions")
+        self.confirm(there, "保存")
+        expect(there.locator(".device-modal-title")).to_have_text("先在这台电脑上打开一次")
+        there.get_by_text("以后再说", exact=True).click()
+        self.fast_sync(self.b, outgoing=True)
+        field.fill("把片头再缩短一秒")
+        chat.locator("#composer-send").click()
+        self.fast_sync(self.a, outgoing=True)
+        self.fast_sync(self.b)
+        remote_groups.run_due(self.b.api._config, store)
+        self.assertEqual(session_inbox.claim(store.data, folders[1], "剪片头"), [])
+        given, = session_inbox.wake(store.data, folders[1], "整理素材")
+        self.assertIn("另一台电脑", given)
+        remote_groups.run_due(self.b.api._config, store, now=time.time() + remote_groups.BUSY + 5)
+        self.assertTrue(devices.drain(self.b.api._config, store))
+        self.fast_sync(self.a)
+        pill = chat.locator(".device-msg-card").last.locator(".device-delivery-pill")
+        expect(pill).to_have_text("会话正忙，办完手上的事就做")
+        self.shot(chat, "r09-busy")
+        self.assertEqual(len(session_inbox.claim(store.data, folders[1], "整理素材")), 1)
+        remote_groups.run_due(self.b.api._config, store)
+        self.assertTrue(devices.drain(self.b.api._config, store))
+        self.fast_sync(self.a)
+        expect(pill).to_have_text("已交给正在用的会话")
+        self.launch.assert_not_called()
+        there.locator("#remote-settings-btn").click()
         there.get_by_text("暂停接收", exact=True).click()
         expect(there.locator(".device-modal")).to_have_count(0)
         self.fast_sync(self.b, outgoing=True)

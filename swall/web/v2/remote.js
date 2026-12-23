@@ -10,7 +10,7 @@
   var PERMISSIONS = [["", "remote.permissions_as_usual"], ["acceptEdits", "remote.permissions_accept_edits"],
     ["auto", "remote.permissions_auto"], ["bypassPermissions", "remote.permissions_bypass"]];
   // What a receipt says, and why a message was not begun: [how the pill looks, its words].
-  var RECEIPTS = { started: ["read", "remote.state_started"], taken: ["read", "remote.state_taken"],
+  var RECEIPTS = { queued: ["sent", "remote.state_queued"], started: ["read", "remote.state_started"], taken: ["read", "remote.state_taken"],
     unsure: ["failed", "remote.state_unsure"] };
   var FAILURES = { no_ai: "remote.state_failed_no_ai", no_folder: "remote.state_failed_no_folder",
     open_failed: "remote.state_failed_open_failed", left: "remote.state_failed_left" };
@@ -114,6 +114,24 @@
           row.appendChild(chooseRow);
           row.appendChild(el("div", "device-dialog-hint", T("remote.folder_hint")));
 
+          if (joined) {
+            fields.session = el("select", "remark-input setting-select");
+            fields.session.id = "remote-session";
+            fields.session.appendChild(new Option(T("remote.session_default"), ""));
+            var sessions = field(T("remote.session_label"), fields.session);
+            var none = el("div", "device-dialog-hint is-hidden-el", T("remote.session_none"));
+            sessions.appendChild(none);
+            Promise.resolve(data().remoteSessions(group.id)).then(function (res) {
+              if (!res || !res.ok) return;
+              fields.session.classList.toggle("is-hidden-el", !res.taking);
+              none.classList.toggle("is-hidden-el", res.taking);
+              res.sessions.forEach(function (one) {
+                fields.session.appendChild(new Option(one.title || one.short, one.id));
+              });
+              fields.session.value = res.chosen;
+            }, function () {});
+          }
+
           fields.permissions = el("select", "remark-input setting-select");
           fields.permissions.id = "remote-permissions";
           PERMISSIONS.forEach(function (row) {
@@ -153,8 +171,12 @@
             return;
           }
           var values = { folder: folder, permissions: fields.permissions.value };
-          if (group) values.group = group.id;
-          else values.name = fields.name.value.trim();
+          if (group) {
+            values.group = group.id;
+            values.session = joined ? fields.session.value : "";
+          } else {
+            values.name = fields.name.value.trim();
+          }
           run({ action: group ? "join" : "create", values: values, entered: true });
         }
       });
@@ -407,7 +429,7 @@
         var said = RECEIPTS[msg.receipt.state];
         return said ? [said[0], T(said[1])] : ["failed", T(FAILURES[msg.receipt.code] || "remote.state_failed")];
       }
-      if (!msg.mine) return ["pending", T(msg.run === "starting" ? "remote.state_starting" : "remote.state_waiting_here")];
+      if (!msg.mine) return ["pending", T(msg.run ? "remote.state_starting" : "remote.state_waiting_here")];
       var there = st.group && st.group.devices.find(function (one) { return one.id === msg.to; });
       if (st.group && !there) return ["failed", T("remote.state_failed_left")];
       return ["sent", T(there && there.state === "paused" ? "remote.state_paused_there" : "remote.state_waiting")];

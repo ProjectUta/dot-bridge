@@ -2270,6 +2270,7 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 | `client_devices_mark_read(id)` | `devicesMarkRead(id)` | 把收到的一条消息或卡片标为已读 |
 | `client_remote_status()` | `remoteStatus()` | 远程群组列表 |
 | `client_remote_messages(group)` | `remoteMessages(group)` | 一个远程群组的消息 |
+| `client_remote_sessions(group)` | `remoteSessions(group)` | 这个群组的文件夹里能接消息的会话，与选定的那个 |
 | `client_remote_change(action, values)` | `remoteChange(action, values)` | 新建、加入、设置远程群组，以及发消息 |
 | `client_device_file_action(id, action, path=null, confirmed=false)` | `deviceFileAction` | 操作单个附件 |
 | `client_device_stage_begin(name, size)` | `deviceStageBegin` | 创建私有暂存文件 |

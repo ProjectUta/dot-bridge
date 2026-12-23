@@ -403,7 +403,7 @@ def remote_group(root, a, b, peer):
 
         def opener(config, store, item, binding):
             started.append((item["body"], binding["folder"]))
-            return "started", ""
+            return dict(state="started")
 
         for _ in range(2):
             remote_groups.run_due(CONFIG, b, opener=opener)
