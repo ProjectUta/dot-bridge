@@ -106,7 +106,7 @@ Gemini CLI 已弃用：个人 Google 账号登录被拒（"client is no longer s
   - 选 CLI 时在关联工作目录开新终端，Windows 用 `CREATE_NEW_CONSOLE`，macOS 用 Terminal 打开 `.command` 脚本。
   - 交接单路径必须在 `store` 的交接目录之下，并且只含可打印字符，否则拒绝（保留 `_check_path`）。
   - 打开失败返回 `failed` 和原因，用户可以重试。
-- 「转到 AI」按设置直接转交，未设置时用推荐去处。启动 CLI 或成功预填桌面应用后，信移出待审并立即排已读回执。只打开交接单文件夹或复制提示不标已读。转交失败可以重试。
+- 「转到 AI」按设置直接转交，未设置时用推荐去处。转交后信件仍待审。接收会话先询问是否标为已读，同意后运行交接单中的 `mark-read --id HANDOFF_ID`，只为本人排回执，再继续处理。未确认就停止。
 - 设置里保存转交去处（`set_handoff_default`）。先列桌面应用，再列可用 CLI，最后是打开交接单文件夹和复制提示。
   - 未保存时优先选分析后端的桌面应用和同名 CLI。未保存且没有可用 AI 时打开交接单文件夹。保存的去处失效时提示在设置里重选，不转交、不标已读。
   - 点击当前显示的默认去处也会保存。切换分析后端后重新读取设置：已选去处仍可用时继续用它，使用默认去处时按新后端重算。
@@ -117,7 +117,7 @@ Gemini CLI 已弃用：个人 Google 账号登录被拒（"client is no longer s
 - `get_state()` 顶层新增 `"backend": {"id": "codex", "label": "Codex"}`，表示当前设置的后端。
 - `get_state()`、`get_settings()`、`client_preferences()` 都给同一个 `handoff_targets`（TargetView）。不认识的去处显示“未知去处”，不再当成 Claude。
 - `letter` 新增 `analysis_backend_label`，表示这份分析由哪个后端生成；旧缓存没有这项时填 `"Claude"`。
-- 去处为 Claude 桌面版或 Claude Code CLI、该群已勾选会话钩子且关联目录有过去 12 小时内活跃的 Claude Code 会话时，先投到该目录的会话收件箱。任一会话收到“看新信”等明确请求时才能领取，其他消息只更新活动时间。领取后才标已读，24 小时无人领取则提醒一次，可重新转交。等待时再点转交会撤回投递并新开会话，若已被领取则不重复打开。没有活跃会话时照常新开。
+- 去处为 Claude 桌面版或 Claude Code CLI、该群已勾选会话钩子且关联目录有过去 12 小时内活跃的 Claude Code 会话时，先投到该目录的会话收件箱。任一会话收到“看新信”等明确请求时才能领取，其他消息只更新活动时间。领取不标已读。24 小时无人领取则提醒一次，可重新转交。等待时再点转交会撤回投递并新开会话。没有活跃会话时照常新开。
 - 会话钩子默认关闭，只能在工作目录卡片里勾选。钩子只检查输入的前 4000 个字符，在同一小句内识别中英日文的读信请求，排除前置否定和讨论新信功能的说法。领取时输出一行，指向原交接单。
 - 新增方法，并加入 `_METHODS`：
   - `get_settings()`：只读，完整示例见 `docs/API-client-v2.md`。`backend` 和 `options` 给出分析后端及选项，`available` 表示能否选择这个后端。`handoff_targets` 是转交去处（TargetView）。
@@ -154,7 +154,7 @@ Gemini CLI 已弃用：个人 Google 账号登录被拒（"client is no longer s
   - 分析后端选项下方用小字显示 `detail`；`available: false` 的选项置灰，不能选。
   - 点选后调用对应的 `set_backend` 或 `set_handoff_default`，用现有的提示样式显示返回的 `message` 或 `error`。
   - 点面板外部或按 Esc 关闭面板。
-- 交接按钮写“转到 AI”，按设置直接转交，待审信已转交过时显示“已转交过”，仍可标已读。
+- 交接按钮写“转到 AI”，按设置直接转交，待审信已转交过时显示“已转交，还没确认已读”，仍可标已读或再次转交。
 - 分析卡片的角落用小字显示"由 ${analysis_backend_label} 分析"。
 - 预览用的模拟数据同步设置和交接接口，方便脱离后端预览。
 - `tests/test_web_static.py` 如果会检查静态文本，同步修改。

@@ -164,10 +164,10 @@ class WorkspaceTests(unittest.TestCase):
 
 class NoteTests(unittest.TestCase):
     """T2: a handoff file names the reviewed copy by absolute path, never a relative .bridge/ path, and says that
-    the AI checks no receipt and writes no local path in a reply."""
+    the AI asks first and writes no local path in a reply."""
 
-    SAYS = {"zh": ("不要勾选回执", "回信里不要写本机路径"), "en": ("does not check receipts", "Do not put local paths"),
-            "ja": ("チェックを入れたり", "ローカルのパス")}
+    SAYS = {"zh": ("先问用户", "回信里不要写本机路径"), "en": ("First ask the user", "Do not put local paths"),
+            "ja": ("最初にユーザーに", "ローカルのパス")}
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -193,9 +193,11 @@ class NoteTests(unittest.TestCase):
             with self.subTest(lang=lang):
                 i18n.save(self.store.data, lang)
                 item = dict(self.item, analysis_language=lang)
-                note = handoff.write_handoff(self.store, item, self.repo)
+                note, token = handoff.handoff_note(self.store, item, self.repo)
+                key = self.store.item_key(item)
                 single = note.read_text("utf-8")
-                batch = handoff.write_merged_handoff(self.store, item["repo"], {"k": single}, lang).read_text("utf-8")
+                batch = handoff.write_merged_handoff(self.store, item["repo"], {key: single}, lang,
+                                                       tokens={key: token}).read_text("utf-8")
                 for text in (single, batch):
                     self.assertEqual(RELATIVE_BRIDGE.findall(self.fixed_part(text)), [])
                     self.assertIn(str(copy / "inbox" / item["filename"]), text)
@@ -211,6 +213,9 @@ class NoteTests(unittest.TestCase):
                 device = handoff.write_device_handoff(self.store, device_item, plan).read_text("utf-8")
                 self.assertEqual(RELATIVE_BRIDGE.findall(device), [])
                 self.assertIn(i18n.t("device_local_paths", lang), device)
+                for text in (single, batch, device):
+                    self.assertIn(i18n.t("mark_read_step", lang), text)
+                    self.assertEqual(text.count("mark-read --id "), 1)
 
     def test_the_working_folder_caution_only_when_it_is_another_folder(self):
         i18n.save(self.store.data, "zh")
@@ -277,28 +282,30 @@ class DirectTests(_Flow):
         self.assertFalse(self.store.read()["outbox"])
         self.assertEqual(len(self.store.pending()), 2)
 
-    def test_batch_skips_completed_letters(self):
+    def test_batch_includes_previously_handed_off_letters(self):
         a, b = self.queue(A), self.queue(B)
         with self.store.edit() as state:
             state["handoffs"] = {a: [dict(outcome="legacy", at=time.time())]}
         only = self.api.handoff_many([a])
-        self.assertFalse(only["ok"])
+        self.assertTrue(only["ok"])
         result = self.api.handoff_many([a, b])
-        self.assertEqual((result["done"], result["failed"]), (1, []))
-        self.assertEqual(only["error"], i18n.t("handoff_already_sent", self.api._lang()))
-        self.calls["opener"].assert_called_once()
+        self.assertEqual((result["done"], result["failed"]), (2, []))
+        self.assertEqual(self.calls["opener"].call_count, 2)
+        self.assertFalse(self.store.read()["outbox"])
 
-    def test_saved_target_reads_once_and_the_receipt_survives_restart(self):
+    def test_saved_target_can_receive_the_same_letter_again_until_confirmed(self):
         key = self.queue(B)
         self.api.set_handoff_default("claude-cli")
         result = self.api.handoff(key)
-        self.assertTrue(result["queued"], result)
+        self.assertFalse(result["queued"], result)
         self.assertEqual(self.calls["launcher"].call_args.args[1], self.work.resolve())
-        self.assertFalse(self.api.handoff(key)["ok"])
-        self.calls["launcher"].assert_called_once()
-        self.assertFalse(self.store.pending())
+        self.assertTrue(self.api.handoff(key)["ok"])
+        self.assertEqual(self.calls["launcher"].call_count, 2)
+        self.assertEqual(len(self.store.pending()), 1)
         migration.migrate(self.store, self.config["repos"])
         self.assertNotIn("handoffs", self.message(B))
+        self.assertTrue(self.message(B)["awaiting_read"])
+        self.mark_sheet(key)
         self.assertTrue(self.drain())
         self.assertIn(b"- [x] Wren", self.remote.blob("main", f"{send.ARCHIVE}/{B}"))
 
@@ -314,29 +321,31 @@ class DirectTests(_Flow):
             self.assertTrue(self.api.handoff(key)["ok"])
             self.assertFalse(self.store.read()["outbox"])
         self.api.set_handoff_default(None)
-        self.assertTrue(self.api.handoff(key)["queued"])
+        self.assertTrue(self.api.handoff(key)["ok"])
         self.assertTrue(self.calls["opener"].call_args.args[0].startswith("codex://"))
 
-    def test_batch_has_one_note_and_two_immediate_receipts(self):
+    def test_batch_queues_receipts_only_on_confirmation(self):
         keys = [self.queue(A), self.queue(B)]
-        self.assertTrue(self.api.handoff_many(keys)["queued"])
+        self.assertTrue(self.api.handoff_many(keys)["ok"])
+        self.assertFalse(self.store.read()["outbox"])
+        self.mark_sheet(keys[0])
         self.calls["opener"].assert_called_once()
         self.assertEqual(len(list(self.store.handoff_dir(GROUP).glob("batch-*.md"))), 1)
         self.assertEqual({r["queue_key"] for r in self.store.read()["outbox"].values()
                           if "undo_until" not in r}, set(keys))
 
-    def test_failed_attempt_can_retry_but_legacy_success_cannot(self):
+    def test_failed_attempt_and_legacy_success_can_retry(self):
         key = self.queue(A)
         with self.store.edit() as state:
             state["handoffs"] = {key: [dict(id="old", outcome="legacy", at=1.0, target="codex", mode="new")]}
-        self.assertFalse(self.message(A)["can_handoff"])
-        self.assertFalse(self.api.handoff(key)["ok"])
-        self.calls["opener"].assert_not_called()
+        self.assertTrue(self.message(A)["awaiting_read"])
+        self.assertTrue(self.api.handoff(key)["ok"])
+        self.calls["opener"].assert_called_once()
         with self.store.edit() as state:
             state["handoffs"][key] = [{"outcome": "failed"}]
         self.calls["opener"].side_effect = [OSError("failed"), None]
         self.assertFalse(self.api.handoff(key)["ok"])
-        self.assertTrue(self.api.handoff(key)["queued"])
+        self.assertTrue(self.api.handoff(key)["ok"])
 
 
 class TargetViewTests(unittest.TestCase):

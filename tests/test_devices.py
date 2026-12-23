@@ -1,9 +1,11 @@
 """Two installations and an untrusted local bare origin. No network."""
 import base64
 import json
+import re
 import time
 from unittest.mock import Mock, patch
 
+from main import entry
 from tests.helpers.backend import confirm_backend
 from tests.test_analyze import VALID
 
@@ -506,7 +508,8 @@ class DevicesTests(RepositoryFixture):
             self.assertNotIn(a, note)
             self.assertNotIn(b, note)
             self.assertNotIn("fake", note)
-            self.assertNotIn("main.py", note)
+            token = re.search(r"mark-read --id ([0-9a-f]{24})", note)[1]
+            self.assertNotIn("send --group", note)
             opened = Mock()
             repo, path, target = launch.call_args.args
             # No folder chosen for device messages: no AI is opened anywhere (never in the data folder).
@@ -515,15 +518,22 @@ class DevicesTests(RepositoryFixture):
                                  available=["codex"])
             self.assertEqual(result["code"], "no_workspace")
             opened.assert_not_called()
+            self.assertFalse(self.b._store.read()["outbox"])
+            again, = self.b.client_devices_messages(a)["messages"]
+            self.assertTrue(again["handoff_ready"])
+            self.assertTrue(again["awaiting_read"])
+            self.assertTrue(self.apply(self.b, "handoff", **args)["launched"])
+            self.assertFalse(self.b._store.read()["outbox"])
+            for _ in range(2):
+                self.assertEqual(entry(["mark-read", "--id", token], config=self.config, store=self.b._store), 0)
             task, = self.b._store.read()["outbox"].values()
             self.assertNotIn("undo_until", task)
-            again, = self.b.client_devices_messages(a)["messages"]
-            self.assertFalse(again["handoff_ready"])
-            self.assertNotIn("handoffs", again)
+            self.assertEqual((task["envelope"]["from"], task["envelope"]["message"]), (b, item["id"]))
             self.assertFalse(self.b.client_devices_preview("handoff", args)["ok"])
-            with self.b._store.edit() as state:
-                state["outbox"].clear()   # a discarded receipt does not allow another handoff
-            self.assertFalse(self.b.client_devices_preview("handoff", args)["ok"])
+            self.sync(self.b)
+            self.assertTrue(self.b.client_devices_messages(a)["messages"][0]["read"])
+            self.assertEqual(entry(["mark-read", "--id", token], config=self.config, store=self.b._store), 0)
+            self.assertFalse(self.b._store.read()["outbox"])
 
     def test_rename_requires_fresh_analysis_and_review_of_the_same_envelope(self):
         a, b = self.pair()

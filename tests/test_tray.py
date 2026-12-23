@@ -1020,9 +1020,8 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
         self.assertTrue(win.ICON_FLAGS & win.NIF_SHOWTIP)   # version 4 shows the plain tooltip only with it
         self.assertEqual(refreshed, [])
 
-        def tucked_meanwhile(tell, shell):
-            # While the click waits, the pointer, gone to the icon, tucks a docked sidebar away at its edge: what the
-            # click asked for is done. Sent now, it would bring the sidebar out again, to stay.
+        def closed_meanwhile(tell, shell):
+            # If closed while waiting for the double click, the sidebar must stay closed.
             out[0] = True
             tell(win.NIN_SELECT)
             out[0] = False
@@ -1035,7 +1034,7 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
 
         del acted[:]
         out = [False]
-        run(True, tucked_meanwhile, [], sidebar_open=lambda: out[0])
+        run(True, closed_meanwhile, [], sidebar_open=lambda: out[0])
 
     @unittest.skipUnless(sys.platform == "win32", "resident WebView2 host")
     def test_the_icon_asks_the_windows_in_its_process_whether_the_sidebar_is_open(self):
@@ -1067,13 +1066,6 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
         for opened in (True, False):
             api._drawer_open = opened
             self.assertIs(win.ResidentTray.sidebar_open(resident), opened)
-        # Tucked away at its edge it is open but out of sight: a click brings it out at once.
-        api._drawer_open, api._drawer_dock, api._drawer_auto_hide = True, [0, 0, 1280, 800], True
-        api._dock.opened()
-        self.assertTrue(api._dock.tuck())
-        self.assertIs(win.ResidentTray.sidebar_open(resident), False)
-        api._dock.opened()
-        self.assertIs(win.ResidentTray.sidebar_open(resident), True)
 
     @unittest.skipUnless(sys.platform == "win32", "uses the Windows message loop")
     def test_signing_out_is_written_down_only_once_it_is_certain(self):

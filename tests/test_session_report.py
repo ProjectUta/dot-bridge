@@ -376,6 +376,8 @@ class UncheckedTests(RepositoryFixture):
             _, lines = self.report()
             report = "\n".join(lines)
             self.assertIn(label, report)
+            self.assertIn(i18n.t("mark_read_hint", lang), report)
+            self.assertIn("mark-read --id HANDOFF_ID", report)
             self.assertIn(i18n.t("verify", lang), report)
             self.assertIn(i18n.t("ff_step", lang), report)
             self.assertIn("send --group", report)

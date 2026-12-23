@@ -309,12 +309,10 @@
   --df-size-52: 52px;
   --df-size-56: 56px;
   --df-size-58: 58px;
-  --df-size-64: 64px;
   --df-size-69: 69px;
   --df-size-72: 72px;
   --df-size-76: 76px;
   --df-size-78: 78px;
-  --df-size-84: 84px;
   --df-size-96: 96px;
   --df-size-110: 110px;
   --df-size-120: 120px;
@@ -375,7 +373,6 @@
   --df-z-sheet: 30;
   --df-z-recipients: 35;
   --df-z-backdrop: 40;
-  --df-z-edge: 45;
   --df-z-window: 50;
   --df-z-drawer: 60;
   --df-z-drop: 90;
@@ -779,24 +776,6 @@ button {
   visibility: hidden;
   white-space: pre;
 }
-
-/* Subtle screen-right edge sensor hint when drawer is closed */
-.edge-peek {
-  position: fixed;
-  top: 50%;
-  right: 0;
-  transform: translateY(-50%);
-  z-index: var(--df-z-edge);
-  width: var(--df-size-6);
-  height: var(--df-size-64);
-  border-radius: var(--df-rad-xs) 0 0 var(--df-rad-xs);
-  background: var(--df-color-surface-edge);
-  transition: width 0.2s cubic-bezier(0.22, 1, 0.36, 1), height 0.2s ease, background-color 0.2s ease, opacity 0.2s ease;
-  cursor: pointer;
-}
-html[data-theme="dark"] .edge-peek { background: var(--df-color-surface-edge); }
-.edge-peek:hover { width: var(--df-size-12); height: var(--df-size-84); background: var(--blue); }
-.edge-peek.is-hidden { opacity: 0; pointer-events: none; }
 
 /* Right-side minimalist floating drawer (inspired by recent.design "Sidebar Active State") */
 .drawer {
@@ -1694,8 +1673,6 @@ html[data-windows="1"]:not([data-preview="1"]) #chat-resize {
 #resize-e, #resize-w { cursor: ew-resize; }
 #resize-ne, #resize-sw { cursor: nesw-resize; }
 #resize-nw, #resize-se { cursor: nwse-resize; }
-
-html:not([data-preview="1"]) .edge-peek { display: none; }
 
 .chat-head {
   height: var(--chat-bar);

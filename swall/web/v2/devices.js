@@ -4103,6 +4103,7 @@
       }
 
       if (!isMine && msg.delivery === "published") {
+        if (msg.awaiting_read) article.appendChild(el("div", "msg-record-status", T("handoff.awaiting_read")));
         var acts = el("div", "msg-actions device-hc-actions");
         if (!isContinued) {
           var continueBtn = el("button", "device-handoff-btn", t(msg.handoff_ready ? "card_continue_btn" : "handoff_wait_analysis"));
@@ -4199,6 +4200,7 @@
       }
 
       if (!isMine && msg.delivery === "published") {
+        if (msg.awaiting_read) card.appendChild(el("div", "msg-record-status", T("handoff.awaiting_read")));
         var acts = el("div", "msg-actions");
         var hasActs = false;
 

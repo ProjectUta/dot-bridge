@@ -259,7 +259,6 @@ _MESSAGES = {
         "This group has no working folder linked, so the AI is not opened anywhere else. Link a working folder first, or choose another target.",
         "このグループには作業フォルダーが関連付けられていないため、AI をほかの場所で開くことはしません。先に作業フォルダーを関連付けるか、別の引き継ぎ先を選んでください。",
     ),
-    "handoff_already_sent": ("这封已经转交过。", "This letter has already been handed off.", "この手紙は引き継ぎ済みです。"),
     "handoff_failed_target_missing": (
         "本机已经没有这个去处，请在设置里换一个。",
         "This target is no longer on this device. Choose another one in Settings.",
@@ -387,9 +386,9 @@ _MESSAGES = {
         "{done} 通を引き継ぎました。失敗は {failed} 通です。",
     ),
     "batch_handoff_header": (
-        "# 合并交接单\n\n本单含 {count} 封信，请逐封处理。每封信的说明仅适用于该信。",
-        "# Combined handoff\n\nThis note contains {count} letters. Process each letter separately. Each letter’s instructions apply only to that letter.",
-        "# 一括引き継ぎメモ\n\nこのメモには {count} 通の手紙が含まれています。1 通ずつ処理してください。各手紙の指示はその手紙にのみ適用されます。",
+        "# 合并交接单\n\n本单含 {count} 封信。确认已读后，请逐封处理。安全墙为每封信写的说明仅适用于该信。",
+        "# Combined handoff\n\nThis note contains {count} letters. After marking them as read, process each separately. The safety wall’s guidance for each letter applies only to that letter.",
+        "# 一括引き継ぎメモ\n\nこのメモには {count} 通の手紙が含まれています。既読にしてから 1 通ずつ処理してください。安全ウォールが各手紙に記載した手順はその手紙にのみ適用されます。",
     ),
     "manual_open": (
         "交接单已生成，请手动打开",
@@ -431,9 +430,9 @@ _MESSAGES = {
         "安全ウォールからの引き継ぎです。{path} を読み、記載の手順に従ってください。",
     ),
     "handoff_inbox_line": (
-        "[Dot Bridge] 新交接单：请读 {path}（编号 {id}）",
-        "[Dot Bridge] New handoff file: please read {path} (ID {id})",
-        "[Dot Bridge] 新しい引き継ぎファイル：{path} を読んでください（番号 {id}）",
+        "[Dot Bridge] 新交接单（投递编号 {id}）：请读 {path}。先问用户是否标为已读，同意后才运行单中的 mark-read 命令并继续，否则停止。",
+        "[Dot Bridge] New handoff (delivery {id}). Read {path}. First ask the user whether to mark it as read. Only if they agree, run the file’s mark-read command and continue. Otherwise stop.",
+        "[Dot Bridge] 新しい引き継ぎ（配信番号 {id}）。{path} を読み、最初にユーザーに既読にしてよいか尋ねてください。同意があればファイル内の mark-read コマンドを実行して続け、なければ中止してください。",
     ),
     "handoff_prompt_many": (
         "安全墙交接：请依次读下面 {n} 份交接单，每份按其中说明处理：\n{paths}",
@@ -483,6 +482,41 @@ _MESSAGES = {
         "核对本机交接单",
         "Verify a local handoff",
         "ローカルの引き継ぎを検証",
+    ),
+    "mark_read_help": (
+        "经用户同意后，将本机交接单中的信件标为已读",
+        "With user approval, mark the messages in a local handoff as read",
+        "ユーザーの同意を得て、この端末の引き継ぎファイルにあるメッセージを既読にする",
+    ),
+    "mark_read_hint": (
+        "收到交接单时，先问用户是否将单中的信件标为已读。用户同意后才用单中 mark-read 命令的编号替换 HANDOFF_ID 并运行，否则停止处理本单。",
+        "When you receive a handoff, first ask the user whether to mark its messages as read. Only if they agree, replace HANDOFF_ID with the ID from the file’s mark-read command and run it. Otherwise stop processing that handoff.",
+        "引き継ぎを受けたら、最初にユーザーにメッセージを既読にしてよいか尋ねてください。同意があれば、HANDOFF_ID をファイル内の mark-read コマンドにある番号に置き換えて実行し、なければその引き継ぎの処理を中止してください。",
+    ),
+    "mark_read_step": (
+        "先问用户是否将这份交接单中的信件标为已读。只有用户同意，才运行下面的命令，成功后再继续处理。若用户说“暂时不要”或未确认，立即停止处理本单，信件留在 Dot Bridge 待审。",
+        "First ask the user whether to mark the messages in this handoff as read. Only if they agree, run the command below and continue after it succeeds. If they say “not now” or do not confirm, stop here and leave the messages pending in Dot Bridge.",
+        "最初にユーザーに、この引き継ぎファイルのメッセージを既読にしてよいか尋ねてください。同意を得た場合のみ次のコマンドを実行し、成功後に処理を続けてください。「今はしない」と言われた場合や同意がない場合はここで中止し、Dot Bridge で確認待ちのままにしてください。",
+    ),
+    "mark_read_done": (
+        "已标为已读。",
+        "Marked as read.",
+        "既読にしました。",
+    ),
+    "mark_read_already": (
+        "之前已标为已读。",
+        "Already marked as read.",
+        "すでに既読になっています。",
+    ),
+    "mark_read_unknown": (
+        "本机找不到这份交接单，请检查交接单编号。",
+        "Unknown handoff ID. Check the ID in the handoff file on this device.",
+        "この端末に該当する引き継ぎファイルが見つかりません。引き継ぎ番号を確認してください。",
+    ),
+    "mark_read_failed": (
+        "无法标为已读，请回到 Dot Bridge 重新审核。",
+        "Could not mark as read. Return to Dot Bridge for a new review.",
+        "既読にできませんでした。Dot Bridge に戻って再確認してください。",
     ),
     "ff_help": (
         "确认后快进至已审提交",
@@ -639,14 +673,9 @@ _MESSAGES = {
         "下書きは標準入力で渡し、返信には照合済みの元のファイル名を使います。プレビュー全体をユーザーに示し、同意を得てから PREVIEW_HASH を返されたハッシュに置き換えて確定してください。送信待ちの場合は TASK_ID を返されたタスク ID に置き換えて確認し、再送しないでください。橋のファイルを自分でコミットしないでください。",
     ),
     "receipt_note": (
-        "交给 AI 后，Dot Bridge 会为 {me} 排队发送已读回执。AI 不要勾选回执，也不要归档。要回复时，请在 Dot Bridge 中预览收件人、正文、提醒设置和相关的聊天记忆，经用户确认后再由 Dot Bridge 发送到本群配置的分支 {branch}。回信里不要写本机路径（例如本单里的文件路径）。不要直接修改、提交或推送桥文件。",
-        "Dot Bridge queues {me}’s read receipt when the AI takes the handoff. The AI does not check receipts or archive letters. For replies, preview the recipients, body, mentions and any conversation memory changes in Dot Bridge. Only after the user confirms should Dot Bridge send the reply to this group’s configured branch {branch}. Do not put local paths (such as the file paths in this handoff file) in a reply. Do not edit, commit or push bridge files directly.",
-        "AI に引き継ぐと、Dot Bridge が {me} の既読確認を送信キューに入れます。AI は既読確認にチェックを入れたり、アーカイブしたりしないでください。返信するときは、Dot Bridge で宛先、本文、メンション設定、会話記録の変更をプレビューし、ユーザーの確認を得てから Dot Bridge でこのグループの設定先ブランチ {branch} に送信してください。返信にローカルのパス（この引き継ぎファイル内のファイルパスなど）を書かないでください。橋のファイルを直接編集、コミット、プッシュしないでください。",
-    ),
-    "receipt_invalid": (
-        "此信格式错误，安全墙仅交接。请勿再勾选回执或归档。",
-        "This letter is malformed. This is a handoff only. Do not mark it as read or archive it.",
-        "形式が不正なため引き継ぎのみ行います。既読の設定やアーカイブは行わないでください。",
+        "转交不会自动标为已读。经用户同意运行 mark-read 时，Dot Bridge 只为 {me} 排队发送已读回执。不要自行归档。要回复时，请在 Dot Bridge 中预览收件人、正文、提醒设置和相关的聊天记忆，经用户确认后再由 Dot Bridge 发送到本群配置的分支 {branch}。回信里不要写本机路径（例如本单里的文件路径）。不要直接修改、提交或推送桥文件。",
+        "Handing off a letter leaves it unread. Running mark-read with user approval queues only {me}’s read receipt in Dot Bridge. Do not archive letters yourself. For replies, preview the recipients, body, mentions and any conversation memory changes in Dot Bridge. Only after the user confirms should Dot Bridge send the reply to this group’s configured branch {branch}. Do not put local paths (such as the file paths in this handoff file) in a reply. Do not edit, commit or push bridge files directly.",
+        "引き継いだだけでは未読のままです。ユーザーの同意を得て mark-read を実行すると、Dot Bridge が {me} の既読確認だけを送信キューに入れます。自分でアーカイブしないでください。返信するときは、Dot Bridge で宛先、本文、メンション設定、会話記録の変更をプレビューし、ユーザーの確認を得てから Dot Bridge でこのグループの設定先ブランチ {branch} に送信してください。返信にローカルのパス（この引き継ぎファイル内のファイルパスなど）を書かないでください。橋のファイルを直接編集、コミット、プッシュしないでください。",
     ),
     "reply_approval": (
         "核对后先用白话向用户转述来信说了什么、对方做了什么。按 {protocol} 与用户逐项处理：每次只提出一项请求或一个问题，等用户决定或处理后再看下一项。全部处理完才能起草回复。回复中声称已完成的每件事都要有你亲自核对的提交或测试输出等证据；未核实就不要写已完成，也不要替用户作出用户没说过的承诺。",

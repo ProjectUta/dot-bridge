@@ -181,7 +181,7 @@ def cli():
     backend = sub.add_parser("set-backend", allow_abbrev=False, help=t("backend_help", "zh"))
     backend.add_argument("id")
     backend.add_argument("--yes", action="store_true")
-    for name, key in (("verify-handoff", "verify_help"), ("ff-reviewed", "ff_help")):
+    for name, key in (("verify-handoff", "verify_help"), ("ff-reviewed", "ff_help"), ("mark-read", "mark_read_help")):
         review = sub.add_parser(name, allow_abbrev=False, help=t(key, "zh"))
         review.add_argument("--id", required=True, action="append")
         if name == "ff-reviewed":
@@ -548,7 +548,8 @@ def entry(argv=None, *, data=None, config=None, store=None, gh_runner=None):
         data = store.data if store is not None else ROOT / "data"
     if args[:1] and args[0] in SESSION_HOOKS:
         return _session_hook(args, data)
-    if args[:1] in (["verify-handoff"], ["ff-reviewed"], ["set-backend"], ["send"], ["handoff"], ["send-status"]):
+    if args[:1] in (["verify-handoff"], ["ff-reviewed"], ["mark-read"], ["set-backend"], ["send"], ["handoff"],
+                    ["send-status"]):
         from swall.state import Store
         return main(args, config=config, store=store or Store(data), gh_runner=gh_runner)
     if args[:1] == ["health"]:
@@ -650,15 +651,16 @@ def desktop_command(args, data):
 
 def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=None):
     argv = sys.argv[1:] if argv is None else argv
-    if argv and argv[0] in ("verify-handoff", "ff-reviewed"):
-        from swall.handoff import review_command
+    if argv and argv[0] in ("verify-handoff", "ff-reviewed", "mark-read"):
+        from swall.handoff import mark_read_command, review_command
         from swall.state import Store
         # Keep malformed invocations on the same localized, fail-closed
         # output path as invalid IDs. Help is only valid by itself.
         if len(argv) == 2 and argv[1] in ("-h", "--help"):
             from swall import i18n
             lang = i18n.current(_data_folder(store or None))
-            _say(i18n.t("ff_help" if argv[0] == "ff-reviewed" else "verify_help", lang))
+            help_key = {"verify-handoff": "verify_help", "ff-reviewed": "ff_help", "mark-read": "mark_read_help"}
+            _say(i18n.t(help_key[argv[0]], lang))
             _say(f"main.py {argv[0]} --id HANDOFF_ID" + (" [--yes]" if argv[0] == "ff-reviewed" else ""))
             return 0
         try:
@@ -669,8 +671,12 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
         else:
             token = args.id[0] if len(args.id) == 1 else ""
             yes = getattr(args, "yes", False)
-        return review_command(store or Store(_data_folder()), load_config if config is None else lambda: config,
-                              token, fast_forward=argv[0] == "ff-reviewed", yes=yes)
+        store = store or Store(_data_folder())
+        loader = load_config if config is None else lambda: config
+        if argv[0] == "mark-read":
+            from swall import locations
+            return mark_read_command(store, loader, token, locations.config_path(ROOT) if config is None else None)
+        return review_command(store, loader, token, fast_forward=argv[0] == "ff-reviewed", yes=yes)
     args = cli().parse_args(argv)
     if args.command == "health":
         return health_command(args.json, _data_folder(store))

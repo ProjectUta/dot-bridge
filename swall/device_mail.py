@@ -6,7 +6,7 @@ from . import device_attachments as attachments, device_cloud, device_project, p
 from .gitio import Git
 from . import device_files, locations
 from .groups import delivery_guard
-from .state import LockBusy, put_back
+from .state import LockBusy, put_back, queued_reads
 
 BAD = "已丢弃未知设备或无法验证的消息"
 STALE = "设备消息已变化，请重新同步并核对"
@@ -192,12 +192,15 @@ def copy_reviews(destination, source):
         current.update({k: v for k, v in item.items() if k.startswith("analysis") or k == "prior_risk"})
 
 
-def completed(store, state, item):
-    """Recognize both old card history and already migrated handoffs."""
+def completed(store, state, item, *, queued=None):
+    """Only a read card can be finished. An unread one can go to another session."""
+    key = store.key("devices", item["id"])
+    if not item["read"] and key not in (queued_reads(state) if queued is None else queued):
+        return None
     history = state.get("card_history", {}).get(item["id"])
     if history and history.get("continued_by") not in handoff.apibackends.LABELS:
         return history
-    records = state.get("handoffs", {}).get(store.key("devices", item["id"]), [])
+    records = state.get("handoffs", {}).get(key, [])
     for record in reversed(records):
         if record.get("outcome") in ("prefilled", "started", "legacy", "claimed") or (
                 "card" in item and record.get("outcome") in ("folder", "clipboard")):
@@ -217,6 +220,7 @@ def messages(store, peer, project="all"):
     rows = []
     lang = i18n.current(store.data)
     manual = backends.confirmed_skip(store.data)
+    queued = queued_reads(state)
     for item in data.get("messages", {}).values():
         if peer != (item["to"] if item["from"] == me else item["from"]):
             continue
@@ -227,11 +231,14 @@ def messages(store, peer, project="all"):
                              for i, f in enumerate(item["files"])]
         if item["to"] == me != item["from"]:
             report, error = analyze.cached_analysis(item, me, lang)
+            key = store.key("devices", item["id"])
+            if not item["read"] and handoff.was_sent(state, key, item):
+                view["awaiting_read"] = True
             view.update(analysis=None if manual else report, analysis_error=None if manual else i18n.diagnostic(error, lang),
                         analysis_notice=i18n.t("no_ai_notice", lang) if manual else None,
                         analysis_state="none" if manual else "error" if error else "ready" if report else "pending",
                         prior_risk=analyze.prior_risk(item, me),
-                        handoff_ready=reviewable(item) and not completed(store, state, item)
+                        handoff_ready=reviewable(item) and not completed(store, state, item, queued=queued)
                         and (manual or bool(report and not error)))
         rows.append(view)
     for task in state["outbox"].values():
@@ -243,6 +250,7 @@ def messages(store, peer, project="all"):
         if "message" in row:
             for view in rows:
                 if view["id"] == row["message"]:
+                    view.pop("awaiting_read", None)
                     view["receipt"] = task["status"]
                     view.update(outbox_id=task["id"], attempts=task.get("attempts", 0))
                     if "card" not in view:
@@ -260,7 +268,7 @@ def messages(store, peer, project="all"):
         row["chain"] = chain(data["messages"], names, row)
         row["card_state"] = "sent" if row["from"] == me else "pending"
         if row["to"] == me:
-            history = completed(store, state, row)
+            history = completed(store, state, row, queued=queued)
             if history:
                 row.update(history)
     if project == "none":
@@ -437,31 +445,54 @@ def confirm(config, store, data, snap, plan, item):
         with store.edit() as state:
             return _queue_letter(config, store, state, snap.roster.members, plan["envelope"], snap.pin)
     p.require(action in ("read", "handoff", "continue"))
-    seed = p.load_seed(store, snap.roster.members[me])
     path = remote.RECEIPTS + "/" + item["id"] + ".json"
     pending = any(t["group"] == repo["key"] and t["filename"] == path for t in store.read()["outbox"].values())
     p.require(not pending or action == "continue", "回执已在队列")
-    result = dict(ok=True, launched=False, queued=False, groups=[])
-    if action in ("handoff", "continue"):
-        p.require(not completed(store, store.read(), item), STALE)
-        result = _hand_off(config, store, repo, plan, item)
-        if not result["ok"] or (action == "handoff" and not result["launched"]):
-            return result
-    now = p.now()
-    with store.edit() as state:
-        if not item["read"] and not pending:
-            row = p.sign(seed, "receipt", {"from": me, "to": item["from"], "at": now, "message": item["id"]})
-            task = outbox._task(repo, "device", path, snap.pin, envelope=row)
+    if action == "read":
+        seed = p.load_seed(store, snap.roster.members[me])
+        row = p.sign(seed, "receipt", {"from": me, "to": item["from"], "at": p.now(), "message": item["id"]})
+        task = outbox._task(repo, "device", path, snap.pin, envelope=row)
+        with store.edit() as state:
             state["outbox"][task["id"]] = task
-            result.update(queued=True, job=task["id"])
-        if action == "handoff":
-            # A discarded receipt does not undo an AI launch.
-            state.setdefault("handoffs", {})[store.key("devices", item["id"])] = [
-                dict(at=time.time(), outcome=result["outcome"])]
-        if action == "continue" and result["outcome"] != "advised":
-            state.setdefault("card_history", {})[item["id"]] = dict(
-                card_state="continued", continued_at=now, continued_by=plan["target"])
+        return dict(ok=True, launched=False, queued=True, groups=[], job=task["id"])
+
+    p.require(not completed(store, store.read(), item), STALE)
+    result = _hand_off(config, store, repo, plan, item)
+    if result["ok"] and result["outcome"] != "advised":
+        key = store.key("devices", item["id"])
+        record = dict(at=time.time(), outcome=result["outcome"], target=plan["target"],
+                      token=handoff.device_token(item), note=handoff.note_name(store, store.handoff_path(item)))
+        with store.edit() as state:
+            state.setdefault("handoffs", {})[key] = [record]
+            if action == "continue":
+                state.setdefault("card_history", {})[item["id"]] = dict(
+                    card_state="continued", continued_at=p.now(), continued_by=plan["target"])
     return result
+
+
+def mark_read(config, store, record):
+    """Queue the recipient's signed receipt for the exact envelope reviewed on this device."""
+    repo = store.read().get("devices", {}).get("repo")
+    p.require(repo and repo["key"] == record["repo"] and repo["me"] == record["me"], STALE)
+    with delivery_guard(repo, store):
+        state = store.read()
+        data = state.get("devices", {})
+        item = data.get("messages", {}).get(record["id"])
+        p.require(data.get("repo") == repo and data.get("status") == "active" and item
+                  and item["id"] == record["id"] and item["to"] == repo["me"] != item["from"]
+                  and item["fingerprint"] == record["fingerprint"], STALE)
+        if item["read"]:
+            return False
+        for task in state["outbox"].values():
+            if (task["group"] == repo["key"] and task["kind"] == "device"
+                    and task["identity"] == outbox._identity(repo) and task["envelope"].get("message") == item["id"]):
+                p.require(task["status"] == "pending", STALE)
+                return False
+        # Other deliveries can advance the pin without changing this immutable envelope.
+        snap = remote.snapshot(Git(repo["path"]), repo, data)
+        p.require(snap.status == "active" and snap.pin == data["pin"] == item["pinned"], STALE)
+        check_original(config, data, snap, item)
+        return confirm(config, store, data, snap, dict(action="read", me=repo["me"]), item)["queued"]
 
 
 def cancel(store, id):

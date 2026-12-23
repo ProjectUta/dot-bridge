@@ -1476,13 +1476,13 @@ class ScanTests(RepositoryFixture):
 
     def test_handing_off_without_the_full_text_keeps_a_letter_out_of_background(self):
         self.assert_not_background(*self.background_of_two(lambda api: self.hand_off(api, ONE)))
-        self.assertEqual(list(self.store.read()["handled"].values()), ["handed_off"])
+        self.assertFalse(self.store.read()["handled"])
 
-    def test_handing_off_after_the_full_text_was_shown_makes_it_background(self):
+    def test_handing_off_after_the_full_text_was_shown_still_awaits_read_confirmation(self):
         def review(api):
             self.assertEqual(self.show_full_text(api, ONE), {"ok": True})
             self.hand_off(api, ONE)
-        self.assert_background(*self.background_of_two(review))
+        self.assert_not_background(*self.background_of_two(review))
 
     def test_full_text_shown_before_the_letter_changed_does_not_count(self):
         def review(api):

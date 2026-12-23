@@ -2455,7 +2455,7 @@
     if (["approve", "reject"].includes(action))
       deviceRequests = deviceRequests.filter(function (m) { return m !== request; });
     if (action === "read" && item) {
-      Object.assign(item, { read: true, handoff_ready: Boolean(item.card && item.handoff_ready) });
+      Object.assign(item, { read: true, awaiting_read: false, handoff_ready: Boolean(item.card && item.handoff_ready) });
     }
     if (action === "send") deviceLetters.push(Object.assign({}, envelope, {id: hash, seq: deviceLetters.length + 1,
       from: laptop.id, at: new Date().toISOString(), delivery: "pending", read: false}));
@@ -2463,8 +2463,8 @@
       var chosen = mockTarget();
       var handed = chosen ? mockHandoffOutcome(chosen, mockDeviceFolder)
         : { outcome: "failed", code: "target_missing", error: previewText("preview.handoff_target_unavailable") };
-      if (["prefilled", "started"].includes(handed.outcome)) Object.assign(item, {read: true, handoff_ready: false});
-      return Promise.resolve(Object.assign({ok: handed.outcome !== "failed", queued: item.read, groups: [],
+      if (handed.outcome !== "failed") item.awaiting_read = true;
+      return Promise.resolve(Object.assign({ok: handed.outcome !== "failed", queued: false, groups: [],
         launched: handed.outcome === "prefilled" || handed.outcome === "started"}, handed));
     }
     if (["read", "send"].includes(action))
@@ -2628,9 +2628,11 @@
       var at = Date.now() / 1000;
       if (outcome.outcome !== "failed") {
         lastTarget = target;
-        Object.assign(row, {card_state: "continued", read: true, handoff_ready: false, continued_at: new Date(at * 1000).toISOString(), continued_by: target});
+        if (!api && row.read) Object.assign(row, {card_state: "continued", handoff_ready: false,
+          continued_at: new Date(at * 1000).toISOString(), continued_by: target});
+        else if (!api) row.awaiting_read = true;
       }
-      return Promise.resolve(Object.assign({ok: outcome.outcome !== "failed", queued: outcome.outcome !== "failed", groups: [],
+      return Promise.resolve(Object.assign({ok: outcome.outcome !== "failed", queued: false, groups: [],
         launched: outcome.outcome === "prefilled" || outcome.outcome === "started"}, outcome,
         api ? {response: previewText("preview.device_api_reply")} : {}));
     },
@@ -3576,13 +3578,8 @@
       }
       var result = mockHandoffOutcome(mockTarget(), (findMockGroup(msg.group) || {}).workdir);
       if (result.outcome === "failed") return Promise.resolve({ok: false, error: result.error});
-      if (["folder", "clipboard"].includes(result.outcome)) {
-        return Promise.resolve({ok: true, message: previewText("preview.handoff_file_created")});
-      }
-      return DotBridgeData.clientMarkRead(msg.group, msg.filename).then(function () {
-        syncMockCounts();
-        return { ok: true, message: previewText("preview.handoff_file_created") };
-      });
+      msg.awaiting_read = true;
+      return Promise.resolve({ok: true, queued: false, message: previewText("preview.handoff_file_created")});
     },
 
     handoffMany: function (keys) {
@@ -3693,24 +3690,6 @@
         return callApi("client_drawer_on_top", []);
       }
       return Promise.resolve({ ok: true, on_top: mockState.drawer_on_top !== false });
-    },
-
-    // What keeps a docked sidebar out while the pointer is away, all of it (reasons) for the page loaded at
-    // generation, in its report number sequence. Sent at once when the bridge is up: the native dialog it may
-    // announce stops the page right after.
-    drawerHold: function (reasons, generation, sequence) {
-      var api = pywebviewReady && window.pywebview && window.pywebview.api;
-      if (api && typeof api.client_drawer_hold === "function") {
-        try {
-          return Promise.resolve(api.client_drawer_hold(reasons, generation, sequence)).catch(function () { return { ok: false }; });
-        } catch (_err) {
-          return Promise.resolve({ ok: false });
-        }
-      }
-      if (isPywebviewPresent()) {
-        return callApi("client_drawer_hold", [reasons, generation, sequence]);
-      }
-      return Promise.resolve({ ok: true, current: true });
     },
 
     setDrawerOnTop: function (onTop) {

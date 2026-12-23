@@ -71,7 +71,7 @@ class Delivery(unittest.TestCase):
         self.codex = self.root / "custom codex" / "AGENTS.md"
         self.claude = self.home / "custom claude/CLAUDE.md"
         self.gemini = self.home / ".gemini" / "GEMINI.md"
-        self.enterContext(patch.dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home),
+        self.enterContext(patch.dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home), APPDATA=str(self.home),
                                      CLAUDE_CONFIG_DIR=str(self.claude.parent), CODEX_HOME=str(self.codex.parent)))
         self.store = Store(self.root / "data")
         self.store.data.mkdir()
@@ -95,7 +95,8 @@ class Delivery(unittest.TestCase):
         paths = [self.codex, self.gemini, self.claude]
         for path in paths:
             path.parent.mkdir()
-        old = hooks.render({}, "ja")
+        # Digestless installations predate the mark-read instructions.
+        old = "".join(line for line in hooks.render({}, "ja").splitlines(keepends=True) if "mark-read" not in line)
         edited = old.replace(hooks.END, "my notes\n" + hooks.END).encode()
         self.codex.write_bytes(edited)
         self.claude.write_bytes(b"mine")
@@ -157,6 +158,7 @@ class Delivery(unittest.TestCase):
             data = path.read_bytes()
             self.assertTrue(data.startswith(original))
             self.assertIn(b"handoff --to DEVICE --stdin", data)
+            self.assertIn(b"mark-read --id HANDOFF_ID", data)
             self.assertIn(b"Notebook", data)
             if path == self.codex:
                 self.assertNotIn(b"\n", data.replace(b"\r\n", b""))
@@ -1405,7 +1407,7 @@ class Delivery(unittest.TestCase):
                      "handoff --confirm", "send-status", *self.sections):
             self.assertIn(part, text)
 
-    def test_card_retries_a_failed_launch_then_continues_once(self):
+    def test_card_retries_until_the_receiving_session_marks_read(self):
         api = webui.Api(self.config, self.store)
         messages = {}
         for index, (sender, recipient) in enumerate([(self.peer, self.me), (self.me, self.peer), (self.peer, self.me)]):
@@ -1451,14 +1453,16 @@ class Delivery(unittest.TestCase):
                 self.assertFalse(api.client_device_card_continue(*args, preview["preview_hash"], False)["ok"])
                 result = api.client_device_card_continue(*args, preview["preview_hash"], True)
                 self.assertEqual(result["ok"], success, result)
-                self.assertEqual(bool(self.store.read()["outbox"]), success)
-            self.assertFalse(api.client_device_card_continue(*args)["ok"])
-            self.assertFalse(api.client_device_card_continue_options(item["id"])["ok"])
+                self.assertFalse(self.store.read()["outbox"])
+            self.assertTrue(api.client_device_card_continue(*args)["ok"])
+            self.assertTrue(api.client_device_card_continue_options(item["id"])["ok"])
             last = mail.messages(self.store, self.peer["id"])["messages"][-1]
-            self.assertFalse(last["handoff_ready"])
-            self.assertEqual(last["card_state"], "continued")
+            self.assertTrue(last["handoff_ready"])
+            self.assertTrue(last["awaiting_read"])
+            self.assertEqual(last["card_state"], "pending")
             self.assertNotIn("handoffs", last)
             note = self.store.handoff_path(item).read_text("utf-8")
+            self.assertIn("mark-read --id " + handoff.device_token(item), note)
             self.assertIn("--continues " + item["id"], note)
             self.assertIn("check tests", note)
             self.assertEqual(update_rules.call_count, 2)
@@ -1466,6 +1470,16 @@ class Delivery(unittest.TestCase):
             update_rules.assert_called_with(self.store.data.parent, self.config, self.store.data, add=[str(folder)])
             checkout.assert_called_with(self.config, str(folder), self.project)
             self.assertTrue(opened.call_args.args[0].startswith("codex://new?"))
+            with patch.object(mail.remote, "snapshot", return_value=self.snap), redirect_stdout(io.StringIO()):
+                for _ in range(2):
+                    self.assertEqual(main.entry(["mark-read", "--id", handoff.device_token(item)],
+                                                store=self.store, config=self.config), 0)
+            receipt, = self.store.read()["outbox"].values()
+            self.assertEqual(receipt["envelope"]["message"], item["id"])
+            last = mail.messages(self.store, self.peer["id"])["messages"][-1]
+            self.assertEqual(last["card_state"], "continued")
+            self.assertFalse(last["handoff_ready"])
+            self.assertNotIn("awaiting_read", last)
 
     def test_dirty_stop_and_exact_checkout(self):
         with patch.object(project, "Git") as constructor, \
@@ -1560,7 +1574,7 @@ class Delivery(unittest.TestCase):
             self.assertEqual((preview["host"], preview["workspace"]), ("api.example.invalid", None))
             result = api.client_device_card_continue(item["id"], provider, None, preview["preview_hash"], True)
             self.assertTrue(result["ok"], result)
-            self.assertEqual((result["outcome"], result["response"], result["queued"]), ("advised", "Review changes", True))
+            self.assertEqual((result["outcome"], result["response"], result["queued"]), ("advised", "Review changes", False))
             # Nothing is checked, checked out or opened for an API, and it is sent nothing local.
             check.assert_not_called()
             checkout.assert_not_called()
@@ -1580,7 +1594,7 @@ class Delivery(unittest.TestCase):
             state["card_history"] = {item["id"]: dict(card_state="continued", continued_by=provider)}
         self.assertIsNone(mail.completed(self.store, self.store.read(), item))
 
-    def test_legacy_card_cannot_continue_twice(self):
+    def test_unread_legacy_card_can_continue_again(self):
         item = self.card_item()
         api = webui.Api(self.config, self.store)
         with self.store.edit() as state:
@@ -1591,8 +1605,8 @@ class Delivery(unittest.TestCase):
                 record = dict(id="old", at=1.0, target="codex", mode="new", outcome=outcome)
                 state["handoffs"] = {self.store.key("devices", item["id"]): [record]}
             row, = mail.messages(self.store, self.peer["id"])["messages"]
-            self.assertFalse(row["handoff_ready"])
-            self.assertFalse(api.client_device_card_continue_options(item["id"])["ok"])
+            self.assertTrue(row["handoff_ready"])
+            self.assertTrue(api.client_device_card_continue_options(item["id"])["ok"])
 
     def test_missing_device_target_cannot_fall_back(self):
         message = self.incoming()[:-2]
@@ -1627,7 +1641,7 @@ class Delivery(unittest.TestCase):
             state["handoffs"] = {self.store.key("devices", item["id"]): [old], self.store.key("devices", "f" * 64): [old]}
         handoff.sweep(self.store)
         self.assertEqual(list(self.store.read()["handoffs"]), [self.store.key("devices", item["id"])])
-        self.assertEqual(mail.messages(self.store, self.peer["id"])["messages"][0]["card_state"], "continued")
+        self.assertTrue(mail.messages(self.store, self.peer["id"])["messages"][0]["awaiting_read"])
 
     def test_a_device_message_opens_in_its_tagged_project_never_in_the_data_folder(self):
         self.enterContext(patch.object(handoff, "ROOT", self.root / "install"))

@@ -924,8 +924,8 @@ class ClientApi(SetupApi):
             entry = index[group, item["filename"]]
             if no_ai:
                 entry.update(self._unanalyzed(item, repo, state, lang))
-            if handoff.already_sent(state, self._store.item_key(item), item):
-                entry["can_handoff"] = False
+            if handoff.was_sent(state, self._store.item_key(item), item):
+                entry["awaiting_read"] = True
         handled, local = self._handled_rows(state, group, {self._store.item_key(i) for i in queued})
         for row in result["letters"]:
             entry = index.get((group, row["filename"]))

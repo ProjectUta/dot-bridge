@@ -1,6 +1,7 @@
 DotBridgeI18n.add("handoff", {
   "zh": {
     "failed": "转交失败",
+    "awaiting_read": "已转交，还没确认已读",
     "target_label": "转到",
     "choose": "请选择",
     "suggested": "{label}（推荐）",
@@ -18,6 +19,7 @@ DotBridgeI18n.add("handoff", {
   },
   "en": {
     "failed": "Could not hand off",
+    "awaiting_read": "Handed off · Awaiting read confirmation",
     "target_label": "Hand off to",
     "choose": "Choose",
     "suggested": "{label} (suggested)",
@@ -35,6 +37,7 @@ DotBridgeI18n.add("handoff", {
   },
   "ja": {
     "failed": "引き継げませんでした",
+    "awaiting_read": "引き継ぎ済み・既読の確認待ち",
     "target_label": "引き継ぎ先",
     "choose": "選択してください",
     "suggested": "{label}（おすすめ）",

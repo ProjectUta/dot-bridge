@@ -19,7 +19,6 @@ import webbrowser
 
 from . import backends, changes, desktop, gitio, health, history, i18n, outbox, placement, richtext, setupapi
 from . import device_attachments, device_files, device_staging, hooks, private_dir
-from .dock import PAGE_HOLDS, DockState
 from .groups import group_key, group_label
 from .migration import migrate
 from .gitio import checked_sha
@@ -43,7 +42,7 @@ _METHODS = ("get_state", "select", "send", "mark_read", "mark_read_many", "hando
             "client_set_device_handoff_folder", "ignore", "open_letter",
             "ack", "close", "get_change", "get_settings", "set_backend", "set_language",
             "client_window_drag", "client_window_moved", "client_drawer_on_top", "set_drawer_on_top",
-            "client_drawer_minimize", "client_drawer_close", "client_chat_minimize", "client_drawer_hold") + CLIENT_METHODS
+            "client_drawer_minimize", "client_drawer_close", "client_chat_minimize") + CLIENT_METHODS
 _ICON = Path(__file__).with_name("web") / "app.ico"
 _ICON_DARK = _ICON.with_name("app-dark.ico")  # 深色任务栏用：描边换成浅色，不然看着小一圈
 # Windows 11 任务栏在 100% 缩放下画 24 像素（其余缩放按比例）；.ico 里有手绘的 24 像素一档。
@@ -291,11 +290,7 @@ def _reply_all(item, repo):
 class Api(ClientApi):
     def _dialog(self, kind, **options):
         window = self._chat_window if self._chat_open and self._chat_window else self._window
-        self._dock.own("picker", True)   # a picker lies outside a docked sidebar: it stays out meanwhile
-        try:
-            return window.create_file_dialog(kind, **options)
-        finally:
-            self._dock.own("picker", False)
+        return window.create_file_dialog(kind, **options)
 
     @_read
     def client_devices_choose_folder(self, initial_path=None):
@@ -417,6 +412,7 @@ class Api(ClientApi):
     client_search_messages = _read(ClientApi.client_search_messages)
     drawer_data = _read(ClientApi.drawer_data)
     chat_data = _read(ClientApi.chat_data)
+    toggle_drawer = _windows_only(ClientApi.toggle_drawer)
     open_chat = _windows_only(ClientApi.open_chat)
     open_device_chat = _windows_only(ClientApi.open_device_chat)
     client_chat_focus = _write(ClientApi.client_chat_focus)
@@ -450,11 +446,6 @@ class Api(ClientApi):
         self._drawer_dock = None  # bounds of the display it is docked to; None while it floats
         self._drawer_side = "right"   # the edge of that display it is docked to (the last one while it floats)
         self._drawer_inner = None  # docked, but floating on this display while its side is not an outer edge
-        self._drawer_auto_hide = prefs.default("drawer_auto_hide")
-        self._dock = DockState(lambda: bool(_docked_side(self)))
-        self._dock_native = None  # where the pointer is, the tab at the edge (win_dock, mac_dock), once windows exist
-        self._dock_wake = Event()
-        self._drawer_quiet = False  # the sidebar's next show leaves the keyboard where it is (the pointer brought it)
         self._chat_rect = None    # the chat card's last known place, logical [x, y, width, height]
         self._chat_resize = None  # macOS: timer that keeps the frame once a live resize pauses
         self._chat_open = False
@@ -828,11 +819,6 @@ class Api(ClientApi):
         groups, errors = {}, {}
         state, checked = self._checked_queue()
         waiting = {store.item_key(item): item for item in checked}
-        keys = [key for key in keys if state["handled"].get(key) != "handed_off"
-                and not handoff.already_sent(state, key, waiting.get(key, {}))]
-        if not keys:
-            message = t("handoff_already_sent", lang)
-            return dict(ok=False, done=0, failed=[], queued=False, groups=[], error=message, message=message)
         target = self._handoff_target()
         for key in keys:
             try:
@@ -848,8 +834,9 @@ class Api(ClientApi):
             except Exception as error:
                 errors[key] = _write_error(error, lang)
 
-        queued = running = False
+        running = False
         copied = []
+        delivered = []
         for group, entries in groups.items():
             try:
                 repo = self._repos[group]
@@ -864,17 +851,14 @@ class Api(ClientApi):
                     if remaining:
                         handoff.settle_sessions(store, self._config, config_path=self._config_path, retrying=remaining)
                         live = store.read()
-                    queued |= bool(batch & queued_reads(live))
-                    entries = [entry for entry in entries if not handoff.already_sent(live, entry[0], entry[1])]
-                    if not entries:
-                        continue
                     if handoff.waiting_deliveries(live, batch):
                         raise ValueError(t("busy", lang))
                 folder = None if handoff.APP_FOLDER.get(target) == "no" else handoff.workspace_for(repo, store.data)
                 note = entries[0][2] if len(entries) == 1 else write_merged_handoff(
-                    store, group, {key: path.read_text(encoding="utf-8") for key, _, path, _ in entries}, lang)
+                    store, group, {key: path.read_text(encoding="utf-8") for key, _, path, _ in entries}, lang,
+                    tokens={key: token for key, _, _, token in entries})
                 if target == "clipboard":
-                    copied.append(note)
+                    copied.append((note, entries))
                     continue
                 if (not retry and target in handoff.RUNNING and folder
                         and hooks.takes_handoffs(locations.root_of_config(self._group_config_path()), folder)
@@ -890,23 +874,24 @@ class Api(ClientApi):
                                        available=[target])
                 if outcome["outcome"] == "failed":
                     raise ValueError(outcome["error"])
-                if outcome["outcome"] not in ("prefilled", "started"):
-                    continue
+                delivered.append((note, entries))
             except Exception as error:
                 errors.update((key, _write_error(error, lang)) for key, *_ in entries)
-                continue
-            for key, item, _, _ in entries:
-                try:
-                    if handoff.finish_handoff(self._config, repo, store, self._config_path, item, target):
-                        queued = True
-                except Exception as error:
-                    errors[key] = _write_error(error, lang)
         if copied:
-            outcome = handoff.copy_prompt(copied, data=store.data)
+            outcome = handoff.copy_prompt([note for note, _ in copied], data=store.data)
             if outcome["outcome"] == "failed":
                 errors.update((key, outcome["error"]) for key in keys if key not in errors)
+            else:
+                delivered.extend(copied)
+        for note, entries in delivered:
+            for key, item, _, token in entries:
+                try:
+                    handoff.finish_handoff(self._config, self._repos[item["repo"]], store, self._config_path,
+                                           item, target, token=token, note=note)
+                except Exception as error:
+                    errors[key] = _write_error(error, lang)
         result = _batch_result(keys, errors, "batch_handoff_summary", lang)
-        result.update(groups=list(groups), queued=queued)
+        result.update(groups=list(groups), queued=False)
         if not result["ok"]:
             return result
         if running:
@@ -949,37 +934,6 @@ class Api(ClientApi):
         if type(auto) is not bool:
             return {"ok": False, "error": t("bad_args", self._lang())}
         return {"ok": True} if auto else self.toggle_drawer(False)
-
-    @_windows_only
-    def toggle_drawer(self, force=None):
-        """ClientApi.toggle_drawer. A sidebar tucked away at its edge is open all the same: showing it, or a
-        toggle, brings it out; false closes it. A toggle tucks a docked one that is out away, as the tray and the
-        shortcut do (the page's shortcut toggles)."""
-        if force is not None and type(force) is not bool:
-            raise ValueError(t("arg_invalid", self._lang()))
-        self._drawer_quiet = False
-        if force is not False and _untuck(self):
-            return {"ok": True, "drawer_open": True}
-        if force is None and self._drawer_open and self._dock_native is not None and self._dock.tuck():
-            _tuck(self)
-            return {"ok": True, "drawer_open": True}
-        result = ClientApi.toggle_drawer(self, force)
-        _dock_follow(self, result["drawer_open"])
-        return result
-
-    @_read
-    def client_drawer_hold(self, reasons, generation, sequence):
-        """The sidebar's page: what is open in it now that a pointer moving away must not tuck it away under (input,
-        ime, select, menu, dialog, toast), all of it at once. generation tells a page from the one it replaced (the
-        time it loaded), sequence a report from the page's earlier ones (each call runs on a thread of its own, so
-        two of them may arrive the other way round); a page that has been replaced, or an earlier report that came
-        late, is not heard."""
-        if (not isinstance(reasons, list) or not set(reasons) <= PAGE_HOLDS
-                or any(type(number) is not int or not 0 <= number < 2 ** 53 for number in (generation, sequence))):
-            raise ValueError(t("arg_invalid", self._lang()))
-        current = self._dock.page(reasons, generation, sequence)
-        self._dock_wake.set()
-        return {"ok": True, "current": current, "generation": self._dock.generation, "sequence": self._dock.sequence}
 
     def _named_window(self, name):
         window, card = {"drawer": (self._window, self._drawer_card),
@@ -1282,7 +1236,7 @@ def _user32():
     return user
 
 
-def _win_monitors():
+def _win_monitors(native_rights=None):
     import ctypes
     MonitorInfo, visitor = _monitor_types()
     user = _user32()
@@ -1296,9 +1250,12 @@ def _win_monitors():
         info = MonitorInfo()
         info.cbSize = ctypes.sizeof(MonitorInfo)
         if user.GetMonitorInfoW(monitor, ctypes.byref(info)):
-            found.append((not info.dwFlags & 1,  # MONITORINFOF_PRIMARY sorts first
-                          *(tuple(round(v / scale) for v in (r.left, r.top, r.right, r.bottom))
-                            for r in (info.rcMonitor, info.rcWork))))
+            bounds, work = (tuple(round(v / scale) for v in (r.left, r.top, r.right, r.bottom))
+                            for r in (info.rcMonitor, info.rcWork))
+            found.append((not info.dwFlags & 1, bounds, work))  # MONITORINFOF_PRIMARY sorts first
+            if native_rights is not None:
+                # Keep the exact edge for GetCursorPos. Rounding to logical pixels loses the last pixel at some DPIs.
+                native_rights[bounds] = info.rcMonitor.right
         return True
 
     if not user.EnumDisplayMonitors(None, None, visitor(visit), 0) or not found:
@@ -1318,11 +1275,11 @@ def _mac_monitors():
     return [(box(screen.frame()), box(screen.visibleFrame())) for screen in screens]
 
 
-def _monitors(webview=None):
+def _monitors(webview=None, *, native_rights=None):
     """Every display as (bounds, work area) in pywebview's logical coordinates, the primary first."""
     if sys.platform == "win32":
         try:
-            return _win_monitors()
+            return _win_monitors(native_rights)
         except (AttributeError, OSError, ZeroDivisionError):
             pass
     elif sys.platform == "darwin":
@@ -1358,15 +1315,7 @@ def _drawer_reveal(window, webview, api):
         elif sys.platform == "darwin" and card is not None and card.motion is not None:
             card.motion.deminiaturize()
         _fit_drawer(api, window, _monitors(webview))
-        if api._drawer_quiet and sys.platform == "win32":
-            from System import Action
-            from .win_dock import show_quietly
-            form = window.native
-            form.Invoke(Action(lambda: show_quietly(form.Handle.ToInt64())))
-        elif api._drawer_quiet and sys.platform == "darwin" and card is not None and card.motion is not None:
-            card.motion.order_front()
-        else:
-            window.show()
+        window.show()
     return show
 
 
@@ -1406,11 +1355,6 @@ def _fit_drawer(api, window, monitors):
         card = api._drawer_card
         if sys.platform == "darwin" and card is not None and card.motion is not None:
             card.motion.place(rect)
-        elif api._drawer_quiet and sys.platform == "win32":
-            # pywebview's move activates the window (SWP_SHOWWINDOW without SWP_NOACTIVATE); WinForms' does not.
-            from System import Action
-            form = window.native
-            form.Invoke(Action(lambda: _set_form_rect(form, rect)))
         else:
             x, y, width, height = rect
             window.resize(width, height)
@@ -1436,8 +1380,8 @@ def _animating(card):
 
 
 def _docked_side(api):
-    """Only a sidebar released more than halfway out on the right slides past its edge."""
-    return api._drawer_side if api._drawer_auto_hide and api._drawer_dock is not None else False
+    """The edge the sidebar slides past when shown or hidden, or False while floating."""
+    return api._drawer_side if api._drawer_dock is not None else False
 
 
 def _save_window(data, **values):
@@ -1447,33 +1391,30 @@ def _save_window(data, **values):
         pass  # The windows remain usable if their local settings cannot be written.
 
 
-def _drawer_dropped(api, rect, place, monitors):
+def _drawer_dropped(api, rect, place, monitors, pointer_x=None, native_rights=None):
     """The user released the sidebar at rect: at the outer left or right edge of its display's work area
-    it docks there, anywhere else it floats where it was left (and is never tucked away). Kept for the
+    it docks there, anywhere else it floats where it was left. Kept for the
     next start, with the side it is or was docked to last (drawer_side: where a floating one docks when its
     place is lost)."""
     snapped = placement.snap(rect, monitors)
     side = api._drawer_side
-    auto_hide = False
     if snapped is None:
         target, dock = placement.floating(rect, monitors), None
     else:
         monitor, side = snapped
-        auto_hide = side == "right" and placement.past_half(rect, monitor[1], side)   # the left edge only docks
         target, dock = placement.docked(monitor[1], side), list(monitor[0])
     if target != rect:
         place(target)
     api._drawer_rect, api._drawer_dock, api._drawer_side, api._drawer_inner = target, dock, side, None
-    api._drawer_auto_hide = auto_hide
-    api._dock.unseen()
-    _save_window(api._store.data, drawer_bounds=target, drawer_auto_hide=auto_hide,
+    _save_window(api._store.data, drawer_bounds=target,
                  drawer_docked={"monitor": dock, "side": side} if dock else False, drawer_side=side)
-    api._dock_wake.set()
+    if placement.hide_on_drop(snapped, pointer_x, native_rights):
+        api.toggle_drawer(False)
 
 
 def _display_list():
     """Every display as _monitors lists them; raises when the system cannot tell (no fallback). On macOS they are read
-    on the main thread, as the dock's looks are (mac_dock.on_main): AppKit does not say that NSScreen may be read on
+    on the main thread (mac_dock.on_main): AppKit does not say that NSScreen may be read on
     another, and _redock asks from the watcher's every two seconds. A main thread that does not answer in time
     counts as not telling."""
     if sys.platform != "darwin":
@@ -1487,10 +1428,8 @@ def _display_list():
 
 def _redock(api):
     """Windows and macOS, every two seconds: an open, docked sidebar follows taskbar, Dock, scale and display
-    changes on its display; tucked away, only its tab moves. A side that is no longer an outer edge (a display
-    added beside it, or its display gone and the primary one's side not outer) floats, and comes out if it was
-    tucked away, without the keyboard; it docks again once that side is outer again (_docked_place), and stays
-    out until the pointer has been on it. A minimized one is placed when it shows again."""
+    changes on its display. A side that is no longer an outer edge floats until it becomes outer again
+    (_docked_place). A minimized sidebar is placed when it shows again."""
     card, window = api._drawer_card, api._window
     if ((api._drawer_dock is None and api._drawer_inner is None) or not api._drawer_open or card is None
             or window is None):
@@ -1499,17 +1438,8 @@ def _redock(api):
         monitors = _display_list()
     except (AttributeError, ImportError, IndexError, OSError, TypeError, ZeroDivisionError):
         return
-    docked = api._drawer_dock is not None
     rect = _docked_place(api, monitors)
-    if api._drawer_dock is None:
-        if api._dock.undocked():
-            _reveal_tucked(api, quiet=True)   # nobody asked for it: the application in use keeps the keyboard
-        return
-    if not docked:
-        api._dock.opened()
-    if api._dock.phase == "collapsed" and api._dock_native is not None:
-        api._dock_native.tab(_tab_rect(api, monitors))
-    if (api._dock.tucked or not card.visible or card.closing or _animating(card) or rect == api._drawer_rect
+    if (api._drawer_dock is None or not card.visible or card.closing or _animating(card) or rect == api._drawer_rect
             or (sys.platform != "darwin" and str(window.native.WindowState) == "Minimized")):
         return
     if sys.platform == "darwin":
@@ -1528,109 +1458,6 @@ def _place_docked(api, card, rect):
         return
     card.motion.place(rect)
     api._drawer_rect = rect
-
-
-def _tab_rect(api, monitors):
-    return placement.tab_rect(placement.find(api._drawer_dock, monitors)[1], api._drawer_side)
-
-
-_DOCK_STEP = 0.1   # seconds between looks at the pointer while a docked sidebar is out, tucked away or sliding
-_DOCK_IDLE = 1.0   # otherwise: what a missed wake (_dock_wake) costs at most
-
-
-def _dock_step(api, now):
-    """One look for the docked sidebar (dock.py): keep its state with what the windows are, look at the pointer and
-    do what the state answers. Returns the seconds until the next look."""
-    dock, native, card = api._dock, api._dock_native, api._drawer_card
-    if native is None or card is None:
-        return _DOCK_IDLE
-    if not api._drawer_open:   # closed by whatever way (tray, quit, hidden while work finishes)
-        api._drawer_quiet = False
-        if dock.closed():
-            native.tab(None)
-        return _DOCK_IDLE
-    if dock.phase == "closed":
-        dock.opened()
-    if dock.phase == "collapsing":
-        if not card.visible:      # slid out and hidden: the tab takes its place
-            dock.settled(False)
-            if native.tab(_tab_rect(api, _monitors())) is False:
-                api._dock_native = None   # no tab can be shown: never tucked away again, out now
-                _untuck(api)
-        return _DOCK_STEP
-    if dock.phase == "expanding":
-        if card.visible and not card.closing and not _animating(card):
-            dock.settled(True)
-            api._drawer_quiet = False   # only for the show that brought it out
-        return _DOCK_STEP
-    if dock.phase == "shown" and not _docked_side(api):
-        return _DOCK_IDLE
-    seen = native.sample()   # (inside, pressed, on_tab), or None: nothing seen this time
-    if seen is None:
-        dock.unseen()
-    elif dock.phase == "shown":
-        dock.pointer(seen[0], seen[1], now)
-    else:
-        dock.tab(seen[2], now)
-    action = dock.tick(now)
-    if action == "collapse":
-        _tuck(api)
-    elif action == "expand":
-        _reveal_tucked(api, quiet=True)
-    return _DOCK_STEP
-
-
-def _watch_dock(api, stop):
-    while not stop.is_set():
-        try:
-            delay = _dock_step(api, time.monotonic())
-        except Exception:
-            delay = _DOCK_IDLE   # a window that is going away; the next look sees what is left
-        api._dock_wake.wait(delay)
-        api._dock_wake.clear()
-    with suppress(Exception):
-        api._dock_native.close()
-
-
-def _tuck(api, started_ms=None):
-    """Slide a docked sidebar out to its edge: still open (its page gets refreshes), the chat card stays. The state
-    is already collapsing (dock.tick or dock.tuck)."""
-    with api._window_lock:
-        if api._drawer_open and api._dock.phase == "collapsing":
-            api._drawer_raised = None
-            api._drawer_quiet = False   # a quiet slide back that this cuts short is over
-            api._drawer_card.request(False, started_ms=started_ms, fresh=True)
-    api._dock_wake.set()
-
-
-def _reveal_tucked(api, *, quiet, started_ms=None):
-    """Bring a tucked-away sidebar out (the state is already expanding). quiet: the pointer did it, the keyboard
-    stays where it is; a command activates it as a show does."""
-    if api._dock_native is not None:
-        api._dock_native.tab(None)
-    with api._window_lock:
-        if api._drawer_open and api._dock.phase == "expanding":
-            api._drawer_quiet = quiet
-            api._drawer_card.request(True, started_ms=started_ms)
-    api._dock_wake.set()
-
-
-def _untuck(api, started_ms=None):
-    """A command (tray, shortcut, notification, scan, show) for a sidebar tucked away at its edge: it comes out and
-    stays until the pointer has been on it. False when it is not tucked away."""
-    if not api._drawer_open or not api._dock.tucked or not api._dock.opened():
-        return False
-    _reveal_tucked(api, quiet=False, started_ms=started_ms)
-    return True
-
-
-def _dock_follow(api, opened):
-    """The sidebar has been opened or closed by a command."""
-    if opened:
-        api._dock.opened()
-    elif api._dock.closed() and api._dock_native is not None:
-        api._dock_native.tab(None)
-    api._dock_wake.set()
 
 
 def _form_scale(form):
@@ -1669,6 +1496,20 @@ def _win_drag(form):
     form.BeginInvoke(Action(begin))
 
 
+def _win_pointer_x():
+    """The release point in screen pixels, if available."""
+    import ctypes
+    from ctypes import wintypes
+    point = wintypes.POINT()
+    try:
+        user = _user32()
+        if user.GetCursorPos(ctypes.byref(point)):
+            return point.x
+    except (AttributeError, OSError, ZeroDivisionError):
+        pass
+    return None
+
+
 def _watch_drawer_drop(form, api, card):
     start = None
 
@@ -1679,7 +1520,11 @@ def _watch_drawer_drop(form, api, card):
     def end(sender, event):
         rect = _form_rect(form)
         if rect is not None and rect != start and not _animating(card):
-            _drawer_dropped(api, rect, partial(_set_form_rect, form), _monitors())
+            pointer_x = _win_pointer_x()
+            native_rights = {}
+            monitors = _monitors(native_rights=native_rights)
+            _drawer_dropped(api, rect, partial(_set_form_rect, form), monitors, pointer_x=pointer_x,
+                            native_rights=native_rights)
 
     form.ResizeBegin += begin
     form.ResizeEnd += end
@@ -1713,11 +1558,13 @@ def _watch_chat_bounds(form, api, card):
 def _mac_window_moved(api, name, card):
     """On the card's worker, after a page drag or a resize on macOS: keep where the window was left. A
     window in the Dock keeps the place it had."""
+    from . import mac_dock
+    pointer_x = mac_dock.pointer_x() if name == "drawer" else None
     if _animating(card) or card.motion.miniaturized() is True:
         return
     rect = card.motion.bounds()
     if rect is not None and name == "drawer":
-        _drawer_dropped(api, rect, card.motion.place, _monitors())
+        _drawer_dropped(api, rect, card.motion.place, _monitors(), pointer_x=pointer_x)
     elif name == "chat":
         _chat_left(api, rect)
 
@@ -1938,12 +1785,6 @@ def _dwm_card(hwnd, dark):
 
 def _card_color(dark):
     return "#16181D" if dark else "#FCFCFD"  # dotbridge.css --surface-solid
-
-
-# The tab of a tucked-away sidebar, by theme (light, dark): dotbridge.css --blue #2563EB and #60A5FA as a Windows
-# COLORREF (0x00BBGGRR) and as macOS sRGB components.
-_TAB_COLORS = {False: (0x00EB6325, (0x25 / 255, 0x63 / 255, 0xEB / 255)),
-               True: (0x00FAA560, (0x60 / 255, 0xA5 / 255, 0xFA / 255))}
 
 
 def _cloak(window, hidden):
@@ -2218,16 +2059,12 @@ def _scan_open(api, focus):
         return
     if isinstance(focus[1], str) and focus[1].startswith(changes.WARNING_FOCUS_PREFIX):
         try:
-            result = api._show_chat(api._group_chat_target(*focus), started_ms)
+            return api._show_chat(api._group_chat_target(*focus), started_ms)
         except ValueError:
             return  # A late warning must not change either window's visibility.
-        _untuck(api)   # a sidebar tucked away at its edge comes out with the card; a closed one stays closed
-        return result
     for item in api._checked_queue()[1]:
         if [item["repo"], item["filename"]] == focus:
-            result = api._show_chat(api._group_chat_target(*focus), started_ms)
-            _untuck(api)
-            return result
+            return api._show_chat(api._group_chat_target(*focus), started_ms)
 
 
 def _deliver_outbox(api, stop):
@@ -2404,9 +2241,8 @@ def _watch_ui(api, token, stop, wait_request=None):
                         if stop.is_set():
                             return
                     elif request.get("action") == "show":
-                        # Enter on the tray icon or a clicked balloon opens Dot Bridge: it scans, as a click does, if
-                        # it brings the sidebar into sight (closed, or tucked away at its edge until now).
-                        opening = request.get("opens") is True and not (api._drawer_open and not api._dock.tucked)
+                        # Enter on the tray icon or a clicked balloon scans when it opens the sidebar.
+                        opening = request.get("opens") is True and not api._drawer_open
                         elsewhere = api._drawer_open and _drawer_elsewhere(api, request.get("in_sight"))
                         api.toggle_drawer(True)
                         if elsewhere:
@@ -2417,12 +2253,10 @@ def _watch_ui(api, token, stop, wait_request=None):
                         if request.get("panel") in ("notices", "update"):
                             _show_panel(api, request["panel"])
                     elif request.get("action") in ("toggle", "hotkey"):
-                        # Opened from the tray or with the shortcut, or brought out from its edge, where it was
-                        # tucked away: it scans. Sliding out under the pointer on its tab (_dock_step) is no opening.
-                        shown = api._drawer_open and not api._dock.tucked
+                        shown = api._drawer_open
                         _toggle_requested(api, request.get("started_ms"), hotkey=request["action"] == "hotkey",
                                           in_sight=request.get("in_sight"))
-                        if not shown and api._drawer_open and not api._dock.tucked:
+                        if not shown and api._drawer_open:
                             desktop.scan_on_open(data)
                     elif request.get("action") == "scan":
                         _scan_open(api, request.get("focus"))
@@ -2487,8 +2321,6 @@ def _watch_ui(api, token, stop, wait_request=None):
                             if win.native is not None and win.events.loaded.is_set():
                                 form = win.native
                                 form.Invoke(Action(lambda: _surface(form, dark)))
-                    if api._dock_native is not None:   # the tab of a tucked-away sidebar, in the theme's accent
-                        api._dock_native.recolor(_TAB_COLORS[dark][1 if sys.platform == "darwin" else 0])
                     previous_dark = dark
             if sys.platform in ("win32", "darwin") and time.monotonic() >= next_display_check:
                 next_display_check = time.monotonic() + 2  # taskbar, Dock, scale and display changes
@@ -2583,25 +2415,11 @@ def _drawer_elsewhere(api, in_sight):
 
 
 _RAISE_AGAIN = 1.5  # seconds: asked again this soon after a raise and still covered, the sidebar is put away
-_OVERTAKEN = 5.0    # seconds: a toggle older than this when it arrives (or a time that is none) is not compared
-
-
-def _overtaken(api, started_ms):
-    """A toggle given while the docked sidebar was out, which the pointer has tucked away at its edge since: the
-    pointer is away from it meanwhile (on the tray icon, the menu bar), and a request takes a moment to arrive
-    (the Windows tray, which first waits for a double click, sends it only while the sidebar is still out). What
-    the toggle asked for is done; brought out now, the sidebar would stay out, the pointer being elsewhere.
-    started_ms is on the wall clock, the dock's times are monotonic."""
-    if started_ms is None:
-        return False
-    ago = (time.time_ns() - started_ms * 1_000_000) / 1e9
-    return 0 <= ago <= _OVERTAKEN and api._dock.tucked_since(time.monotonic() - ago)
 
 
 @_windows_only
 def _toggle_requested(api, started_ms, *, hotkey=False, in_sight=None):
     started_ms = started_ms if type(started_ms) is int else None
-    api._drawer_quiet = False
     if api._drawer_open and _drawer_buried(api):
         now = time.monotonic()
         if api._drawer_raised is None or now - api._drawer_raised >= _RAISE_AGAIN:
@@ -2609,25 +2427,14 @@ def _toggle_requested(api, started_ms, *, hotkey=False, in_sight=None):
             # only one already in front is put away. The chat card stays as it is.
             api._drawer_raised = now
             api._drawer_card.request(True, started_ms=started_ms)
-            _dock_follow(api, True)   # in sight again, docked: it stays out until the pointer has been on it
             return {"ok": True}
         # Raised a moment ago and still covered: Windows may have kept it from the foreground. Put it away.
     elif api._drawer_open and _drawer_elsewhere(api, in_sight):
-        # One click brings it to the user. Putting it away, or tucking it away at its edge, where nobody sees it
-        # would look like a lost click. So this comes before the tucks below; docked, it then stays out until the
-        # pointer has been on it.
+        # Bring a sidebar on another desktop into sight on the first click.
         api._drawer_card.reappear(started_ms)
-        _dock_follow(api, True)
         return {"ok": True}
-    elif api._drawer_open and _overtaken(api, started_ms):
-        return {"ok": True}   # out when this was asked for, and tucked away by the pointer since: done
-    elif _untuck(api, started_ms):
-        return {"ok": True}   # tucked away at its edge: out again, until the pointer has been on it and left
     elif api._drawer_open and in_sight is False:
         return {"ok": True}   # clicked again before it has come into sight: it is on its way
-    if api._drawer_open and api._dock_native is not None and api._dock.tuck():
-        _tuck(api, started_ms)   # docked: tucked away at its edge instead of the tray, the chat card stays
-        return {"ok": True}
     with api._window_lock:
         api._drawer_raised = None
         back = api._leaving.reopen()   # closed, but not ended yet: both come back as they were
@@ -2637,7 +2444,6 @@ def _toggle_requested(api, started_ms, *, hotkey=False, in_sight=None):
             api._chat_restore = None
         if not opened:
             ClientApi._follow_drawer(api, False)
-    _dock_follow(api, opened)
     if opened:
         ClientApi._follow_drawer(api, True)
     return {"ok": True}
@@ -2671,7 +2477,6 @@ def _start_shell(webview, api, token, gui, scan_focus):
     settings = api._settings()
     api._drawer_rect, api._drawer_dock, api._drawer_side = placement.sidebar(settings, monitors)
     kept = settings.get("drawer_docked")
-    api._drawer_auto_hide = isinstance(kept, dict) and prefs.value(settings, "drawer_auto_hide")
     if api._drawer_dock is None and kept is not False:   # docked, but a display is beside its side now
         api._drawer_inner = list(placement.find(kept.get("monitor") if isinstance(kept, dict) else None, monitors)[0])
     api._chat_rect = placement.chat(settings, monitors, api._drawer_rect, _CHAT_MIN_SIZE)
@@ -2735,19 +2540,8 @@ def _start_shell(webview, api, token, gui, scan_focus):
             "document.addEventListener('contextmenu', e => e.preventDefault(), true)")
     drawer, chat = api._window, api._chat_window
     api._set_title = lambda lang: drawer.set_title(t("window_title", lang))
-    if sys.platform == "win32":
-        from .win_dock import WinDock
-
-        def handles():
-            return [card.motion.hwnd if card is not None and card.motion is not None else None
-                    for card in (api._drawer_card, api._chat_card)]
-        api._dock_native = WinDock(handles, color=_TAB_COLORS[_dark(theme)][0])
-    elif sys.platform == "darwin":
-        from .mac_dock import MacDock
-        api._dock_native = MacDock(lambda: (drawer, chat), color=_TAB_COLORS[_dark(theme)][1])
     startup = api._startup_group() if scan_focus is None else None
     if api._drawer_open:
-        api._dock.opened()
         api._slide_drawer(True)
         if startup:
             ClientApi.open_chat(api, startup)
@@ -2804,9 +2598,7 @@ def _start_shell(webview, api, token, gui, scan_focus):
         elif not page:
             if _page_asks(drawer):
                 if _drawer_buried(api):   # closed from the taskbar while out of sight
-                    api._drawer_quiet = False
                     api._drawer_card.request(True)
-                    _dock_follow(api, True)
             else:
                 put_away()
         return action or "ask"
@@ -2857,7 +2649,6 @@ def _start_shell(webview, api, token, gui, scan_focus):
     def started():
         Thread(target=_deliver_outbox, args=(api, stop), name="dotbridge-outbox", daemon=True).start()
         Thread(target=_watch_devices, args=(api, stop), name="dotbridge-devices", daemon=True).start()
-        Thread(target=_watch_dock, args=(api, stop), name="dotbridge-dock", daemon=True).start()
         if scan_focus is not None:
             try:
                 _scan_open(api, json.loads(scan_focus))
@@ -2948,7 +2739,6 @@ def _choose_folder(api, start=None, *, unopened=None, chat=False):
         if (isinstance(directory, str) and directory.isprintable() and Path(directory).is_absolute()
                 and os.path.isdir(directory)):
             break
-    api._dock.own("picker", True)   # the picker lies outside a docked sidebar: it stays out meanwhile
     try:
         dialog = api._dialog if chat else api._window.create_file_dialog
         selected = dialog(webview.FileDialog.FOLDER, directory=directory)
@@ -2956,8 +2746,6 @@ def _choose_folder(api, start=None, *, unopened=None, chat=False):
         if unopened is None:
             raise
         return dict(unopened)
-    finally:
-        api._dock.own("picker", False)
     if selected is None or (isinstance(selected, (tuple, list)) and not selected):
         return {"path": None}
     path = selected[0] if isinstance(selected, (tuple, list)) and len(selected) == 1 else None

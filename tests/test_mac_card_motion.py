@@ -205,11 +205,6 @@ class MacWindowMotionTests(unittest.TestCase):
         self.run_frames(self.motion, True)
         self.assertEqual(next(v for k, v in self.native.log if k == "origin"), (-320, 40))
 
-    def test_order_front_shows_without_activating_on_the_main_thread(self):
-        self.native.orderFrontRegardless = lambda: self.native.log.append(("front", None))
-        self.motion.order_front()
-        self.assertEqual(self.native.log, [("front", None)])
-
     def test_pin_changes_the_level_at_once_when_no_open_is_in_flight(self):
         self.motion.pin(True)
         self.assertEqual(self.native.level(), mac_card_motion.PINNED_LEVEL)

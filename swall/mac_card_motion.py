@@ -135,12 +135,6 @@ class MacWindowMotion:
                 native.miniaturize_(None)
         self._dispatch(apply, recovery=True)
 
-    def order_front(self):
-        """Show the window in front at its level without activating Dot Bridge: the pointer has brought a tucked-
-        away sidebar out, and the application in use keeps the keyboard until the sidebar is clicked (a recovery
-        step, as Card's show step)."""
-        self._dispatch(lambda native: native.orderFrontRegardless(), recovery=True)
-
     def miniaturized(self):
         """Whether the window is in the Dock; None if the main thread did not answer."""
         return self._dispatch(lambda native: bool(native.isMiniaturized()), recovery=True)

@@ -2135,7 +2135,7 @@
     var acts = document.createElement("div");
     // After the text: a long letter's row stays at the feed's lower edge until its place scrolls into view (CSS).
     part(acts, "actions").className = "msg-actions";
-    // The actions seen since the letter was opened. One that is done with (read, handed off, the reply field is
+    // The actions seen since the letter was opened. One that is done with (read, the reply field is
     // open) goes grey in its place until the letter is closed: the others and the text below do not move.
     // fresh: the first drawing since the letter was opened. What is offered then stays, greyed when done.
     // Except for a returned handoff, nothing joins the row: unread here or unignored, the letter waits
@@ -2145,7 +2145,7 @@
     var now = {};
     function offer(name, btn, label) {
       // Cancelling a handoff receipt makes the letter readable again on the open card.
-      if (!fresh && !offered[name] && !(name === "read" && msg.can_handoff === false)) return;
+      if (!fresh && !offered[name] && !(msg.awaiting_read && (name === "read" || name === "handoff"))) return;
       now[name] = btn;
       offered[name] = label;
     }
@@ -2166,7 +2166,7 @@
       offer("read", readBtn, "chat.mark_read_btn");
     }
 
-    if (msg.pending && msg.queue_key && msg.can_handoff !== false) {
+    if (msg.pending && msg.queue_key) {
       var aiBtn = document.createElement("button");
       aiBtn.className = "btn-soft";
       aiBtn.type = "button";
@@ -2295,8 +2295,8 @@
 
     // Keep the status line in place while the letter is open, including during delivery.
     var statusText = recordStatusText(msg);
-    if (msg.pending && msg.can_handoff === false) {
-      statusText = [T("chat.already_handed_off"), statusText].filter(Boolean).join(" · ");
+    if (msg.pending && msg.awaiting_read) {
+      statusText = [T("handoff.awaiting_read"), statusText].filter(Boolean).join(" · ");
     }
     var statusWanted = Boolean(statusText || canMarkMessageRead(msg) || msg.read_pending || msg.send_pending);
     if (fresh ? statusWanted : offered.statusLine) {
@@ -3515,7 +3515,7 @@
         risk_level: m.risk_level || null,
         suspicious_instructions: m.suspicious_instructions || [],
         handoff_ready: m.handoff_ready,
-        can_handoff: m.can_handoff,
+        awaiting_read: m.awaiting_read,
         receipt_replaceable: m.receipt_replaceable,
         analysis_notice: m.analysis_notice,
         key_points: Array.isArray(m.key_points) ? m.key_points : [],

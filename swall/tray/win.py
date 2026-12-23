@@ -130,11 +130,9 @@ class ResidentTray:
 
     def sidebar_open(self):
         """Whether the windows in this process show the sidebar: a click on it waits for a double click, and is sent
-        only if they still do then (_run_icon). False while nobody here knows, and while it is tucked away at its
-        edge (a click brings it out at once)."""
+        only if they still do then (_run_icon). False while nobody here knows."""
         windows = self.windows
-        dock = getattr(windows, "_dock", None)
-        return windows is not None and windows._drawer_open is True and not (dock is not None and dock.tucked)
+        return windows is not None and windows._drawer_open is True
 
     def quit(self):
         """The windows have quit Dot Bridge: the icon goes, too."""
@@ -392,8 +390,7 @@ def _run_icon(tray, bell, sidebar_open=lambda: False):
                 if sidebar_open():
                     tray.act("click")
                 else:
-                    # Meanwhile the pointer, gone to this icon, has tucked a docked sidebar away at its edge (or it
-                    # has been closed): put away, as asked. A toggle now would bring it out again, to stay.
+                    # Closed while waiting: a toggle now would bring the sidebar back.
                     with suppress(OSError):
                         tray.refresh(acknowledge=True)   # the click has been seen, as by act
                 draw()

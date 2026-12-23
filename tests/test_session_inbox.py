@@ -22,7 +22,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import install_snapshot as installer
-from swall import handoff, hooks, scan, send, session_inbox, webui
+from swall import handoff, hooks, i18n, scan, send, session_inbox, webui
 from swall.state import handed_keys
 from swall.state import read_json, write_json
 from tests.test_groupadmin import KEY, LETTER
@@ -465,6 +465,12 @@ class RequestTests(unittest.TestCase):
 
 
 class DeliveryTests(_On):
+    def assert_unread(self, result, *keys):
+        self.assertTrue(result["ok"], result)
+        self.assertFalse(result["queued"])
+        self.assertFalse(self.store.read()["outbox"])
+        self.assertEqual({self.store.item_key(i) for i in self.store.pending()}, set(keys or (self.key,)))
+
     def test_desktop_uses_the_inbox_and_keeps_the_original_target(self):
         with patch.object(webui, "available_targets", return_value=["claude", "claude-cli"]):
             self.assertTrue(self.api.set_handoff_default("claude")["ok"])
@@ -473,39 +479,39 @@ class DeliveryTests(_On):
             self.api.set_handoff_default("claude-cli")
         self.assertTrue(self.prompt("desktop", prompt="继续做，顺便看下新信"))
         self.assertTrue(handoff.settle_sessions(self.store, self.config))
-        self.assertEqual(self.store.read()["handoff_backends"][self.key], "claude")
+        self.assertEqual(self.records()[0]["target"], "claude")
 
     def test_inactive_session_opens_new(self):
         session_inbox.register(self.store.data, self.work, "live")
         row, = Path(session_inbox.sessions_dir(self.store.data)).glob("*.json")
         old = time.time() - 12 * 3600 - 1
         os.utime(row, (old, old))
-        self.assertTrue(self.api.handoff(self.key)["queued"])
+        self.assert_unread(self.api.handoff(self.key))
         self.calls["launcher"].assert_called_once()
 
     def test_second_click_opens_new_once(self):
         self.running()
-        self.assertTrue(self.api.handoff(self.key)["queued"])
-        self.assertEqual(self.outcomes(), [("unclaimed", "withdrawn")])
+        self.assert_unread(self.api.handoff(self.key))
+        self.assertIn(("unclaimed", "withdrawn"), self.outcomes())
         self.assertEqual(self.prompt("live"), "")
-        self.assertFalse(self.api.handoff(self.key)["ok"])
         self.calls["launcher"].assert_called_once()
+        # A new click can offer the same letter to the running session again.
+        self.assert_unread(self.api.handoff(self.key))
+        self.assertIn("[Dot Bridge]", self.prompt("live"))
 
     def test_second_batch_click_withdraws_one_merged_delivery(self):
         keys = [self.key, self.queue(B)]
         self.running(A, B)
-        self.assertTrue(self.api.handoff_many(keys)["queued"])
+        self.assert_unread(self.api.handoff_many(keys), *keys)
         self.calls["launcher"].assert_called_once()
         self.assertEqual(self.prompt("live"), "")
-        self.assertEqual({r["queue_key"] for r in self.store.read()["outbox"].values()}, set(keys))
 
-    def test_claim_beats_second_click(self):
+    def test_claim_does_not_block_second_click(self):
         self.running()
         self.assertTrue(self.prompt("live"))
-        self.assertTrue(self.api.handoff(self.key)["ok"])
-        self.calls["launcher"].assert_not_called()
-        self.assertEqual(self.outcomes(), [("claimed", None)])
-        self.assertEqual(len(self.store.read()["outbox"]), 1)
+        self.assert_unread(self.api.handoff(self.key))
+        self.calls["launcher"].assert_called_once()
+        self.assertIn(("claimed", None), self.outcomes())
 
     def test_second_click_during_claim_leaves_the_hook_its_input(self):
         self.running()
@@ -513,19 +519,19 @@ class DeliveryTests(_On):
         taking = (Path(session_inbox.claimed_dir(self.store.data)) / delivery).with_suffix(".taking")
         taking.parent.mkdir(parents=True, exist_ok=True)
         os.replace(Path(session_inbox.inbox_dir(self.store.data)) / delivery, taking)
-        self.assertTrue(self.api.handoff(self.key)["queued"])
-        self.calls["launcher"].assert_not_called()
+        self.assert_unread(self.api.handoff(self.key))
+        self.calls["launcher"].assert_called_once()
         self.assertTrue(taking.is_file())
-        self.assertEqual(self.outcomes(), [("claimed", None)])
+        self.assertIn(("claimed", None), self.outcomes())
 
     def test_without_live_session_opens_new(self):
-        self.assertTrue(self.api.handoff(self.key)["queued"])
+        self.assert_unread(self.api.handoff(self.key))
         self.calls["launcher"].assert_called_once()
 
     def test_without_hooks_opens_new(self):
         session_inbox.register(self.store.data, self.work, "live")
         (self.work / ".claude/settings.local.json").unlink()
-        self.assertTrue(self.api.handoff(self.key)["queued"])
+        self.assert_unread(self.api.handoff(self.key))
         self.calls["launcher"].assert_called_once()
 
     def test_expires_once_and_can_retry(self):
@@ -557,10 +563,13 @@ class DeliveryTests(_On):
             session_inbox.deliver(data, self.work, "ok")
             self.assertEqual(self.prompt("quiet", prompt=prompt), "ok\n", prompt)
 
-    def test_claim_reads_once(self):
+    def test_claim_delivers_the_same_ask_first_sheet_once_and_keeps_the_letter_pending(self):
         before = self.store.read()
+        item, = self.store.pending()
+        direct, token = handoff.handoff_note(self.store, item, self.repo)
+        expected = direct.read_text("utf-8")
         self.running()
-        self.assertTrue(self.message(A).get("can_handoff", True))
+        self.assertTrue(self.message(A)["handoff_ready"])
         record, = self.records()
         self.assertEqual(record["outcome"], "queued_for_session")
         self.assertIn("-any-", record["delivery"])
@@ -576,18 +585,26 @@ class DeliveryTests(_On):
         self.assertEqual(self.prompt("other-session", self.folder / "elsewhere"), "")
         said = self.prompt("this-session")
         note = self.store.handoff_path(next(i for i in self.store.pending() if i["filename"] == A))
-        self.assertEqual(said, f"[Dot Bridge] 新交接单：请读 {note}（编号 {record['delivery'].split('-')[-1][:8]}）\n")
+        tag = record["delivery"].split("-")[-1][:8]
+        self.assertEqual(said, i18n.t("handoff_inbox_line", "zh", path=note, id=tag) + "\n")
+        self.assertIn("先问用户", said)
+        self.assertIn("mark-read", said)
+        sheet = note.read_text("utf-8")
+        self.assertEqual(sheet, expected)
+        command = "mark-read --id " + token
+        self.assertLess(sheet.index(i18n.t("mark_read_step", "zh")), sheet.index(command))
+        self.assertLess(sheet.index(command), sheet.index("verify-handoff --id "))
         self.assertEqual(self.prompt("this-session"), "")
         self.assertTrue(handoff.settle_sessions(self.store, self.config))
         record, = self.records()
         self.assertEqual((record["outcome"], record["claimed_by"]), ("claimed", session_inbox.session_key("this-session")))
         self.assertAlmostEqual(record["claimed_at"], time.time(), delta=60)
         self.assertEqual(os.listdir(session_inbox.claimed_dir(self.store.data)), [])
-        self.assertFalse(self.store.pending())
-        task, = self.store.read()["outbox"].values()
-        self.assertEqual(task["queue_key"], self.key)
-        self.assertEqual(self.store.read()["handoff_backends"][self.key], "claude-cli")
-        self.assertNotIn("undo_until", task)
+        self.assertEqual([self.store.item_key(i) for i in self.store.pending()], [self.key])
+        self.assertFalse(self.store.read()["outbox"])
+        self.assertTrue(self.message(A)["awaiting_read"])
+        self.assertTrue(self.message(A)["handoff_ready"])
+        self.assertEqual(record["target"], "claude-cli")
         self.assertFalse(handoff.settle_sessions(self.store, self.config))   # nothing more to settle
 
     def test_a_portable_folder_moved_while_it_waited_the_line_names_where_the_file_is_now(self):
@@ -608,8 +625,8 @@ class DeliveryTests(_On):
         finally:
             os.replace(gone, note)
         there = moved / note.relative_to(self.store.data)
-        self.assertEqual(out.getvalue(), f"[Dot Bridge] 新交接单：请读 {there}（编号 {tag}）\n")
-        self.assertEqual(self.prompt("this-session"), f"[Dot Bridge] 新交接单：请读 {note}（编号 {tag}）\n")
+        self.assertEqual(out.getvalue(), i18n.t("handoff_inbox_line", "zh", path=there, id=tag) + "\n")
+        self.assertEqual(self.prompt("this-session"), i18n.t("handoff_inbox_line", "zh", path=note, id=tag) + "\n")
 
 class WithdrawTests(_On):
     def test_marking_it_read_takes_it_back_at_once(self):
@@ -677,6 +694,8 @@ class WithdrawTests(_On):
         note = self.store.handoff_dir(GROUP) / Path(record["note"]).name
         self.assertIn(str(note), self.prompt("later-session"))
         text = note.read_text(encoding="utf-8")
+        self.assertEqual(text.count(i18n.t("mark_read_step", "zh")), 1)
+        self.assertEqual(text.count("mark-read --id "), 1)
         self.assertNotIn(A, text)
         self.assertIn(B, text)
         self.assertIn(third, text)

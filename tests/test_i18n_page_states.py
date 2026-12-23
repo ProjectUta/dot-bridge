@@ -771,14 +771,14 @@ for (const [lang, heading, read] of [["en", "Working folder note (does not grant
     def test_device_message_uses_saved_target_without_dialog(self):
         node(self, r"""
 const opened = [];
-let folder = null, picked = null;
+let folder = null, picked = null, handed = false;
 const message = (id, extra) => Object.assign({id, from: "b", to: "a", at: "2032-04-11T10:00:00Z", body: "Body " + id,
   task: false, directory: "", delivery: "published", handoff_ready: true}, extra);
 const page = openPage("chat.html", {api: {
   client_handshake: () => ({ok: true, language: "en"}), client_chat_target: () => ({ok: true, device: "b", chat_open: true}),
   client_preferences: () => ({ok: true, language: "en"}), client_theme: () => "light",
   client_devices_status: () => ({ok: true, status: "active", me: "a", devices: [{id: "a", local: true}, {id: "b", name: "Desk"}]}),
-  client_devices_messages: () => ({ok: true, messages: [message("m1", {read: false})]}),
+  client_devices_messages: () => ({ok: true, messages: [message("m1", {read: false, awaiting_read: handed})]}),
   client_choose_workdir: () => ({ok: true, path: picked}),
   client_set_device_handoff_folder: path => { folder = path; return {ok: true, folder}; },
   client_devices_preview: (action, values) => {
@@ -787,6 +787,7 @@ const page = openPage("chat.html", {api: {
   },
   client_devices_confirm: (action, values, token, confirmed) => {
     opened.push([action, values.id, token, confirmed]);
+    handed = true;
     return {ok: true, outcome: "started"};
   } }});
 await page.ready;
@@ -802,6 +803,9 @@ await page.settle();
 assert.equal(folder, "/work");
 assert.deepEqual(opened, [["handoff", "m1"], ["handoff", "m1"], ["handoff", "m1", "hash", true]]);
 assert.ok(!document.querySelector(".msg-handoff"));
+assert.equal(document.querySelector(".device-msg-card .msg-record-status").textContent,
+             "Handed off · Awaiting read confirmation");
+assert.ok(!document.querySelector(".device-msg-card .msg-actions button").disabled);
 """)
 
     def test_a_device_read_receipt_tried_or_failed_is_taken_back_where_it_was_marked_read(self):

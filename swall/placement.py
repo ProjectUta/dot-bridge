@@ -9,7 +9,7 @@ of a list is the primary one.
 DOCK_WIDTH = 320
 SIDES = ("left", "right")  # the edges of a work area a sidebar docks to; "right" when nothing says which
 SNAP_DISTANCE = 8        # release the sidebar this close to a docked place (or further out) to dock it there
-PEEK = 4                 # width of the tab a tucked-away sidebar leaves at its edge
+HIDE_DISTANCE = 2        # release with the pointer this close to the display's outer right edge to hide
 GRIP = (120, 40)         # this much of a window's top bar must stay on a work area
 CHAT_SIZE = (640, 720)
 CHAT_GAP = 14            # space between a chat card in its default place and the sidebar
@@ -37,13 +37,6 @@ def docked(work, side="right"):
     """The docked sidebar on a work area: against its left or right edge, as high as the work area, no gap."""
     left, top, right, bottom = work
     width = min(DOCK_WIDTH, max(1, right - left))
-    return [left if _side(side) == "left" else right - width, top, width, max(1, bottom - top)]
-
-
-def tab_rect(work, side="right"):
-    """The tab a docked sidebar tucked away at side leaves: PEEK wide, as high as the work area, on its edge."""
-    left, top, right, bottom = work
-    width = min(PEEK, max(1, right - left))
     return [left if _side(side) == "left" else right - width, top, width, max(1, bottom - top)]
 
 
@@ -105,11 +98,14 @@ def snap(rect, monitors):
     return monitor, side
 
 
-def past_half(rect, work, side):
-    """For a snapped sidebar, measure the actual release width before resizing it to DOCK_WIDTH."""
-    x, _, width, _ = rect
-    outside = work[0] - x if side == "left" else x + width - work[2]
-    return outside * 2 > width
+def hide_on_drop(snapped, pointer_x, native_rights=None):
+    """A right snap hides the sidebar only at the display edge, beyond any right-side taskbar."""
+    if snapped is None or pointer_x is None:
+        return False
+    monitor, side = snapped
+    bounds, _ = monitor
+    right = bounds[2] if native_rights is None else native_rights.get(tuple(bounds))
+    return side == "right" and right is not None and pointer_x >= right - HIDE_DISTANCE
 
 
 def docked_on(bounds, side, monitors):

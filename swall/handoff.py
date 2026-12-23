@@ -1,4 +1,4 @@
-"""从审核中的固定版本生成本机交接单，按设置的去处打开。交给 AI 后排队发送已读回执。"""
+"""从审核中的固定版本生成本机交接单，按设置的去处打开。用户确认已读后才排队发送回执。"""
 import hashlib
 import json
 import os
@@ -21,7 +21,7 @@ from .parser import FormatError, parse_letter, same_except_ticks, valid_filename
 from .toolrun import Tools
 from .tools import APP_FOLDER, URL_SCHEMES
 from .i18n import t
-from .state import HANDOFF_REMIND_SECONDS, read_json, safe_child, write_json, write_text_atomic
+from .state import HANDOFF_REMIND_SECONDS, queued_reads, read_json, safe_child, write_json, write_text_atomic
 
 
 def require_analysis(item, me, lang, *, data=None):
@@ -69,7 +69,7 @@ def handoff_note(store, item, repo):
     token = _record_id(record)
     copy = reviewed_copy(repo)
     letter = str(copy / "inbox" / item["filename"]) if valid_filename(item["filename"]) else filename
-    instructions = [t("instructions", lang), verification_steps(repo, lang, token),
+    instructions = [t("instructions", lang), _mark_step(lang, token), verification_steps(repo, lang, token),
                     t("reply_approval", lang, protocol=copy / "PROTOCOL.md"),
                     t("receipt_note", lang, me=repo["me"], branch=branch)]
     meta = t("handoff_meta", lang, repo=item["repo"], letter=letter, protocol=copy / "PROTOCOL.md",
@@ -85,6 +85,15 @@ def handoff_note(store, item, repo):
     write_json(safe_child(store.data, HANDOFF, token + ".json"), record)
     write_text_atomic(path, "\n\n".join(sections) + "\n")
     return path, token
+
+
+def _device_record(item):
+    return dict(kind="device", repo=item["repo"], me=item["to"], id=item["id"], pinned=item["pinned"],
+                filename=item["filename"], fingerprint=item["fingerprint"])
+
+
+def device_token(item):
+    return _record_id(_device_record(item))
 
 
 def write_device_handoff(store, item, plan):
@@ -103,9 +112,12 @@ def write_device_handoff(store, item, plan):
         if item["card"] != plan.get("card"):
             raise ValueError("设备消息已变化，请重新同步并核对")
         sections[1] = t("device_checkout", lang, folder=plan["workspace"], commit=item["card"]["commit"])
+    token = device_token(item)
+    sections[0] += _mark_step(lang, token)
     _append_review(sections, item, report, lang)
     if "card" in item:
         sections.append(card_instructions(lang, store.read().get("devices", {}), continues=item["id"]))
+    write_json(safe_child(store.data, HANDOFF, token + ".json"), _device_record(item))
     write_text_atomic(path, "\n\n".join(sections) + "\n")
     return path
 
@@ -177,6 +189,8 @@ def card_instructions(lang, devices=None, continues=None):
         lines.extend([t("device_peers", lang), "    " + labels])
     if continues:
         args.extend(["--continues", continues])
+    else:
+        lines.extend([t("mark_read_hint", lang), _invocation("mark-read", "--id", "HANDOFF_ID", runtime=True)])
     return "\n".join(lines + [t("device_send_hint", lang), _invocation(*args, runtime=True),
                       _invocation("handoff", "--confirm", "PREVIEW_HASH", runtime=True),
                       _invocation("send-status", "TASK_ID", runtime=True)])
@@ -184,6 +198,10 @@ def card_instructions(lang, devices=None, continues=None):
 
 def _command(name, token):
     return _invocation(name, "--id", token)
+
+
+def _mark_step(lang, token):
+    return "\n\n" + t("mark_read_step", lang) + "\n\n    " + _command("mark-read", token)
 
 
 def send_steps(repo, lang, filename=None):
@@ -216,23 +234,94 @@ class _Expired(ValueError):
     """The handoff's record or file is no longer on this device (sweep removed it)."""
 
 
-def _load_record(store, config, token):
+def _sheet_record(store, token):
+    """Only the local JSON names the letter(s). Never take identifiers from the Markdown."""
     if not re.fullmatch("[0-9a-f]{24}", token):
-        raise ValueError
+        raise _Expired
     record = read_json(safe_child(store.data, HANDOFF, token + ".json"))
     if record is None:
         raise _Expired
     if not isinstance(record, dict) or _record_id(record) != token:
         raise ValueError
+    note = (store.handoff_dir(record["repo"]) / f"batch-{token}.md"
+            if record.get("kind") == "batch" else store.handoff_path(record))
+    if not safe_child(store.data, HANDOFF, *note.relative_to(handoff_dir(store.data)).parts).is_file():
+        raise _Expired
+    return record
+
+
+def _load_record(store, config, token):
+    record = _sheet_record(store, token)
+    return _group_record(config, record)
+
+
+def _group_record(config, record):
     repo, = (r for r in config["repos"] if group_key(r) == record["repo"])
     if (record["scope"] != repo.get("scope", "repo") or record["me"] != repo["me"]
             or record["branch"] != repo["branch"] or not valid_filename(record["filename"])
             or not all(re.fullmatch("[0-9a-f]{40}(?:[0-9a-f]{24})?", record[k]) for k in ("pinned", "blob_id"))):
         raise ValueError
-    note = store.handoff_path(record)
-    if not safe_child(store.data, HANDOFF, *note.relative_to(handoff_dir(store.data)).parts).is_file():
-        raise _Expired
     return repo, record
+
+
+def _mark_letters(config, store, sheet, config_path):
+    """Validate the entire sheet before enqueueing. Never retarget a sheet to a replacement letter."""
+    from . import history, outbox
+    if sheet.get("kind") == "batch":
+        letters = [_load_record(store, config, token) for token in sheet["tokens"]]
+    else:
+        letters = [_group_record(config, sheet)]
+    state, pending = store.snapshot()
+    by_key = {store.item_key(item): item for item in pending}
+    queued = queued_reads(state)
+    review = state["repos"].get(sheet["repo"], {})
+    pin = history.checked_commit(review)
+    tasks, local = [], []
+    for repo, record in letters:
+        if record["repo"] != sheet["repo"]:
+            raise ValueError
+        key = store.item_key(record)
+        if key in queued or state["handled"].get(key) in ("marked_read", "read_elsewhere", "replied"):
+            continue
+        item = by_key.get(key)
+        if not item or item.get("blob_id") != record["blob_id"] or item.get("format_error") or not item.get("parsed"):
+            raise ValueError
+        if key in state.get("local_unread", {}):
+            local.append(key)
+        else:
+            if not tasks:
+                outbox.check_enqueue_target(config, repo, store, config_path)
+            # As in the window, an unchanged letter can outlive its queue item's pin.
+            # read_task verifies its blob against the current reviewed commit.
+            if not pin:
+                raise ValueError
+            tasks.append(outbox.read_task(config, repo, store, dict(item, pinned=pin), key, record=review))
+    if tasks:
+        outbox.enqueue(store, tasks)
+    for key in local:
+        store.mark_read_here(key)
+    return bool(tasks or local)
+
+
+def mark_read_command(store, config_loader, token, config_path=None):
+    """Queue this sheet's receipts on this device after the user agrees in the receiving session."""
+    lang = i18n.current(store.data)
+    try:
+        sheet = _sheet_record(store, token)
+        config = config_loader()
+        if sheet.get("kind") == "device":
+            from . import device_mail
+            changed = device_mail.mark_read(config, store, sheet)
+        else:
+            changed = _mark_letters(config, store, sheet, config_path)
+    except _Expired:
+        print(t("mark_read_unknown", lang))
+        return 3
+    except (OSError, RuntimeError, ValueError, LookupError, AttributeError, TypeError, subprocess.SubprocessError):
+        print(t("mark_read_failed", lang))
+        return 3
+    print(t("mark_read_done" if changed else "mark_read_already", lang))
+    return 0
 
 
 def _verify(git, record, limit):
@@ -313,16 +402,28 @@ def review_command(store, config_loader, token, *, fast_forward=False, yes=False
     return code
 
 
-def write_merged_handoff(store, group, notes, lang):
+def write_merged_handoff(store, group, notes, lang, *, tokens):
     """One file for several letters of one group, in that group's own handoff folder."""
-    key_set = json.dumps(sorted(notes), separators=(",", ":")).encode("ascii")
-    digest = hashlib.sha256(key_set).hexdigest()[:24]
+    if (notes.keys() != tokens.keys() or not notes
+            or not all(isinstance(token, str) and re.fullmatch(r"[0-9a-f]{24}", token) for token in tokens.values())):
+        raise ValueError(t("stale", lang))
+    record = dict(kind="batch", repo=group, tokens=sorted(tokens.values()))
+    digest = _record_id(record)
     path = _check_path(store.handoff_dir(group) / f"batch-{digest}.md", store.data)
     header = t("batch_handoff_header", lang, count=len(notes))
+    header += _mark_step(lang, digest)
     notice = t("no_ai_notice", lang)
     if any(note.startswith(notice) for note in notes.values()):
         header = notice + "\n\n" + header
-    write_text_atomic(path, header + "\n\n" + "\n".join(notes.values()))
+    # Ask once for this batch. Each individual verify command still checks its own letter.
+    parts = []
+    for key, note in notes.items():
+        step = _mark_step(lang, tokens[key])
+        if step not in note:
+            raise ValueError(t("stale", lang))
+        parts.append(note.replace(step, "", 1))
+    write_json(safe_child(store.data, HANDOFF, digest + ".json"), record)
+    write_text_atomic(path, header + "\n\n" + "\n".join(parts))
     return path
 
 
@@ -737,7 +838,8 @@ def _requeue_others(store, state, name, others):
             notes[key] = note.read_text(encoding="utf-8")
         lang = i18n.current(store.data)
         if len(notes) > 1:
-            note = write_merged_handoff(store, group, notes, lang)
+            note = write_merged_handoff(store, group, notes, lang,
+                                        tokens={key: record.get("token", "") for key, record in others.items()})
         relative = note_name(store, note)
         session = None if match[2] == "any" else match[2]
         delivery = queue_for_session(store, folder, note, session=session, lang=lang)
@@ -805,46 +907,23 @@ def waiting_deliveries(state, keys):
             and session_inbox.NAME.fullmatch(str(r.get("delivery")))}
 
 
-def already_sent(state, key, item):
-    """Only completed handoffs block another click, even after marking unread locally."""
+def was_sent(state, key, item):
+    """A completed handoff is a card status only. The user may hand the same letter off again."""
     if item.get("handed_off") or state.get("local_unread", {}).get(key, {}).get("status") == "handed_off":
         return True
     return any(isinstance(r, dict) and r.get("outcome") in
-               ("prefilled", "started", "legacy", "claimed")
+               ("prefilled", "started", "legacy", "claimed", "folder", "clipboard")
                for r in state.get("handoffs", {}).get(key, ()))
 
 
-def finish_handoff(config, repo, store, config_path, item, target, *, claim=None):
-    """Prepare outside the state lock. A refusal must not undo an opened handoff."""
-    from . import notices, outbox
+def finish_handoff(config, repo, store, config_path, item, target, *, token=None, note=None):
+    """Record delivery without taking the letter out of review or requesting a receipt."""
     key = store.item_key(item)
-    item["handoff_backend"] = target
-    local = key in store.read().get("local_unread", {})
-    failure = task = None
-    if not local:
-        try:
-            outbox.check_enqueue_target(config, repo, store, config_path)
-            task = outbox.read_task(config, repo, store, item, key)
-            task["handoff"] = True
-        except Exception as error:
-            failure = error
-    with store.finishing(item, "handed_off", require_pending=True) as state:
-        if claim:
-            name, (at, session) = claim
-            for record in state["handoffs"][key]:
-                if record.get("delivery") == name and record.get("outcome") == "queued_for_session":
-                    record.update(outcome="claimed", claimed_at=at, claimed_by=session)
-        if task:
-            try:
-                outbox.enqueue_task(store, state, task)
-            except (ValueError, RuntimeError, OSError) as error:
-                failure = error
-        if failure is not None:
-            params = dict(filename=item["filename"], detail=i18n.diagnostic(str(failure), "zh") or t("failed", "zh"))
-            notices.add(store, state, repo, "delivery_failed", t("api_notice_delivery_failed", "zh", **params),
-                        title=t("api_notice_read_unsynced", "zh"), title_key="api_notice_read_unsynced",
-                        text_key="api_notice_delivery_failed", params=params)
-    return bool(task and failure is None)
+    outcome = {"file": "folder", "clipboard": "clipboard"}.get(target)
+    if not outcome:
+        outcome = "started" if target.endswith("-cli") else "prefilled"
+    add_records(store, [(key, dict(at=time.time(), outcome=outcome, target=target, token=token,
+                                   note=note_name(store, note or store.handoff_path(item))))])
 
 
 def settle_sessions(store, config, now=None, *, config_path=None, retrying=()):
@@ -902,19 +981,6 @@ def settle_sessions(store, config, now=None, *, config_path=None, retrying=()):
     named = _deliveries(state)
     if _deliveries(state, waiting=True) & (set(taken) | set(gone)):
         by_group = {group_key(repo): repo for repo in config["repos"]}
-        for item in store.pending() if taken else ():
-            key = store.item_key(item)
-            repo = by_group.get(item["repo"])
-            for record in state.get("handoffs", {}).get(key, ()):
-                name = record.get("delivery")
-                if repo and record.get("outcome") == "queued_for_session" and name in taken:
-                    try:
-                        target = record.get("target") or "claude-cli"  # older deliveries were CLI only
-                        finish_handoff(config, repo, store, config_path, item, target, claim=(name, taken[name]))
-                        changed = True
-                    except ValueError:
-                        pass  # already handled by a concurrent reader
-                    break
         with store.edit() as live:
             for key, records in live.get("handoffs", {}).items():
                 for record in records if isinstance(records, list) else ():
@@ -1004,6 +1070,7 @@ def sweep(store, now=None):
         return failures
     state, pending = store.snapshot()
     waiting = {store.item_key(item) for item in pending}
+    devices = {store.key("devices", key) for key in state.get("devices", {}).get("messages", {})}
     keep, recent = set(), set()
     for key, records in state.get("handoffs", {}).items():
         try:
@@ -1015,7 +1082,10 @@ def sweep(store, now=None):
             if isinstance(record, dict):
                 names.update(str(record[field]) + suffix for field, suffix in (("note", ""), ("token", ".json"))
                              if record.get(field))
-        (keep if key in waiting else recent).update(names)
+                note = record.get("note") or ""
+                if isinstance(note, str) and (match := re.fullmatch(r"g-[0-9a-f]{16}/batch-([0-9a-f]{24})\.md", note)):
+                    names.add(match[1] + ".json")
+        (keep if key in waiting or key in devices else recent).update(names)
     files = [path for path in root.iterdir() if _NOTE.fullmatch(path.name) or _RECORD.fullmatch(path.name)]
     for folder in root.iterdir():
         if _GROUP.fullmatch(folder.name) and not folder.is_symlink() and folder.is_dir():
@@ -1031,9 +1101,7 @@ def sweep(store, now=None):
                 path.unlink(missing_ok=True)
         except OSError as error:
             failures.append(f"清理交接单 {path.name} 失败：{error}")
-    # A record moved from the old state counts from the migration: its handoff may be older than the limit. A device
-    # message is never waiting for review: its records stay while the message does (a card stays continued).
-    devices = {store.key("devices", key) for key in state.get("devices", {}).get("messages", {})}
+    # A record moved from the old state counts from the migration: its handoff may be older than the limit.
     stale = [key for key, records in state.get("handoffs", {}).items()
              if key not in waiting and key not in devices and not any(
                  isinstance(r, dict) and now - max(r.get("at") or 0, r.get("migrated_at") or 0) < RECORD_DAYS * 86400

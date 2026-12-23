@@ -1,7 +1,5 @@
 DotBridgeI18n.add("shell", {
   "zh": {
-    "edge_peek_hotkey_tip": "点击或按 {hotkey} 呼出 Dot Bridge",
-    "edge_peek_tip": "点击呼出 Dot Bridge",
     "collapse_aria": "收起侧边栏",
     "notices_aria": "通知",
     "theme_aria": "切换深浅主题",
@@ -152,8 +150,6 @@ DotBridgeI18n.add("shell", {
     "devices_repo_option": "{key}（{n} 台设备）"
   },
   "en": {
-    "edge_peek_hotkey_tip": "Click or press {hotkey} to show Dot Bridge",
-    "edge_peek_tip": "Click to show Dot Bridge",
     "collapse_aria": "Collapse sidebar",
     "notices_aria": "Notifications",
     "theme_aria": "Switch light/dark theme",
@@ -304,8 +300,6 @@ DotBridgeI18n.add("shell", {
     "devices_repo_option": { "one": "{key} ({n} device)", "other": "{key} ({n} devices)" }
   },
   "ja": {
-    "edge_peek_hotkey_tip": "クリックするか {hotkey} を押すと Dot Bridge を表示します",
-    "edge_peek_tip": "クリックすると Dot Bridge を表示します",
     "collapse_aria": "サイドバーを折りたたむ",
     "notices_aria": "通知",
     "theme_aria": "ライト／ダークテーマを切り替え",

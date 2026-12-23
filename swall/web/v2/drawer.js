@@ -13,7 +13,6 @@
   var pinBtnEl = document.getElementById("drawer-pin-btn");
   var minimizeBtnEl = document.getElementById("drawer-minimize-btn");
   var closeBtnEl = document.getElementById("drawer-close-btn");
-  var edgePeekEl = document.getElementById("edge-peek");
   var devicesSectionEl = document.getElementById("devices-section");
   var groupListEl = document.getElementById("group-nav-list");
   var pendingListEl = document.getElementById("pending-nav-list");
@@ -1163,22 +1162,6 @@
   }
 
 
-  // What keeps a docked sidebar out while the pointer is away (client_drawer_hold): typing in a field, an input
-  // method composing, the open list of a select, a menu, a dialog or card, a toast, and whatever withHold or
-  // holdWhile wraps. The whole set goes to the backend whenever it changes; the time this page loaded tells it
-  // from the page before it, whose holds are gone with it, and each report has a larger number than the one
-  // before (the backend may get two of them the other way round).
-  var HOLD_GENERATION = Date.now();
-  var SELECT_HOLD_MS = 15000;   // a list taken as open longer than this has been closed without a word
-  var holdSequence = 0;
-  var holdCounts = {};
-  var holdSent = null;
-  var holdTimer = null;
-  var holdCheck = null;
-  var holdSelect = null;   // the select whose list is open
-  var holdSelectAt = 0;    // when it opened
-  var holdComposing = false;
-
   // Shown on the screen: not closed by a hidden class or attribute, nor by display or visibility (a closed card,
   // sheet or menu keeps its box and is only made invisible).
   function layerShown(el) {
@@ -1189,143 +1172,6 @@
       return el.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true });
     }
     return typeof el.getClientRects !== "function" || el.getClientRects().length > 0;
-  }
-
-  function typingIn(el) {
-    if (!el || (typeof document.hasFocus === "function" && !document.hasFocus())) return false;
-    if (el.isContentEditable || el.tagName === "TEXTAREA") return true;
-    return el.tagName === "INPUT" && !/^(button|checkbox|color|file|image|radio|range|reset|submit)$/i.test(el.type || "");
-  }
-
-  function currentHolds() {
-    var held = Object.keys(holdCounts).filter(function (reason) { return holdCounts[reason] > 0; });
-    function add(reason, on) {
-      if (on && held.indexOf(reason) === -1) held.push(reason);
-    }
-    add("input", typingIn(document.activeElement));
-    add("ime", holdComposing);
-    if (holdSelect !== null && Date.now() - holdSelectAt >= SELECT_HOLD_MS) holdSelect = null;
-    add("select", holdSelect !== null);
-    add("menu", Array.prototype.some.call(document.querySelectorAll("[role='menu']"), layerShown));
-    add("dialog", Array.prototype.some.call(document.querySelectorAll("[role='dialog'], [role='alertdialog']"), layerShown));
-    add("toast", toastEl.classList.contains("is-show"));
-    return held.sort();
-  }
-
-  var menuWasHeld = false;
-
-  function sendHolds() {
-    clearTimeout(holdTimer);
-    holdTimer = null;
-    var held = currentHolds();
-    // A menu (any of them) held the group list's order (groupOrderHeld): it follows once the last one has gone.
-    var menuHeld = held.indexOf("menu") !== -1;
-    if (menuWasHeld && !menuHeld) settleGroupOrder();
-    menuWasHeld = menuHeld;
-    if (held.join(" ") !== holdSent) {
-      holdSent = held.join(" ");
-      holdSequence += 1;
-      window.DotBridgeData.drawerHold(held, HOLD_GENERATION, holdSequence).then(function (res) {
-        // Not heard because the backend has heard a later page or more reports at this load time: the clock was
-        // set back since the page before. Take a later load time and say it again. A report of this page that
-        // only came after a later one of it is not heard either, rightly: nothing to do then.
-        if (res && res.current === false && typeof res.generation === "number" &&
-            (res.generation > HOLD_GENERATION ||
-             (res.generation === HOLD_GENERATION && typeof res.sequence === "number" && res.sequence > holdSequence))) {
-          HOLD_GENERATION = res.generation + 1;
-          holdSequence = 0;
-          holdSent = null;
-          scheduleHolds();
-        }
-      });
-    }
-    // A layer that fades out is still visible when its class goes: look again while anything is held.
-    clearTimeout(holdCheck);
-    holdCheck = held.length ? setTimeout(sendHolds, 1000) : null;
-  }
-
-  function scheduleHolds() {
-    if (holdTimer === null) holdTimer = setTimeout(sendHolds, 0);
-  }
-
-  // fn() with reason held while it runs. A native dialog (window.confirm) stops the page, so the backend hears of
-  // the hold before the dialog opens.
-  function withHold(reason, fn) {
-    holdCounts[reason] = (holdCounts[reason] || 0) + 1;
-    sendHolds();
-    try {
-      return fn();
-    } finally {
-      holdCounts[reason] -= 1;
-      sendHolds();
-    }
-  }
-
-  // reason held until promise settles (an undo window, for one).
-  function holdWhile(reason, promise) {
-    holdCounts[reason] = (holdCounts[reason] || 0) + 1;
-    sendHolds();
-    return Promise.resolve(promise).finally(function () {
-      holdCounts[reason] -= 1;
-      sendHolds();
-    });
-  }
-
-  ["focusin", "transitionend", "keyup"].forEach(function (type) {
-    document.addEventListener(type, scheduleHolds, true);
-  });
-  window.addEventListener("focus", scheduleHolds);
-  window.addEventListener("blur", scheduleHolds);
-  document.addEventListener("focusout", function (ev) {
-    if (ev.target === holdSelect) holdSelect = null;
-    holdComposing = false;
-    scheduleHolds();
-  }, true);
-  document.addEventListener("compositionstart", function () {
-    holdComposing = true;
-    sendHolds();
-  }, true);
-  document.addEventListener("compositionend", function () {
-    holdComposing = false;
-    scheduleHolds();
-  }, true);
-  // A select's list is a window of its own, outside the sidebar: it opens with a press on the select or Space, F4
-  // and Alt+arrow, and is taken as closed after a choice, Enter, Escape, Tab, a press elsewhere, focus elsewhere,
-  // the pointer moving over the page with no button down (the open list has the pointer), or SELECT_HOLD_MS.
-  document.addEventListener("mousedown", function (ev) {
-    holdSelect = ev.button === 0 && ev.target && ev.target.closest ? ev.target.closest("select") : null;
-    holdSelectAt = Date.now();
-    sendHolds();
-  }, true);
-  document.addEventListener("mousemove", function (ev) {
-    if (holdSelect !== null && !ev.buttons) {
-      holdSelect = null;
-      scheduleHolds();
-    }
-  }, true);
-  document.addEventListener("keydown", function (ev) {
-    if (ev.target && ev.target.tagName === "SELECT") {
-      if (ev.key === "Escape" || ev.key === "Enter" || ev.key === "Tab") {
-        holdSelect = null;
-      } else if (ev.key === " " || ev.key === "F4" || (ev.altKey && /^Arrow(Down|Up)$/.test(ev.key))) {
-        holdSelect = ev.target;
-        holdSelectAt = Date.now();
-      }
-    }
-    scheduleHolds();
-  }, true);
-  document.addEventListener("keyup", function (ev) {
-    // The list may take the key that closes it; the page still hears it go up.
-    if (ev.target === holdSelect && (ev.key === "Escape" || ev.key === "Enter")) holdSelect = null;
-  }, true);
-  document.addEventListener("change", function (ev) {
-    if (ev.target === holdSelect) holdSelect = null;
-    scheduleHolds();
-  }, true);
-  if (typeof MutationObserver === "function") {
-    new MutationObserver(scheduleHolds).observe(document.body, {
-      subtree: true, childList: true, attributes: true, attributeFilter: ["class", "aria-hidden", "hidden"]
-    });
   }
 
   var PIN_STRINGS = {
@@ -1430,14 +1276,8 @@
     themeBtnEl.title = T(state.theme === "dark" ? "shell.theme_dark_tip" : "shell.theme_light_tip");
   }
 
-  function syncEdgePeek() {
-    var collapsed = window.innerWidth <= 20 || !drawerEl.classList.contains("is-open");
-    edgePeekEl.classList.toggle("is-hidden", !collapsed);
-  }
-
   function setDrawerOpen(open) {
     drawerEl.classList.toggle("is-open", Boolean(open));
-    syncEdgePeek();
   }
 
   function resetRemarksState() {
@@ -2075,13 +1915,7 @@
     }
     if (hotkeyTrayNoteEl) hotkeyTrayNoteEl.classList.toggle("is-hidden-el", ready);
     shortcutEl.classList.toggle("is-hidden-el", !ready);
-    if (hk) {
-      shortcutEl.textContent = hk;
-      edgePeekEl.setAttribute("title", T("shell.edge_peek_hotkey_tip", { hotkey: hk }));
-    } else {
-      shortcutEl.textContent = ready ? T("shell.hotkey_off_footer") : "";
-      edgePeekEl.setAttribute("title", T("shell.edge_peek_tip"));
-    }
+    shortcutEl.textContent = hk || (ready ? T("shell.hotkey_off_footer") : "");
   }
 
   function computeActiveNavKeys(data, target) {
@@ -3134,8 +2968,27 @@
     }
   }
 
+  function menuShown() {
+    return Array.prototype.some.call(document.querySelectorAll("[role='menu']"), layerShown);
+  }
+
+  // A menu outside the list can also defer reordering. Its CSS transition may keep it visible after
+  // the class changes, so check again when that transition ends.
+  var menuWasShown = false;
+  function menuVisibilityChanged() {
+    var shown = menuShown();
+    if (menuWasShown && !shown) settleGroupOrder();
+    menuWasShown = shown;
+  }
+  document.addEventListener("transitionend", menuVisibilityChanged, true);
+  if (typeof MutationObserver === "function") {
+    new MutationObserver(menuVisibilityChanged).observe(document.body, {
+      subtree: true, childList: true, attributes: true, attributeFilter: ["class", "aria-hidden", "hidden"]
+    });
+  }
+
   function groupOrderHeld() {
-    return pointerInGroups || Boolean(state.renamingGroup) || currentHolds().indexOf("menu") !== -1 || groupsByKeyboard();
+    return pointerInGroups || Boolean(state.renamingGroup) || menuShown() || groupsByKeyboard();
   }
 
   function settleGroupOrder() {
@@ -10966,17 +10819,6 @@
     cardBackdropEl.addEventListener("click", closeAllCards);
   }
 
-  edgePeekEl.addEventListener("click", function () {
-    window.DotBridgeData.toggleDrawer(true).then(function (res) {
-      if (res && res.ok === false) {
-        showToast(res.error || T("notices.sidebar_open_failed"));
-        return;
-      }
-      var isOpen = res && typeof res.drawer_open === "boolean" ? res.drawer_open : true;
-      setDrawerOpen(isOpen);
-    });
-  });
-
   if (collapseHandleEl) {
     collapseHandleEl.addEventListener("click", function () {
       collapseHandleEl.blur();
@@ -12191,8 +12033,6 @@
       ev.preventDefault();
       closeContextMenu();
       var nextOpen = !drawerEl.classList.contains("is-open");
-      // The backend toggles: a docked sidebar is tucked away at its edge then, as with the global shortcut (macOS has
-      // none; this one is the shortcut there).
       window.DotBridgeData.toggleDrawer(window.DotBridgeData.hasBackend() ? null : nextOpen).then(function (res) {
         if (res && res.ok === false) {
           showToast(res.error || T("notices.sidebar_toggle_failed"));
@@ -12206,7 +12046,6 @@
   });
 
   window.addEventListener("resize", function () {
-    syncEdgePeek();
     closeGroupMenu();
     closeContextMenu();
   });
@@ -12275,6 +12114,4 @@
 
   window.DotBridgeData.applyInitialChrome();
   applyTheme(document.documentElement.getAttribute("data-theme") || "light");
-  syncEdgePeek();
-  window.DotBridgeData.onReady(sendHolds);   // a new page: what the one before it held is gone
 })();

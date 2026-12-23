@@ -20,10 +20,27 @@ class PlacementTests(unittest.TestCase):
         self.assertEqual(placement.docked((0, 0, 200, 20)), [0, 0, 200, 20])
         self.assertEqual(placement.docked(PRIMARY[1], "up"), [960, 0, 320, 752])      # anything else is the right
 
-    def test_tucked_away_sidebar_leaves_a_thin_tab_on_its_edge(self):
-        self.assertEqual(placement.tab_rect(PRIMARY[1]), [1280 - placement.PEEK, 0, placement.PEEK, 752])
-        self.assertEqual(placement.tab_rect(PRIMARY[1], "left"), [0, 0, placement.PEEK, 752])
-        self.assertEqual(placement.tab_rect(LEFT[1]), [-60 - placement.PEEK, -100, placement.PEEK, 1080])  # beside the taskbar
+    def test_hide_requires_a_right_snap_and_the_pointer_at_the_display_edge(self):
+        right = placement.snap([960, 0, 320, 752], DISPLAYS)
+        self.assertTrue(placement.hide_on_drop(right, 1278))
+        self.assertTrue(placement.hide_on_drop(right, 1279))
+        self.assertFalse(placement.hide_on_drop(right, 1277))
+        self.assertFalse(placement.hide_on_drop(right, None))
+        native = {PRIMARY[0]: 1920}   # at 150% use two screen pixels, not three
+        self.assertFalse(placement.hide_on_drop(right, 1917, native))
+        self.assertTrue(placement.hide_on_drop(right, 1918, native))
+        self.assertFalse(placement.hide_on_drop(right, 1919, {}))
+        left = placement.snap([-1920, 0, 320, 752], DISPLAYS)
+        self.assertFalse(placement.hide_on_drop(left, -1920))
+        self.assertFalse(placement.hide_on_drop(left, -1))
+        self.assertFalse(placement.hide_on_drop(placement.snap([500, 0, 320, 752], DISPLAYS), 1279))
+
+    def test_hide_uses_display_bounds_even_with_a_right_taskbar(self):
+        rect = [-380, 0, 320, 752]
+        right = placement.snap(rect, [LEFT])
+        self.assertFalse(placement.hide_on_drop(right, -60))
+        self.assertTrue(placement.hide_on_drop(right, -2))
+        self.assertFalse(placement.hide_on_drop(placement.snap(rect, DISPLAYS), -1))   # inner edge
 
     def test_window_belongs_to_the_display_showing_most_of_it_else_the_nearest(self):
         self.assertIs(placement.monitor_of([1100, 40, 320, 700], DISPLAYS), PRIMARY)   # partly off the right
