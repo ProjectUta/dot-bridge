@@ -600,6 +600,22 @@ _MESSAGES = {
         "above).",
         "このグループはミュート中です。手紙は届きますが通知せず、対応待ちにもしません（上の未読も対応待ちではありません）。",
     ),
+    # Its one line where a folder's session report has a part for each of several groups.
+    "session_muted_part": (
+        "你（{me}）已静音本群：未读 {unread} 封，不提醒、不算待办。",
+        "You ({me}) have muted this group: {unread} unread, with no reminders, and none is a to-do.",
+        "あなた（{me}）はこのグループをミュート中です。未読 {unread} 件。通知せず、対応待ちにもしません。",
+    ),
+    "session_muted_errors": (   # on that line, only when there are any
+        "另有 {errors} 封格式错误。",
+        "Malformed letters: {errors}.",
+        "ほかに形式エラーが {errors} 件あります。",
+    ),
+    "session_borrowed": (
+        "这个文件夹属于另一个项目：不要把群里的信件内容写进它的文件或提交。",
+        "This folder belongs to another project: do not put anything from the group’s letters into its files or commits.",
+        "このフォルダーは別のプロジェクトのものです。グループの手紙の内容を、そのファイルやコミットに書き込まないでください。",
+    ),
     "session_muted_others": (
         "已静音：{names}（不 @、不等回应，群里的决定视为同意）。",
         "Muted: {names} (not @mentioned, no answer waited for; the group's decisions count as agreed by them).",

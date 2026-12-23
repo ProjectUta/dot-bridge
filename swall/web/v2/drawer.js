@@ -168,6 +168,7 @@
   var addGroupCheckResultEl = document.getElementById("add-group-check-result");
   var addJoinWorkdirWrapEl = document.getElementById("add-join-workdir-wrap");
   var addGroupWorkdirEl = document.getElementById("add-group-workdir");
+  var addGroupWorkdirHintEl = document.getElementById("add-group-workdir-hint");
   var addGroupWorkdirFoundEl = document.getElementById("add-group-workdir-found");
   var addGroupWorkdirChooseBtnEl = document.getElementById("add-group-workdir-choose-btn");
   var addLinkErrorEl = document.getElementById("add-link-error");
@@ -185,6 +186,7 @@
   var bridgeGroupProjectEl = document.getElementById("bridge-group-project");
   var bridgeAgentsLineEl = document.getElementById("bridge-agents-line");
   var bridgeWorkdirEl = document.getElementById("bridge-workdir");
+  var bridgeWorkdirHintEl = document.getElementById("bridge-workdir-hint");
   var bridgeWorkdirFoundEl = document.getElementById("bridge-workdir-found");
   var bridgeWorkdirChooseBtnEl = document.getElementById("bridge-workdir-choose-btn");
   var bridgeFormErrorEl = document.getElementById("bridge-form-error");
@@ -5531,6 +5533,7 @@
       var res = flow.checkResult;
       var joinable = Boolean(res && res.ok !== false && (res.code === "ready" || res.code === "readonly"));
       addJoinWorkdirWrapEl.classList.toggle("is-hidden-el", !joinable);
+      if (joinable) sayWorkdirRule(worksAnywhere(res.key), addGroupWorkdirEl, addGroupWorkdirHintEl);
       addGroupFooterEl.classList.toggle("is-hidden-el", !joinable);
       addGroupSecondaryBtnEl.classList.add("is-hidden-el");
       addGroupPrimaryBtnEl.disabled = waiting;
@@ -5550,6 +5553,7 @@
       bridgeSubgroupWrapEl.classList.toggle("is-hidden-el", !flow.subgroup);
       bridgeAgentsRowEl.classList.toggle("is-hidden-el", Boolean(flow.subgroup));
       bridgeSubgroupNameEl.disabled = busy;
+      sayWorkdirRule(Boolean(flow.subgroup), bridgeWorkdirEl, bridgeWorkdirHintEl);
       waiting = bridgeWorkdirField.sync(busy);
       bridgeWorkdirEl.disabled = waiting;
 
@@ -5908,6 +5912,25 @@
   function groupRepository(groupObj) {
     var parts = String((groupObj && groupObj.group) || "").split("/");
     return parts.length >= 2 && parts[0] && parts[1] ? parts[0] + "/" + parts[1] : "";
+  }
+
+  // What a group's working folder may be (groupadmin.check_workdir): its repository's clone for the default group,
+  // any folder for another group of the repository (key: owner/repo/group). Said as the field's placeholder and, in
+  // the add sheet, by the line under it.
+  function worksAnywhere(key) {
+    return String(key || "").split("/").length > 2;
+  }
+
+  function sayWorkdirRule(any, inputEl, hintEl) {
+    var placeholder = hintEl ? (any ? "groupadmin.workdir_any_placeholder" : "groupadmin.workdir_placeholder")
+      : (any ? "groupadmin.workdir_any_input_placeholder" : "groupadmin.workdir_input_placeholder");
+    inputEl.setAttribute("data-i18n-attr", inputEl.getAttribute("data-i18n-attr").replace(/placeholder:[\w.]+/,
+      "placeholder:" + placeholder));
+    inputEl.placeholder = T(placeholder);
+    if (!hintEl) return;
+    var hint = any ? "groupadmin.workdir_any_hint" : "groupadmin.workdir_hint";
+    hintEl.setAttribute("data-i18n", hint);
+    hintEl.textContent = T(hint);
   }
 
   // The add sheet opened from a group's menu, its link filled in, at the form of a new group in that repository.
@@ -7206,6 +7229,7 @@
       workdirTargetEl.appendChild(keyEl);
     }
 
+    sayWorkdirRule(worksAnywhere(state.workdirTarget.group), workdirInputEl);
     workdirField.set("");
     setBoxMessage(workdirErrorEl, "");
     workdirField.showFound(found);

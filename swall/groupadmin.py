@@ -155,6 +155,10 @@ WORKDIR_REFUSED = {
     "clone": ("workdir_overlap", "工作目录与 Dot Bridge 克隆重叠"),
     "group": ("workdir_overlap", "路径与其他群组的目录重叠"),
     "origin": ("workdir_mismatch", "工作目录的 origin 与群组不符"),
+    "broad": ("workdir_too_broad", "该文件夹不是 Git 工作树，它的下一层却有 Git 项目：写在这里的说明会被下面所有项目的会话读到。"
+                                   "请选其中一个项目，或单独建一个文件夹"),
+    "repo": ("workdir_repo_conflict", "该文件夹已关联另一个仓库的群，不同仓库的群不能共用一个文件夹"),
+    "me": ("workdir_me_conflict", "你在该文件夹已关联的群里用的是另一个成员名，一个文件夹只能用一个成员名"),
 }
 
 
@@ -179,34 +183,79 @@ def misplaced(path, home, root):
     return None
 
 
-def _check_locations(store, repos, dest, folder=None, current=None):
-    for other in repos:
-        if other is current:
-            continue
+def _holds_projects(path):
+    """Whether folders directly in path are Git working trees while path is none itself: instructions written there
+    would be read by the sessions in all of them (Claude Code reads the CLAUDE.local.md of the folders above)."""
+    if os.path.lexists(path / ".git"):
+        return False
+    try:
+        with os.scandir(path) as entries:
+            return any(entry.is_dir() and os.path.lexists(os.path.join(entry.path, ".git")) for entry in entries)
+    except OSError:
+        raise _refused("missing") from None
+
+
+def _not_shared(entry, other):
+    """Why the group entry may not work in the folder another group, other, works in (a key of WORKDIR_REFUSED), else
+    None. Groups of one repository may, under one member name (the folder has one BRIDGE_ME): whoever reads one can
+    read the other, so a session there crosses no border. The default groups of two repositories never could, and are
+    told so as before. entry: its configuration entry, or what is known of it while joining (me may come later)."""
+    if entry is None or not (entry.get("subgroup") or other.get("subgroup")):
+        return "group"
+    if group_github(entry).casefold() != group_github(other).casefold():
+        return "repo"
+    names = {str(r["me"]).strip().casefold() for r in (entry, other) if r.get("me")}
+    return "me" if len(names) > 1 else None
+
+
+def _check_locations(store, repos, dest, folder=None, current=None, entry=None):
+    """dest, the place of a group's clone, and folder, its working folder, against the folders of the groups in repos
+    (all but current, the group's own entry), Dot Bridge's data and each other: none in or around another. Only a
+    folder that groups work in (locations.linked_groups) may be shared, whole, with entry, the group folder is for,
+    where _not_shared has nothing against it; and so may dest, where it is the clone an old whole-repository group
+    (current) works in itself."""
+    others = [other for other in repos if other is not current]
+    sharing = locations.linked_groups({"repos": others}, folder, ROOT) if folder else []
+    own = dest is not None and current is not None and any(
+        row is current for row in locations.linked_groups({"repos": [current]}, dest, ROOT))
+    beside = [other for other in locations.linked_groups({"repos": others}, dest, ROOT)
+              if _not_shared(current, other) is None] if own else []
+    for other in others:
         for field in ("path", "workdir"):
             if other.get(field):
                 path = _configured(other[field])
-                if dest is not None and _overlap(path, dest):
+                if dest is not None and _overlap(path, dest) and not (
+                        path == dest and any(other is row for row in beside)):
                     raise ValueError(WORKDIR_REFUSED["group"][1])
-                if folder and _overlap(path, folder):
+                if folder and _overlap(path, folder) and not (path == folder and any(other is row for row in sharing)):
                     raise _refused("group")
+    for other in sharing:
+        why = _not_shared(entry, other)
+        if why:
+            raise _refused(why)
     if folder and _overlap(folder, store.data.resolve()):
         raise _refused("data")
     if folder and dest is not None and _overlap(folder, dest):
         raise _refused("clone")
 
 
-def check_workdir(folder, key=None, *, offline=False, remote="origin", store=None, repos=(), clone=None, current=None):
+def check_workdir(folder, key=None, *, offline=False, remote="origin", store=None, repos=(), clone=None, current=None,
+                  entry=None):
     """The folder, resolved, when it may be a group's working folder; else ValueError, coded as in WORKDIR_REFUSED.
     The one check of a working folder: when joining, creating a bridge and linking (the working folder card, the setup
     wizard's last step, the handoff dialog, link-workdir), for a device card's project folder, and for the folder a
     handoff works in (handoff._usable_folder, offline).
 
-    It is there, a folder, and not misplaced. Unless offline (no Git process then, and nothing in the folder is
-    looked at), it is the root of a clone of the group's repository on GitHub (key; None: of any); remote: the
-    remote that is the repository (a device card's project folder may have it as Dot Bridge's own remote). With
-    store, it also has nothing in common with Dot Bridge's data, with clone (the group's own; None: not known yet) and
-    with the folders of the other groups in repos (all but current, the group's entry)."""
+    It is there, a folder, and not misplaced. Then by the group it is for (entry: its configuration entry, or what is
+    known of it while joining; None: as for a default group):
+    - a repository's default group: unless offline (no Git process then, and nothing in the folder is looked at), the
+      root of a clone of the group's repository on GitHub (key; None: of any); remote: the remote that is the
+      repository (a device card's project folder may have it as Dot Bridge's own remote);
+    - another group of the repository (subgroup): any folder, another project's or none of Git's (a small project
+      borrows the group), but not one with projects in it (_holds_projects).
+    With store, it also has nothing in common with Dot Bridge's data, with clone (the group's own; None: not known yet)
+    and with the folders of the other groups in repos (all but current, the group's entry), but that groups of one
+    repository may work in one folder (_check_locations)."""
     if not isinstance(folder, (str, Path)) or not str(folder).strip():
         raise _refused("root")
     try:
@@ -218,18 +267,22 @@ def check_workdir(folder, key=None, *, offline=False, remote="origin", store=Non
     why = misplaced(path, Path.home().resolve(), ROOT)
     if why:
         raise _refused(why)
-    if not offline:
+    if entry is not None and entry.get("subgroup"):
+        if _holds_projects(path):
+            raise _refused("broad")
+    elif not offline:
         _clone_root(path, key, remote)
     if store is not None:
-        _check_locations(store, repos, clone, path, current)
+        _check_locations(store, repos, clone, path, current, entry)
     return path
 
 
-def check_folders(store, repos, key, clone, workdir=None, current=None):
-    """The folders of a group being joined, created or linked: the working folder chosen for it, resolved
-    (check_workdir), None without one; the place of its clone is looked at either way."""
+def check_folders(store, repos, entry, clone, workdir=None, current=None):
+    """The folders of a group being joined, created or linked (entry: what is known of it): the working folder chosen
+    for it, resolved (check_workdir), None without one; the place of its clone is looked at either way."""
     if workdir is not None:
-        return check_workdir(workdir, key, store=store, repos=repos, clone=clone, current=current)
+        return check_workdir(workdir, group_github(entry), store=store, repos=repos, clone=clone, current=current,
+                             entry=entry)
     _check_locations(store, repos, clone, current=current)
     return None
 
@@ -255,14 +308,29 @@ def _clone_root(path, key, remote="origin"):
         top = ""
     if not top or Path(top).resolve() != path:
         raise _refused("root")
-    origin = git.run("config", "--get", f"remote.{remote}.url", check=False).stdout.decode("utf-8", "replace").strip()
-    try:
-        actual = github_repo(origin)
-    except ValueError:
-        actual = None   # it is the folder that is refused: nobody typed this link
+    actual = _remote_repo(git, remote)
     if actual is None or key is not None and actual.casefold() != key.casefold():
         raise _refused("origin")
     return path
+
+
+def _remote_repo(git, remote="origin"):
+    """The repository on GitHub that a remote of a folder is (github_repo); None without one."""
+    origin = git.run("config", "--get", f"remote.{remote}.url", check=False).stdout.decode("utf-8", "replace").strip()
+    try:
+        return github_repo(origin)
+    except ValueError:
+        return None   # it is the folder that is refused: nobody typed this link
+
+
+def borrowed(folder, github):
+    """Whether a folder a group of the repository github works in is another project's: its origin is not that
+    repository, or it is in no Git working tree."""
+    try:
+        actual = _remote_repo(Git(folder, create_hooks=False))
+    except (GitError, OSError, ValueError):
+        actual = None
+    return actual is None or actual.casefold() != github.casefold()
 
 
 def _find(config, key):
@@ -541,7 +609,7 @@ def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, d
                 return dict(listed, can_request=added["can_request"])
         return added
     dest, reuse = clone_destination(store, key, clone_dir, github=github)
-    folder = check_folders(store, config["repos"], github, dest, workdir)
+    folder = check_folders(store, config["repos"], asked, dest, workdir)
     root = locations.root_of_config(config_path)
     # 未审文件不检出。预检只使用自动清理的临时克隆，发布时在目标卷上暂存。
     with clone_stage(store, key, dest, dry_run or reuse) as stage:
@@ -584,6 +652,8 @@ def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, d
                      workdir=str(folder) if folder else None, me=member, branch=branch, scope="bridge")
         if group is not None:
             entry["subgroup"] = group
+        if folder:   # again now that the member's name is known: a folder other groups work in has one
+            _check_locations(store, config["repos"], dest, folder, entry=entry)
         needs_roster = not reason and (not members or member in absent)
         if reason:
             entry["readonly"] = True
@@ -594,8 +664,8 @@ def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, d
                       me=member, branch=branch, scope="bridge", exposure=exposure, **named)
         if dry_run:
             if folder:
-                result["session_hooks"] = _link_hooks(root, folder, member, key, hooks.wanted(config, store.data),
-                                                      None, preview=True)
+                result["session_hooks"] = _link_hooks(root, folder, member, key,
+                                                      hooks.wanted_in(root, config, store.data, folder), None, preview=True)
             return result
         if expected_status is not None and expected_status != result["status"]:
             raise ValueError("权限已变化，请重新检查")
@@ -640,7 +710,7 @@ def register_clone(config_path, store, entry, git, folder, *, created_sha=None, 
                                            staging=git.repo.parent)
         if existing != reuse:
             raise _clone_error()
-        _check_locations(store, config["repos"], dest, folder)
+        _check_locations(store, config["repos"], dest, folder, entry=entry)
         writes, files = _remove_plan(store, config, entry, include_clone=False)
         if created_sha and not reuse:
             # Complete the initial checkout in staging so rollback covers it too.
@@ -683,8 +753,9 @@ def register_clone(config_path, store, entry, git, folder, *, created_sha=None, 
         state = writes.setdefault(store.path, read_json(store.path, {}))
         state.setdefault("activity_at", {})[key] = time.time()
         root = locations.root_of_config(config_path)
-        written = folder is not None and _link_hooks(root, folder, entry["me"], key, hooks.wanted(config, store.data),
-                                                    undo, skipped=skipped)
+        written = folder is not None and _link_hooks(root, folder, entry["me"], key,
+                                                    hooks.wanted_in(root, config, store.data, folder), undo,
+                                                    skipped=skipped)
         config["repos"].append(entry)
         writes[config_path] = config
         _publish(store, writes, files)
@@ -713,11 +784,12 @@ def set_group_label(config_path, store, key, label):
         entry = _find(config, key)
         if entry is None:
             raise ValueError("群组未添加")
+        before = entry.pop("label", None)
         if label is not None:
             entry["label"] = label
+        if label != before:
             write_json(config_path, config)
-        elif entry.pop("label", None) is not None:
-            write_json(config_path, config)
+            hooks.reconcile(locations.root_of_config(config_path), config, store.data)   # the sections say the name
         return dict(ok=True, group=group_key(entry), label=group_label(entry, groupinfo.of(state, group_key(entry))))
 
 
@@ -744,11 +816,13 @@ def link_workdir(config_path, store, key, workdir, *, session_hooks=None, runnin
     """Links a working folder, or changes it (changing is unlinking the old one first); None unlinks. session_hooks:
     whether the folder gets the letter reminder and BRIDGE_ME (the working folder card's tick; linking the folder
     linked now again with False takes them out, with the hooks for running sessions). None: the folder linked now
-    keeps what it has, another one gets the reminder when hooks.wanted. running_hooks: the hooks for running
+    keeps what it has, another one gets the reminder when hooks.wanted_in. running_hooks: the hooks for running
     sessions (the handoff dialog's tick, the card's second one): True writes them, with the reminder where it is
     off; False takes them out of the folder linked now and leaves the reminder; None: as they are (none in another
     folder). What waited for a running session in a folder that no longer takes handoffs in is taken back at once
-    (handoff.withdraw_folder)."""
+    (handoff.withdraw_folder). A folder that other groups of the repository work in too keeps what is written in it
+    when it is unlinked or changed (hooks.take_back); the ticks are the folder's, so they turn it off for all. A
+    borrowed folder that is no longer one to link (projects came into it) can still have its ticks turned off."""
     if session_hooks is not None and type(session_hooks) is not bool:
         raise ValueError("会话钩子选项必须是布尔值")
     if running_hooks is not None and type(running_hooks) is not bool or session_hooks is False and running_hooks:
@@ -759,25 +833,32 @@ def link_workdir(config_path, store, key, workdir, *, session_hooks=None, runnin
         if entry is None:
             raise ValueError("群组未添加")
         key = group_key(entry)
-        folder = check_folders(store, config["repos"], group_github(entry), _configured(entry["path"]), workdir,
-                               current=entry)
         root = locations.root_of_config(config_path)
         previous = _configured(entry["workdir"]) if entry.get("workdir") else None
+        off = session_hooks is False or running_hooks is False and session_hooks is None   # nothing new is written
+        if (off and entry.get("subgroup") and workdir is not None and previous is not None and previous.is_dir()
+                and Path(workdir) == previous):
+            folder = previous
+        else:
+            folder = check_folders(store, config["repos"], entry, _configured(entry["path"]), workdir, current=entry)
         same = previous is not None and previous == folder
-        if previous and not same:
-            hooks.take_back(root, previous, entry.get("me"), undo)   # changing or unlinking takes back first
+        kept = False
+        if previous and not same:   # changing or unlinking takes back first
+            kept = not hooks.take_back(root, previous, entry.get("me"), undo, config=config, leaving=entry)
         written = running = False
         if folder:
             want = True if running_hooks else session_hooks
             if want is None:
-                want = hooks.active(root, folder) if same else hooks.wanted(config, store.data)
-            if session_hooks is False and same:
-                hooks.take_back(root, folder, entry.get("me"), undo)   # turned off
+                want = hooks.active(root, folder) if same else hooks.wanted_in(root, config, store.data, folder)
+            if session_hooks is False and same:   # turned off: the folder's tick, for every group that works there
+                hooks.take_back(root, folder, entry.get("me"), undo)
             elif running_hooks is False and same:
                 hooks.drop_running(root, folder, undo)   # only the hooks for running sessions turned off
             written = _link_hooks(root, folder, entry["me"], key, want, undo,
                                   explicit=session_hooks is True or running_hooks is True,
                                   running=True if running_hooks else None)
+            if not same and hooks.kept_by(root, config, folder, entry):
+                written = hooks.active(root, folder)   # what the other groups there have stays, ticked here or not
             running = written and hooks.active(root, folder, installer.HANDOFF)
         entry["workdir"] = str(folder) if folder else None
         write_json(config_path, config)
@@ -787,17 +868,20 @@ def link_workdir(config_path, store, key, workdir, *, session_hooks=None, runnin
         status = i18n.t("project_linked" if folder else "workdir_unlinked", i18n.current(store.data))
         result = dict(ok=True, status=status, key=key, workdir=entry["workdir"], project_folder=project_folder(entry),
                       session_hooks=written, running_hooks=running)
-    _withdraw(store, previous if previous and not same else None, None if running else folder)
+    if previous and not same:
+        _withdraw(store, previous, key if kept else None)
+    if folder and not running:
+        _withdraw(store, folder)
     return result
 
 
-def _withdraw(store, *folders):
-    """After the change is written (and its locks are let go): what waited for a running session in these working
-    folders, which no longer take handoffs in, is taken back at once (handoff.withdraw_folder)."""
+def _withdraw(store, folder, group=None):
+    """After the change is written (and its locks are let go): what waited for a running session in a working folder
+    that no longer takes handoffs in is taken back at once (handoff.withdraw_folder); group: only this one no longer
+    works there, so only its own."""
     from . import handoff
-    for folder in folders:
-        if folder is not None:
-            handoff.withdraw_folder(store, folder)
+    if folder is not None:
+        handoff.withdraw_folder(store, folder, group=group)
 
 
 def unlink_workdir(config_path, store, key):
@@ -925,12 +1009,15 @@ def remove_group(config_path, store, key, *, dry_run=False):
         writes, files = _remove_plan(store, config, entry)
         config["repos"].remove(entry)
         writes[config_path] = config
+        kept = False
         with ExitStack() as undo:
             if entry.get("workdir"):
                 folder = _configured(entry["workdir"])
-                _check_locations(store, config["repos"], clone_path(store, key), folder)
+                # Without its member name: whether it may share the folder is no question any more.
+                _check_locations(store, config["repos"], clone_path(store, key), folder, entry=dict(entry, me=None))
                 if not dry_run:   # as unlinking takes it back
-                    hooks.take_back(locations.root_of_config(config_path), folder, entry["me"], undo)
+                    kept = not hooks.take_back(locations.root_of_config(config_path), folder, entry["me"], undo,
+                                               config=config, leaving=entry)
             if dry_run:
                 return dict(ok=True, status="将移除", key=key, workdir=entry.get("workdir"),  # i18n: cli
                             files=[str(p) for p in sorted(files | set(writes))])
@@ -939,7 +1026,7 @@ def remove_group(config_path, store, key, *, dry_run=False):
         hooks.reconcile(locations.root_of_config(config_path), config, store.data)   # its folder's section goes
         if clone_path(store, key) in files:
             _remove_empty(clone_path(store, key).parent)
-    _withdraw(store, _configured(entry["workdir"]) if entry.get("workdir") else None)
+    _withdraw(store, _configured(entry["workdir"]) if entry.get("workdir") else None, key if kept else None)
     return dict(ok=True, status="已移除", key=key)  # i18n: cli
 
 
@@ -1001,6 +1088,8 @@ def leave_group(config_path, store, key, *, preview_hash=None, gh_runner=None, l
                 write_json(receipt, {"preview_hash": digest, "at": now.isoformat()})
                 description = i18n.t(note, lang or "zh", **fields)
                 folder = hooks.workdir(entry, locations.root_of_config(config_path))
+                if folder is not None and hooks.kept_by(locations.root_of_config(config_path), config, folder, entry):
+                    folder = None   # other groups work there too: nothing is taken back
                 left = None if folder is None else hooks.leaving(locations.root_of_config(config_path), folder)
                 if left:
                     # Leaving takes back what this installation wrote into the working folder, as unlinking does.
@@ -1023,32 +1112,34 @@ def leave_group(config_path, store, key, *, preview_hash=None, gh_runner=None, l
                                             key)
             with _mutex(store.guard), _mutex(store.data / ".settings.guard"), ExitStack() as undo:
                 writes, files = _remove_plan(store, config, entry)
-                _leave_hooks(locations.root_of_config(config_path), entry, undo)
+                kept = _leave_hooks(locations.root_of_config(config_path), config, entry, undo)
                 config["repos"].remove(entry)
                 writes[config_path] = config
                 _publish(store, writes, files)
                 undo.pop_all()
             hooks.reconcile(locations.root_of_config(config_path), config, store.data)   # its folder's section goes
-            _withdraw(store, hooks.workdir(entry, locations.root_of_config(config_path)))
+            _withdraw(store, hooks.workdir(entry, locations.root_of_config(config_path)), key if kept else None)
             return dict(ok=True, key=key, status="已退出", local_only=local)  # i18n: wire
 
 
-def _leave_hooks(root, entry, rollback):
+def _leave_hooks(root, config, entry, rollback):
     """Leaving takes back what this installation wrote into the group's working folder, as unlinking does
     (hooks.take_back). Settings it cannot take it out of (a link, a file that does not parse, one it cannot write,
     held by another program) do not stop the leave (the roster may have changed already): what it changed of them goes
-    back as it was, the folder stays recorded, and uninstalling tries again and says what to do by hand."""
+    back as it was, the folder stays recorded, and uninstalling tries again and says what to do by hand. Returns
+    whether it is all kept, for the other groups that work there."""
     folder = hooks.workdir(entry, root)
     if folder is None:
-        return
+        return False
     attempt = ExitStack()
     try:
-        hooks.take_back(root, folder, entry.get("me"), attempt)
+        taken = hooks.take_back(root, folder, entry.get("me"), attempt, config=config, leaving=entry)
     except (OSError, ValueError):
         for step in (attempt.close, lambda: hooks.keep_recorded(root, folder, group_key(entry), rollback)):
             try:
                 step()
             except OSError:
                 pass   # left as it is: the records of the hook and of BRIDGE_ME, if any, still reach it on uninstalling
-        return
+        return False
     rollback.push(attempt)   # put back with the rest if leaving fails after this
+    return not taken

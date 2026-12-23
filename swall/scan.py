@@ -1137,7 +1137,23 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
     return failures
 
 
-def session_report(config, repo, store, *, gh_runner=None):
+def group_head(repo):
+    """What opens a group's part of a session report: the user's own name for it or the default one, never that of its
+    GROUP.md (groups.group_label), and its key."""
+    return f"[{group_label(repo)} · {group_key(repo)}]"
+
+
+def group_report(config, repo, store, *, borrowed=False, gh_runner=None):
+    """session_report as one group's part of the report of a folder that several groups, or a group other than its
+    repository's default one, work in: opened by group_head, without the steps for device cards (they are the same
+    for every group: the caller adds them once), and in one line for a group the user has muted (a warning of the wall
+    has its own all the same). borrowed: the folder is another project's (groupadmin.borrowed), which its session is
+    told not to put the group's letters in, also before the first scan; not of a muted group."""
+    report = session_report(config, repo, store, gh_runner=gh_runner, part=True, borrowed=borrowed)
+    return group_head(repo) + " " + report.removeprefix("[bridge] ")
+
+
+def session_report(config, repo, store, *, gh_runner=None, part=False, borrowed=False):
     git = Git(repo["path"])
     fetch_note = ""
     try:
@@ -1145,23 +1161,25 @@ def session_report(config, repo, store, *, gh_runner=None):
     except (OSError, GitError):
         fetch_note = "本次未能核对远端。"  # i18n: cli
     try:
-        report = _snapshot_report(config, repo, store, git, gh_runner)
+        report = _snapshot_report(config, repo, store, git, gh_runner, part, borrowed)
     except (OSError, RuntimeError, ValueError) as error:
         if fetch_note:
             error.warning_banner = fetch_note + getattr(error, "warning_banner", "")
         raise
-    return report + (f"\n[bridge] {fetch_note}" if fetch_note else "")
+    joint = " " if part and "\n" not in report else "\n[bridge] "   # a part of one line stays one
+    return report + (joint + fetch_note if fetch_note else "")
 
 
-def _snapshot_report(config, repo, store, git, gh_runner):
+def _snapshot_report(config, repo, store, git, gh_runner, part=False, borrowed=False):
     from .handoff import card_instructions, send_steps, verification_steps
     from . import repoinfo
     lang = i18n.current(store.data)
     backend, warning = backends.selection(config, store.data)
     mode = backends.label(backend, lang)
+    elsewhere = "\n[bridge] " + i18n.t("session_borrowed", lang) if borrowed else ""
     pin = git.pin(repo["branch"], optional=True)
     if not pin:
-        return f"[bridge] {mode} " + i18n.t("session_scan", lang)
+        return f"[bridge] {mode} " + i18n.t("session_scan", lang) + elsewhere
     local = store.read()
     previous = changes.scoped_record(local["repos"].get(group_key(repo), {}), repo)
     root = bridgeroot.bridge_root(repo)
@@ -1179,8 +1197,8 @@ def _snapshot_report(config, repo, store, git, gh_runner):
         pin = previous.get("approved_sha") or checked_sha(previous)
         if not pin:
             steps = (i18n.t("session_scan", lang), i18n.t("session_bridge_wait", lang, folder=folder),
-                     i18n.t("session_send", lang), card_instructions(lang))
-            return f"[bridge] {mode} " + " ".join(steps)
+                     i18n.t("session_send", lang), *(() if part else (card_instructions(lang),)))
+            return f"[bridge] {mode} " + " ".join(steps) + elsewhere
     me = repo["me"]
     try:
         snapshot = Snapshot(git, pin, root=root)
@@ -1201,6 +1219,12 @@ def _snapshot_report(config, repo, store, git, gh_runner):
     report = "[bridge] " + i18n.t("session_inbox", lang, me=me, unread=unread, errors=errors,
                                    label=mode)
     members = membership(local, group_key(repo), snapshot.contracts)
+    if part and me in members.muted:
+        report = "[bridge] " + i18n.t("session_muted_part", lang, me=me, unread=unread)
+        if errors:
+            report += " " + i18n.t("session_muted_errors", lang, errors=errors)
+        return report + ("\n[bridge] " + banner if banner else "")
+    report += elsewhere
     if me in members.muted:
         report += "\n[bridge] " + i18n.t("session_muted_self", lang)
     others = [name for name in members.names if name in members.muted and name != me]
@@ -1229,7 +1253,7 @@ def _snapshot_report(config, repo, store, git, gh_runner):
             report += f"\n[bridge] {message}（{issues[reason]} 个，提交 {pin}）。"  # i18n: cli
     if banner:
         report += "\n[bridge] " + banner
-    return report + "\n[bridge] " + send_steps(repo, lang)
+    return report + "\n[bridge] " + send_steps(repo, lang, card=not part)
 
 
 def _local_identity_warning(settings_file, me):

@@ -1278,12 +1278,20 @@ class SessionScopeTests(unittest.TestCase):
         self.assertEqual(keys(nobody.red), ["FAILING", "UI_BROKEN"])
         self.assertEqual(keys(nobody.hints), ["LAST_INTERRUPTED", "LAST_FAILED"])
         self.assertEqual((nobody.attempt_failed, nobody.pending, nobody.unscoped), ([], None, True))
+        # 一个文件夹挂着几个群：给几个键，每个都算本项目；一个键的列表和单给它一样（对照）
+        both = verdict.for_repo(v, (ALPHA, "Bravo"))
+        self.assertEqual((keys(both.red), keys(both.hints)), (keys(v.red), [k for k in keys(v.hints)
+                                                                            if k not in ("AI_FAILED", "EXPLAIN_FAILED")]))
+        self.assertEqual([f.facts["repos"] for f in both.hints if "repos" in f.facts], [[ALPHA, "Bravo"], ["Bravo"]])
+        self.assertEqual((both.attempt_failed, both.unscoped), ([ALPHA, "Bravo"], False))
+        self.assertEqual((verdict.for_repo(v, [ALPHA]), verdict.for_repo(v, [])), (alpha, nobody))
         self.assertEqual(v, before)   # 原来的判定没被改动（托盘、main.py health 还在用它）
         self.assertFalse(v.unscoped)
         # 这个项目在 health.json 里还没有记录（刚加入）：正在确认，不说正常
         quiet = verdict.Verdict(source={"repos": {"Bravo": {"last_seen": now}}}, last={"at": now})
         self.assertTrue(quiet.ok)   # 正对照：整机是正常的
         self.assertEqual(verdict.for_repo(quiet, ALPHA).confirming, {"why": "no_repo_record"})
+        self.assertEqual(verdict.for_repo(quiet, ("Bravo", ALPHA)).confirming, {"why": "no_repo_record"})
         self.assertIsNone(verdict.for_repo(quiet, "Bravo").confirming)
         self.assertIsNone(verdict.for_repo(quiet, "").confirming)   # 认不出项目时是 unscoped 那句
         # 更该说的在前：本体红色、原来就在确认、上一次扫描没成功或没跑完（current）

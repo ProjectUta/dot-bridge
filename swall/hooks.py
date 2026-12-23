@@ -152,6 +152,22 @@ def wanted(config, data):
         return False
 
 
+def wanted_in(root, config, data, folder):
+    """wanted, for one folder: one that other groups are linked to already keeps what it has, on or off (its tick)."""
+    if any(row.get("workdir") for row in kept_by(root, config, folder)):
+        return active(root, folder)
+    return wanted(config, data)
+
+
+def kept_by(root, config, folder, leaving=None):
+    """The groups other than leaving that what this installation wrote into folder is for: those that work there
+    (locations.linked_groups), but for an old whole-repository group whose user linked another folder, or none
+    (workdir)."""
+    target = Path(folder).resolve()
+    return [row for row in locations.linked_groups(config, folder, root)
+            if row is not leaving and workdir(row, root) == target]
+
+
 def _key(folder):
     return os.path.normcase(os.path.normpath(str(folder)))
 
@@ -802,8 +818,10 @@ def keep_recorded(root, folder, group, rollback=None):
         _save(root, rows, rollback)
 
 
-def take_back(root, folder, me, rollback):
-    """Takes out of a working folder's Claude settings what this installation merged, as uninstalling does
+def take_back(root, folder, me, rollback, *, config=None, leaving=None):
+    """Takes out of a working folder's Claude settings what this installation merged, unless it is taken back because
+    a group no longer works there (leaving, its entry in config) and others still do (kept_by): then nothing is
+    touched. Returns whether it was taken back. Taken out as uninstalling does
     (installer.unmerge_settings): the hook, and BRIDGE_ME only as far as this installation added it (deleted, or put
     back to what it was; one the user had or has set since stays), a backup that holds nothing else goes; then the
     exclude lines added for it and its record (forget). Settings without our hook are not touched, whatever they are
@@ -816,6 +834,8 @@ def take_back(root, folder, me, rollback):
     from . import i18n
     from .state import safe_child
     root, folder = Path(root), Path(folder)
+    if leaving is not None and kept_by(root, config, folder, leaving):
+        return False
     with _guard(root):
         records = installer.identity_records(root)
         _keep(rollback, records)
@@ -823,12 +843,12 @@ def take_back(root, folder, me, rollback):
         if not folder.is_dir():
             installer.forget_identity(root, folder)
             forget(root, folder, rollback=rollback)
-            return   # the folder is gone, and what was merged into it
+            return True   # the folder is gone, and what was merged into it
         roots = aliases(root, folder)
         merged = present(root, folder)
         if not merged and installer._identity_record(installer._load_identity_records(root), folder) is None:
             forget(root, folder, rollback=rollback)
-            return   # nothing of ours is in it
+            return True   # nothing of ours is in it
         try:
             path = safe_child(folder, ".claude", "settings.local.json")
             backup = path.with_name("settings.local.json.bak")
@@ -842,20 +862,21 @@ def take_back(root, folder, me, rollback):
                 if not merged and not os.path.lexists(path):
                     installer.forget_identity(root, folder)
                     forget(root, folder, rollback=rollback)
-                    return   # no settings left to take anything back from
+                    return True   # no settings left to take anything back from
                 raise ValueError(path)
             settings = json.loads(path.read_bytes().decode("utf-8-sig"), parse_constant=installer.invalid_constant)
             if not isinstance(settings, dict):
                 raise ValueError(path)
         except (OSError, ValueError):
             if not merged:
-                return   # without our hook unlinking goes on; the record stays for the uninstaller
+                return True   # without our hook unlinking goes on; the record stays for the uninstaller
             raise i18n.coded(ValueError("Claude 设置无法自动清理，请检查 settings.local.json"),
                              "workdir_settings") from None
         for item in (path, backup):
             _keep(rollback, item)
         _quiet(installer.unmerge_settings, root, folder, me, False, aliases=roots)
         forget(root, folder, rollback=rollback)
+        return True
 
 
 def drop_running(root, folder, rollback=None):
@@ -951,7 +972,7 @@ def sync(root, config, *, preview=False, as_is=False):
     linked to any group is taken back. Never raises for one folder; returns the notes."""
     root = Path(root)
     notes = []
-    linked = set()
+    linked, written = set(), set()   # written: once each, also where several groups work in one folder
     for entry in config.get("repos", ()):
         if not isinstance(entry, dict):
             continue
@@ -962,6 +983,8 @@ def sync(root, config, *, preview=False, as_is=False):
         if not folder or not isinstance(me, str) or not me.strip():
             continue
         linked.add(_key(folder))
+        if _key(folder) in written:
+            continue
         rec = record(load(root), folder)
         if not folder.is_dir():
             if rec is not None:
@@ -975,6 +998,7 @@ def sync(root, config, *, preview=False, as_is=False):
         back = not on and not older and rec is not None and rec.get("on") and not rec.get("merged")
         if not (on or back):
             continue   # never had it, or the user took it out (or made it theirs): it stays out
+        written.add(_key(folder))
         if as_is and on and current(root, folder):
             continue   # as written now: the file stays as it is, with what the user set on the hook and BRIDGE_ME
         try:
@@ -1049,8 +1073,8 @@ def setting(data, key):
 
 
 def render(devices, lang, groups=None):
-    """The section: how to hand off to this device's other devices and draft group letters, with the groups' keys
-    and folders as data only."""
+    """The section: how to hand off to this device's other devices and draft group letters, with what is known of the
+    groups by their keys (_about) as data only."""
     from . import i18n
     from .handoff import card_instructions, _invocation
     labels = json.dumps(groups or {}, ensure_ascii=False, sort_keys=True)
@@ -1192,19 +1216,33 @@ def _rules_folder(root, rows, folder, body, *, add, group=None, rollback=None):
     _settle(rows, rec, rollback)
 
 
+def _about(entry, info):
+    """What the sections say of a group besides its key: its working folder, its purpose (one of groupinfo.PURPOSES)
+    and the user's own name for it on this device. Never the name and project of its GROUP.md (info: groupinfo.of):
+    anyone with write access to the repository could put words for an AI there."""
+    from .groupinfo import PURPOSES
+    about = dict(workdir=entry.get("workdir"))
+    if isinstance(info, dict) and info.get("purpose") in PURPOSES:
+        about["purpose"] = info["purpose"]
+    if entry.get("label"):
+        about["name"] = entry["label"]
+    return about
+
+
 def _bodies(root, config, data, lang=None):
     """(the section for the working folders, the one for the global files, the folders that get a section, by
     group): the global files get it only while it has something to say (a group, or other devices to hand off to)."""
-    from . import i18n
+    from . import groupinfo, i18n
     from .groups import group_key
     from .state import read_json
     state = read_json(Path(data) / "state.json", {}) or {}
     devices = state.get("devices", {}) or {}
-    groups = {group_key(r): r.get("workdir") for r in config.get("repos", []) if isinstance(r, dict)}
+    groups = {group_key(r): _about(r, groupinfo.of(state, group_key(r))) for r in config.get("repos", [])
+              if isinstance(r, dict)}
     body = render(devices, lang or i18n.current(data), groups)
     me = devices.get("repo", {}).get("me")
     peers = devices.get("status") == "active" and any(m.get("id") != me for m in devices.get("members", []))
-    folders = [Path(f) for f in groups.values() if isinstance(f, str) and f]
+    folders = [Path(row["workdir"]) for row in groups.values() if isinstance(row["workdir"], str) and row["workdir"]]
     folders += [Path(f) for f in (state.get("card_workspaces", {}) or {}).values() if isinstance(f, str) and f]
     return body, body if groups or peers else "", folders
 

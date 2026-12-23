@@ -91,7 +91,10 @@ def groups(store, config):
     for item in config.get("repos", []):
         if item.get("workdir"):
             folder = Path(item["workdir"]).resolve()
-            linked[identifier(folder)] = entry(folder, "group", group_github(item) or origin(folder))
+            # A default group's working folder is its repository's clone; another group's may be any project's.
+            repo = None if item.get("subgroup") else group_github(item)
+            if repo or identifier(folder) not in linked:
+                linked[identifier(folder)] = entry(folder, "group", repo or origin(folder))
     if not linked and not (store.data / "projects.json").exists():
         return
     with edit(store) as db:

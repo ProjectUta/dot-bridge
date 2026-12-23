@@ -438,31 +438,39 @@ def evaluate(h, now, anchor, *, alive):
 
 def for_repo(v, repo):
     """会话报告用的副本：只留本体类、项目 repo 自己的和整次扫描的判定，v 本身不动（托盘、main.py health
-    照旧用它）。repo 是 ""（认不出这个文件夹是哪个项目）时什么项目都不匹配，unscoped 为真。
+    照旧用它）。repo 是一个群键，或一个文件夹挂着的几个群的键（列表或元组，同一个仓库）；是 ""、空的
+    （认不出这个文件夹是哪个项目）时什么项目都不匹配，unscoped 为真。
 
     整次扫描的 LAST_FAILED、LAST_INTERRUPTED 不属于任何项目，但要留着：丢了会话那一行会说“正常”。
     AI_FAILED、STATUS_FAILED、EXPLAIN_FAILED 是整机的，去掉；AI_WAITING、MENTION_FAILED 只在含这个项目时留一条只有它的。
     pending 是整机的待审数，不用。health.json 里还没有这个项目（刚加入，还没扫过）时正在确认，不说正常。"""
+    keys = _keys(repo)
     scoped = copy.copy(v)
-    scoped.red = [f for f in v.red if f.repo is None or f.repo == repo]
+    scoped.red = [f for f in v.red if f.repo is None or f.repo in keys]
     hints = []
     for f in v.hints:
         if f.code in ("AI_WAITING", "MENTION_FAILED"):
-            if repo and repo in (f.facts.get("repos") or ()):
-                hints.append(Finding(f.code, f.level, None, dict(f.facts, repos=[repo], count=None)))
-        elif f.code in ("LAST_FAILED", "LAST_INTERRUPTED", "OLD_SCAN_TASK", *APP) or (f.repo is not None and f.repo == repo):
+            own = [key for key in keys if key in (f.facts.get("repos") or ())]
+            if own:
+                hints.append(Finding(f.code, f.level, None, dict(f.facts, repos=own, count=None)))
+        elif f.code in ("LAST_FAILED", "LAST_INTERRUPTED", "OLD_SCAN_TASK", *APP) or (f.repo is not None and f.repo in keys):
             hints.append(f)
     scoped.hints = hints
-    scoped.attempt_failed = [name for name in v.attempt_failed if name == repo]
+    scoped.attempt_failed = [name for name in v.attempt_failed if name in keys]
     scoped.pending = None
-    scoped.unscoped = not repo
-    if repo and isinstance(v.source, dict) and scoped.ok:
-        record = v.source.get("repos", {}).get(repo)
-        if record is None:
+    scoped.unscoped = not keys
+    if keys and isinstance(v.source, dict) and scoped.ok:
+        records = [v.source.get("repos", {}).get(key) for key in keys]
+        if any(record is None for record in records):
             scoped.confirming = {"why": "no_repo_record"}
-        elif not (record.get("last_seen") or record.get("last_ok")):
+        elif not all(record.get("last_seen") or record.get("last_ok") for record in records):
             scoped.confirming = {"why": "no_repo_success"}
     return scoped
+
+
+def _keys(repo):
+    """会话所在的群键：一个，或一个文件夹挂着的几个；去掉空的（认不出）。"""
+    return [key for key in ([repo] if isinstance(repo, str) else repo) if key]
 
 
 def _after(s, opened):
@@ -1234,17 +1242,18 @@ def report_lines(data, now, *, repo=None, display_repo=None, localtime=time.loca
     """会话开头的报告最前面的几行：安全墙那一行，其他红色各一行，托盘、暂停各一行。
 
     文字一律是会话里的写法（plain：固定类别、时间和次数，原文只在 main.py health 的详情行）。repo 是会话所在的
-    项目名（"" 表示认不出）时只说这个项目和本体（for_repo）；None 时不分项目。"""
+    项目名（"" 表示认不出；一个文件夹挂着几个群时是它们的键）时只说这个项目和本体（for_repo）；None 时不分
+    项目。display_repo：显示名，给了几个键时按同样的次序给几个。"""
     data = Path(data)
     v = one_shot(data, now)
     if repo is not None:
         v = for_repo(v, repo)
         if display_repo is not None and display_repo != repo:
             # 用全名做判定，只在生成会话文字的副本中换成显示名。
-            v.red = [_copied(f, repo=display_repo) if f.repo == repo else f for f in v.red]
-            v.hints = [_copied(f, repo=display_repo) if f.repo == repo else f for f in v.hints]
-            if v.attempt_failed:
-                v.attempt_failed = [display_repo]
+            shown = {repo: display_repo} if isinstance(repo, str) else dict(zip(repo, display_repo))
+            v.red = [_copied(f, repo=shown[f.repo]) if f.repo in shown else f for f in v.red]
+            v.hints = [_copied(f, repo=shown[f.repo]) if f.repo in shown else f for f in v.hints]
+            v.attempt_failed = [shown.get(name, name) for name in v.attempt_failed]
     lines = [first_line(v, now, localtime=localtime)]
     lines.extend(_say(None, "vd_old_scan") for f in v.hints if f.code == "OLD_SCAN_TASK")
     lines += [f"安全墙还有：{reason(f, now, localtime=localtime, plain=True)}。" for f in v.more]  # i18n: cli

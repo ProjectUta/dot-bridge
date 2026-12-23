@@ -404,8 +404,9 @@
 
   // Why the preview does not take a folder as a group's working folder, with the backend's codes and sentences
   // (groupadmin.WORKDIR_REFUSED), or null. There are no folders here, so a path says what is wrong with it: "missing"
-  // (no such folder), "other", "wrong" or "bad" (a clone of another repository). The home folder, the root of a drive
-  // and a folder that another group has are told as they are.
+  // (no such folder), "other", "wrong" or "bad" (a clone of another repository: refused for a repository's default
+  // group only), "broad" (a folder of projects: refused for its other groups). The home folder, the root of a drive
+  // and a folder that another group has (one of the same repository may share it) are told as they are.
   function mockWorkdirRefusal(path, group) {
     function no(code, key) { return { ok: false, code: code, error: previewText(key) }; }
     function parts(folder) { return folder.replace(/[\\/]+$/, "").split(/[\\/]+/).join("/") + "/"; }
@@ -415,12 +416,23 @@
     if (/^([A-Za-z]:|~|)\/$/.test(mine) || /^([A-Za-z]:)?\/(Users|home)\/[^/]+\/$/.test(mine)) {
       return no("workdir_invalid", "preview.workdir_too_wide");
     }
-    var taken = mockState.groups.some(function (g) {
+    function repoOf(key) { return key.split("/").slice(0, 2).join("/").toLowerCase(); }
+    var sub = String(group || "").split("/").length > 2;
+    if (sub && /broad/i.test(path)) return no("workdir_too_broad", "preview.workdir_too_broad");
+    var refusal = null;
+    mockState.groups.forEach(function (g) {
       var theirs = g.group !== group && g.workdir ? parts(g.workdir) : "";
-      return theirs && (mine.indexOf(theirs) === 0 || theirs.indexOf(mine) === 0);
+      if (refusal || !theirs || (mine.indexOf(theirs) !== 0 && theirs.indexOf(mine) !== 0)) return;
+      if (mine !== theirs || !(sub || g.group.split("/").length > 2)) {
+        refusal = no("workdir_overlap", "preview.workdir_other_group");
+      } else if (repoOf(g.group) !== repoOf(group)) {
+        refusal = no("workdir_repo_conflict", "preview.workdir_other_repo");
+      } else if (g.me && String(g.me).toLowerCase() !== String((findMockGroup(group) || mockState).me || "mistfin").toLowerCase()) {
+        refusal = no("workdir_me_conflict", "preview.workdir_other_me");
+      }
     });
-    if (taken) return no("workdir_overlap", "preview.workdir_other_group");
-    if (/other|bad|wrong|invalid/i.test(path)) return no("workdir_mismatch", "preview.workdir_origin_mismatch");
+    if (refusal) return refusal;
+    if (!sub && /other|bad|wrong|invalid/i.test(path)) return no("workdir_mismatch", "preview.workdir_origin_mismatch");
     return null;
   }
 
@@ -2195,6 +2207,18 @@
     return mockTargetView(mockState.handoff_options, mockState.handoff_default, mockState.backend);
   }
 
+  // As webui.Api._clipboard_parts: a handoff's groups by repository, each copied on its own.
+  function mockClipboardParts(groups) {
+    var parts = [];
+    groups.forEach(function (g) {
+      var repo = g.group.split("/").slice(0, 2).join("/");
+      var part = parts.filter(function (row) { return row.repo === repo; })[0];
+      if (!part) parts.push(part = { repo: repo, groups: [] });
+      part.groups.push(g.group);
+    });
+    return parts;
+  }
+
   function mockHandoffOutcome(option, folder, mode, hooksOn) {
     if (mode === "running") {
       if (!folder) return { outcome: "failed", code: "no_workspace", error: previewText("preview.handoff_no_workspace") };
@@ -3691,12 +3715,14 @@
           folder: g.workspace };
       });
       return Promise.resolve(clone({ ok: true, token: token, letters: letters, groups: groups,
-        targets: mockDrawerTargets(), sessions: sessions, blocked: blocked }));
+        targets: mockDrawerTargets(), sessions: sessions, clipboard: mockClipboardParts(groups), blocked: blocked }));
     },
 
-    handoffConfirm: function (token, target, mode, session) {
+    // repo: only that repository's letters, copied (one of the preview's clipboard rows).
+    handoffConfirm: function (token, target, mode, session, repo) {
       if (isPywebviewPresent()) {
         var args = [token, target];
+        if (repo) return callApi("handoff_confirm", [token, target, mode || null, session || null, repo]);
         if (mode !== undefined || session) args.push(mode === undefined ? null : mode);
         if (session) args.push(session);
         return callApi("handoff_confirm", args);
@@ -3712,6 +3738,12 @@
       }
       var running = mode === "running" && option.modes.indexOf("running") !== -1;
       return DotBridgeData.handoffPreview(refs).then(function (preview) {
+        var parts = target === "clipboard" ? preview.clipboard : [];
+        var part = parts.filter(function (row) { return repo ? row.repo === repo : parts.length === 1; })[0];
+        if (parts.length && !part) return { ok: false, error: previewText("preview.invalid_args") };
+        if (part) {
+          preview.groups = preview.groups.filter(function (g) { return part.groups.indexOf(g.group) !== -1; });
+        }
         var results = [];
         var now = Date.now() / 1000;
         preview.groups.forEach(function (g) {
@@ -3733,7 +3765,7 @@
           result.note_path = ok ? "D:\\DotBridge\\data\\handoff\\g-0000000000000000\\0000.md" : null;
         }
         if (ok) {
-          delete mockHandoffPreviews[token];
+          if (parts.length < 2) delete mockHandoffPreviews[token];
         } else {
           result.code = results[0].code;
           result.error = results[0].error;
@@ -4368,6 +4400,8 @@
       if (findMockGroupCasefold(key)) {
         return Promise.resolve({ ok: false, code: "join_failed", error: previewText("preview.group_already_added") });
       }
+      var refusal = workdir ? mockWorkdirRefusal(workdir, key) : null;
+      if (refusal) return Promise.resolve(refusal);
       var root = ".bridge/groups/" + group + "/";
       var me = mockState.me || "mistfin";
       var about = {

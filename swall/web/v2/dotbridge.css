@@ -8604,8 +8604,31 @@ html[data-theme="dark"] .device-btn-danger {
 }
 
 /* What a running session needs: its room is kept while another way is chosen, unseen, so choosing moves nothing. */
+.handoff-copies.is-unseen,
+.handoff-copied.is-unseen,
 .handoff-running.is-unseen {
   visibility: hidden;
+}
+
+.handoff-ways {
+  display: grid;
+}
+
+.handoff-ways > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+  align-self: start;
+}
+
+/* One repository's prompt to copy, on one line: its groups, "copied", the button. */
+.handoff-copy-row {
+  flex-wrap: nowrap;
+}
+
+.handoff-copy-row > .device-dialog-label {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .device-handoff-caution,

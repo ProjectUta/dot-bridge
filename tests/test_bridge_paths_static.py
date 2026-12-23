@@ -38,7 +38,6 @@ KEYS = {"key", "group"}
 REPOSITORY_PARAMETERS = {
     ("groupadmin", "_lookup"): "link",
     ("groupadmin", "check_workdir"): "key",
-    ("groupadmin", "check_folders"): "key",
     ("groupadmin", "_clone_root"): "key",
     ("workdirs", "candidates"): "key",
     ("projects", "entry"): "repo",

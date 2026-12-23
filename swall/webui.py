@@ -21,7 +21,7 @@ import webbrowser
 from . import backends, changes, desktop, gitio, health, history, i18n, notices, outbox, placement, richtext, setupapi
 from . import device_attachments, device_files, device_staging, hooks, private_dir
 from .dock import PAGE_HOLDS, DockState
-from .groups import analysis_allowed, group_key, group_label
+from .groups import analysis_allowed, group_github, group_key, group_label
 from .migration import migrate
 from .gitio import checked_sha
 from .desktop import dark_mode
@@ -892,10 +892,21 @@ class Api(ClientApi):
                      targets=[option["id"] for option in view["options"]])
         return hashlib.sha256(json.dumps(bound, sort_keys=True, ensure_ascii=True).encode("ascii")).hexdigest()[:32]
 
+    def _clipboard_parts(self, groups):
+        """The groups of a handoff by repository, each with a text of its own on the clipboard: groups of one repository
+        are read by the same members, those of two never go into one session together. A group without one is on its
+        own."""
+        parts = {}
+        for row in groups:
+            repo = group_github(self._repos[row["group"]]) or row["group"]
+            parts.setdefault(repo.casefold(), dict(repo=repo, groups=[]))["groups"].append(row["group"])
+        return list(parts.values())
+
     @_read
     def handoff_preview(self, refs):
-        """Step one of every group-letter handoff: what would go, where each group's AI would work, and where it
-        can go (TargetView). Nothing is written. The token binds these to handoff_confirm."""
+        """Step one of every group-letter handoff: what would go, where each group's AI would work, where it can go
+        (TargetView) and what the clipboard gets at a time (one repository's groups). Nothing is written. The token
+        binds these to handoff_confirm."""
         refs = self._handoff_refs(refs)
         letters, blocked, groups, view = self._handoff_plan(refs)
         token = self._handoff_token(letters, blocked, groups, view)
@@ -911,24 +922,28 @@ class Api(ClientApi):
                     for g in groups if g["workspace_state"] == "linked"
                     for row in handoff.session_view(self._store, g["workspace"])]
         return {"ok": True, "token": token, "letters": rows, "groups": groups, "targets": view,
-                "sessions": sessions,
+                "sessions": sessions, "clipboard": self._clipboard_parts(groups),
                 "blocked": [dict(row["ref"], code=row["code"], error=row["error"]) for row in blocked]}
 
     def _handoff_failure(self, code):
         return {"ok": False, "code": code, "error": t("handoff_failed_" + code, self._lang())}
 
     @_persist
-    def handoff_confirm(self, token, target, mode=None, session=None):
+    def handoff_confirm(self, token, target, mode=None, session=None, repo=None):
         """Hand off what handoff_preview showed to the target the user chose. Whatever happens, no read receipt is
         queued and the letters stay where they were (waiting ones keep waiting): each gets a record in
         handoffs[key], a failed attempt too. mode "running" (a target with that mode): each group's handoff file
         waits for a Claude Code session running in its working folder, the next one to take a prompt there, or only
-        the session given (one of preview's sessions, one group only). Returns a HandoffResult."""
+        the session given (one of preview's sessions, one group only). repo (target "clipboard" only; needed with
+        letters of several repositories): only this one of preview's clipboard rows goes, and the preview stays good
+        for the others. Returns a HandoffResult."""
         lang = self._lang()
         _string(token, 64, lang)
         _string(target, 32, lang)
         if session is not None and not (isinstance(session, str) and session_inbox.SESSION.fullmatch(session)):
             raise ValueError(t("arg_invalid", lang))
+        if repo is not None:
+            _string(repo, 256, lang)
         with self._handoff_lock:
             refs = self._handoff_previews.get(token)
         if refs is None:
@@ -944,6 +959,13 @@ class Api(ClientApi):
         mode = option["modes"][0] if mode is None else mode
         if session is not None and (mode != "running" or len(groups) != 1):
             raise ValueError(t("arg_invalid", lang))
+        parts = self._clipboard_parts(groups) if target == "clipboard" or repo is not None else []
+        chosen = parts if repo is None else [part for part in parts if part["repo"] == repo]
+        if repo is not None and target != "clipboard" or parts and len(chosen) != 1:
+            raise ValueError(t("arg_invalid", lang))
+        if chosen:
+            letters = [letter for letter in letters if letter["ref"]["group"] in chosen[0]["groups"]]
+            groups = [row for row in groups if row["group"] in chosen[0]["groups"]]
         if not letters:
             return {"ok": False, "code": "blocked", "error": blocked[0]["error"] if blocked else t("stale", lang),
                     "results": [], "groups": []}
@@ -978,7 +1000,8 @@ class Api(ClientApi):
                 outcome = {"outcome": "failed", "code": "blocked", "error": _write_error(error, lang)}
             notes[group] = note
             done.append((group, entries, note, tokens, outcome))
-        # The clipboard holds one text: one prompt names every group's handoff file, or the last would replace the rest.
+        # The clipboard holds one text: one prompt names the handoff file of every group (of one repository), or the
+        # last would replace the rest.
         copied = [note for _, _, note, _, outcome in done if outcome is None]
         shared = handoff.copy_prompt(copied, data=self._store.data) if copied else None
         for group, entries, note, tokens, outcome in done:
@@ -1002,8 +1025,9 @@ class Api(ClientApi):
             result.update(workspace=folders[group]["workspace"],
                           note_path=None if notes.get(group) is None else str(notes[group]))
         if result["ok"]:
-            with self._handoff_lock:
-                self._handoff_previews.pop(token, None)   # done: the same preview does not go twice
+            if len(parts) < 2:
+                with self._handoff_lock:
+                    self._handoff_previews.pop(token, None)   # done: the same preview does not go twice
         else:
             # Nothing reached its target: the preview stays, another target can be confirmed with it.
             failed = next(row for row in results if row["outcome"] == "failed")
