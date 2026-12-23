@@ -62,7 +62,7 @@ ALLOWED = {
         "require_new_bridge: the repository has no default group yet, nor a folder a checkout may take for its",
     ("swall/send.py", "default", "top = git.objects(base, bridgeroot.DEFAULT_ROOT)"):
         "require_new_subgroup: another group is made only beside the repository's default group",
-    ("swall/device_repo.py", "default", "send._verify(git, base, candidate, changes, root=DEFAULT_ROOT)"):
+    ("swall/device_repo.py", "default", "send._verify(git, base, candidate, changes, root=DEFAULT_ROOT, also=remote_groups.owns)"):
         "the device repository's files are under .bridge/devices, which the default group's root owns",
     ("swall/bridgeadmin.py", "default",
      "key, root = github, DEFAULT_ROOT   # the repository's default group: its key is the repository's name"):

@@ -240,10 +240,10 @@ class HeadChanged(send.DeliveryOffline):
 def publish(store, git, branch, base, changes):
     git.check_delivery_refs(branch)
     candidate = send._build(git, base, changes, "Sync signed device data", store.data)
-    # The device repository's files are under .bridge/devices, which the default group's root owns, and the remote
-    # groups' (remote_groups) beside it.
-    send._verify(git, base, candidate, changes,
-                 owns=lambda path: bridgeroot.owns(DEFAULT_ROOT, path) or bridgeroot.owns(".remote", path))
+    # The device repository's files are under .bridge/devices, which the default group's root owns; the remote groups'
+    # are beside it.
+    from . import remote_groups
+    send._verify(git, base, candidate, changes, root=DEFAULT_ROOT, also=remote_groups.owns)
     if not send.push_candidate(git, branch, base, candidate):
         git.fetch(branch)
         tip = git.pin(branch)
