@@ -446,11 +446,11 @@ RECORDS_KEPT = 20          # handoffs[key] keeps the last ones
 RECORD_DAYS = 90           # records of a letter no longer waiting go after this many days
 
 
-def target_label(target, lang="zh"):
+def target_label(target, lang="zh", config=None):
     if target in FIXED:
         return t("handoff_target_" + target, lang)
-    if target in apibackends.LABELS:
-        return apibackends.LABELS[target]
+    if apibackends.is_entry_id(target):
+        return backends.label(target, lang, config)
     if isinstance(target, str) and target.endswith("-cli") and target[:-4] in CLI_LABELS:
         return CLI_LABELS[target[:-4]]
     if target in URL_SCHEMES:
@@ -535,9 +535,9 @@ def targets(config, data, *, available=None, settings=None, lang=None, devices=F
         if option["id"] == "agy" and project:
             option["project"] = project
     if cards:
-        for key in apibackends.LABELS:
+        for key in apibackends.entries(config):
             if backends.option(config, key)["available"]:
-                options.append(dict(id=key, label=target_label(key, lang), kind="api", folder="no",
+                options.append(dict(id=key, label=target_label(key, lang, config), kind="api", folder="no",
                                     logged_in=None, host=api_host(config, key)))
     return dict(options=options, default=default, default_missing=missing,
                 default_missing_label=target_label(missing, lang) if missing else None, suggested=suggested)
@@ -1036,7 +1036,7 @@ def ask_api(config, store, item, target, payload):
         if not isinstance(result, dict) or not isinstance(result.get("response"), str) or not result["response"].strip():
             raise ValueError("API 返回的 JSON 无效、含工具调用或内容不完整")
         answer = strip_letter_markers(result["response"].strip())
-        write_text_atomic(path, "\n\n".join([t("handoff_reply_title", lang, label=target_label(target, lang)), answer,
+        write_text_atomic(path, "\n\n".join([t("handoff_reply_title", lang, label=target_label(target, lang, config)), answer,
                                               "## " + t("handoff_reply_sent", lang), _quote(payload.rstrip())]) + "\n")
         return dict(outcome="advised", reply=path, response=answer)
     except (OSError, ValueError, RuntimeError) as error:

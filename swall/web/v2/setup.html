@@ -264,7 +264,7 @@
                 <span class="setup-choice-desc" id="ai-mode-api-desc"></span>
               </button>
             </div>
-            <!-- Only AI command-line tools found on this computer are offered -->
+            <!-- Re-check after installing or signing in -->
             <div class="setup-callout setup-callout--info is-hidden-el" id="ai-cli-none-note" role="status"></div>
 
             <!-- CLI panel -->
@@ -305,6 +305,11 @@
                     <label class="setup-label" for="ai-api-key-input" id="ai-api-key-label"></label>
                     <span class="setup-pill setup-pill--muted" id="ai-api-saved-pill" role="status"></span>
                     <button class="setup-btn setup-btn--danger setup-btn--sm is-hidden-el" id="ai-api-delete-btn" type="button"></button>
+                  </div>
+                  <div class="setup-btn-row is-hidden-el" id="ai-api-delete-row">
+                    <span class="setup-hint" id="ai-api-delete-note"></span>
+                    <button type="button" class="setup-btn setup-btn--soft setup-btn--sm" id="ai-api-delete-cancel"></button>
+                    <button type="button" class="setup-btn setup-btn--danger setup-btn--sm" id="ai-api-delete-confirm"></button>
                   </div>
                   <input class="setup-input setup-input--mono" id="ai-api-key-input" type="password" autocomplete="new-password" spellcheck="false" aria-describedby="ai-api-key-hint">
                   <span class="setup-hint" id="ai-api-key-hint"></span>

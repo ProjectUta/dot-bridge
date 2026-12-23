@@ -126,6 +126,7 @@ class ClientApiTests(unittest.TestCase):
 
     def test_wizard_choice_and_preferences(self):
         api = self.api
+        self.enterContext(patch("swall.tools.probe", return_value=(None, None)))
         with patch.object(api, "_available_targets", return_value=[]) as targets, \
                 patch("swall.i18n._os_language", return_value=None), \
                 patch("swall.i18n.locale.getlocale", return_value=("Japanese_Japan", "932")):
@@ -144,7 +145,7 @@ class ClientApiTests(unittest.TestCase):
             self.assertEqual(api.client_preferences()["backend"], "none")
             # The status says it in the language the preferences show (nothing saved: the display one).
             self.assertIn("AI 分析なし", api.client_status()["extra"])
-            self.assertIn("none", [o["id"] for o in api.client_api_providers()["options"]])
+            self.assertIn("none", [o["id"] for o in api.get_settings()["options"]])
             for value in ("claude", "file", "none", "api-openai", [], 1, None):
                 # The target is saved by set_handoff_default only.
                 self.assertFalse(api.client_set_preferences({"handoff_target": value})["ok"])
@@ -186,7 +187,7 @@ class ClientApiTests(unittest.TestCase):
         blobs = {}
 
         def access(name, action, blob=None):
-            if action == "load":
+            if action in ("load", "peek"):
                 return blobs.get(name)
             if action == "save":
                 blobs[name] = blob
@@ -196,65 +197,92 @@ class ClientApiTests(unittest.TestCase):
         self.enterContext(patch("swall.credstore._access", side_effect=access))
         return blobs
 
+    @staticmethod
+    def draft(protocol, base_url, model="m"):
+        return dict(provider="custom", label="Example", format=protocol, model=model, models=[model], base_url=base_url)
+
     def test_api_lifecycle_and_default(self):
         from swall import apibackends, credstore, handoff
         from swall.state import write_json
         import io
         key = "canary-secret-4321"
-        provider = "api-openai"
         url = "https://example.invalid/v1"
         path = self.store.data / "config.json"
         path.write_text(json.dumps(dict(self.config, other=9)), encoding="utf-8")
         api = webui.Api(self.config, self.store, config_path=path)
         blobs = self.fake_credentials()
+        self.enterContext(patch("swall.tools.probe", return_value=(None, None)))
         with patch.object(apibackends, "urlopen") as http, self.assertNoLogs():
-            self.assertFalse(api.set_backend(provider)["ok"])
-            self.assertEqual(len(api.client_api_providers()["providers"]), 3)
+            self.assertFalse(api.set_backend("api-00000001")["ok"])
+            first = api.client_api_list()
+            self.assertEqual(first["api"], [])
+            self.assertTrue(first["catalog"])
+            self.assertEqual({(row["kind"], row["id"]) for row in first["tools"]},
+                             {(kind, name) for kind in ("app", "cli") for name in ("claude", "codex", "agy")})
+            draft = self.draft("openai", url)
             http.return_value = io.BytesIO(b'{"choices":[{"message":{"content":"OK"}}]}')
-            self.assertEqual(api.client_api_test(provider, key, "m", url), {"ok": True})
+            self.assertEqual(api.client_api_test(draft, key), {"ok": True})
             self.assertEqual(blobs, {})
             with api._write_lock:
-                self.assertFalse(api.client_api_save(provider, key)["ok"])
-            self.assertEqual(api.client_api_save(provider, key, "m", url + "/"), {"ok": True, "configured": True})
+                self.assertFalse(api.client_api_save(draft, key)["ok"])
+            self.assertFalse(api.client_api_save(draft)["ok"])
+            provider = api.client_api_save(dict(draft, base_url=url + "/"), key)["id"]
+            self.assertRegex(provider, r"^api-[0-9a-f]{8}$")
             config = json.loads(path.read_text(encoding="utf-8"))
-            self.assertEqual(config["api_backends"], {provider: dict(model="m", base_url=url)})
+            self.assertEqual(config["api_backends"], {provider: draft})
             self.assertEqual(config["other"], 9)
+            entry = dict(draft, id=provider)
             self.assertTrue(api.set_backend(provider)["ok"])
-            status = api.client_api_providers()
-            self.assertEqual(status["backend"], provider)
-            self.assertIn(provider, [row["id"] for row in status["options"] if row["available"]])
-            row, = [item for item in status["providers"] if item["configured"]]
+            status = api.client_api_list()
+            wizard = webui._Wizard({"repos": []}, self.store, config_path=path)
+            with patch("swall.setupapi._required_status", return_value=dict(
+                    git=dict(available=True), gh=dict(available=True), github=dict(logged_in=True))):
+                self.assertEqual(wizard.client_setup_status()["api"], status["api"])
+            row, = [item for item in status["api"] if item["configured"]]
             self.assertEqual(row["masked_tail"], "••••")
             self.assertNotIn(key[-4:], repr(status))
             self.assertEqual(api.get_settings()["backend"], provider)
             self.assertIn(provider, [o["id"] for o in api.get_settings()["options"] if o["available"]])
             self.assertFalse(any("api-" in t for t in handoff.available_targets(config)))
             self.assertNotIn(key, repr(status))
+            http.return_value = io.BytesIO(b'{"data":[{"id":"m2"}]}')
+            self.assertEqual(api.client_api_fetch_models(entry), dict(ok=True, models=["m2"]))
             http.side_effect = OSError(key)
-            self.assertFalse(api.client_api_test(provider)["ok"])
-            self.assertNotIn(key, str(api.client_api_test(provider)))
-            http.reset_mock()
-            self.assertFalse(api.client_api_test(provider, base_url="https://other.invalid")["ok"])
-            http.assert_not_called()
+            for method in (api.client_api_test, api.client_api_fetch_models):
+                result = method(entry)
+                self.assertFalse(result["ok"])
+                self.assertNotIn(key, str(result))
+                http.reset_mock()
+                self.assertFalse(method(dict(entry, base_url="https://other.invalid"))["ok"])
+                http.assert_not_called()
             for missing in (None, "", " "):
-                self.assertFalse(api.client_api_test(provider, key, "m", missing)["ok"])
-                self.assertFalse(api.client_api_test(provider, base_url=missing)["ok"])
-                self.assertFalse(api.client_api_save(provider, "replacement-9999", "m", missing)["ok"])
+                invalid = dict(entry, base_url=missing)
+                self.assertFalse(api.client_api_test(invalid, key)["ok"])
+                self.assertFalse(api.client_api_test(invalid)["ok"])
+                self.assertFalse(api.client_api_save(invalid, "replacement-9999")["ok"])
             http.assert_not_called()
+
             def fail_config(target, value):
                 if target == path:
                     raise OSError("full")
                 write_json(target, value)
 
             with patch("swall.state.write_json", side_effect=fail_config):
-                self.assertFalse(api.client_api_save(provider, "replacement-7890", "m", url)["ok"])
+                self.assertFalse(api.client_api_save(entry, "replacement-7890")["ok"])
+                self.assertFalse(api.client_api_delete(provider)["ok"])
+            with patch("swall.settings._write_locked", side_effect=OSError("full")):
+                self.assertFalse(api.client_api_delete(provider)["ok"])
+            self.assertIn(provider, json.loads(path.read_text("utf-8"))["api_backends"])
             self.assertEqual(credstore.load(provider, url), "尾号 4321")
-            self.assertFalse(api.client_api_delete(provider)["ok"])
-            self.assertFalse(api.set_backend("none")["ok"])
-            self.assertTrue(api.client_set_backend("none", True)["ok"])
+            self.assertEqual(api.get_settings()["backend"], provider)
             self.assertEqual(api.client_api_delete(provider), {"ok": True})
             self.assertFalse(api.set_backend(provider)["ok"])
-            self.assertFalse(any(row["configured"] for row in api.client_api_providers()["providers"]))
+            self.assertIsNone(api.get_settings()["backend"])
+            self.assertTrue(api.client_preferences()["choice_required"])
+            self.assertEqual(api.client_api_list()["api"], [])
+            self.assertEqual(blobs, {})
+            self.assertFalse(api.client_api_delete(provider)["ok"])
+            self.assertFalse(api.client_api_save(entry, key)["ok"])
             for file in self.store.data.rglob("*"):
                 if file.is_file():
                     self.assertNotIn(key.encode(), file.read_bytes())
@@ -266,27 +294,35 @@ class ClientApiTests(unittest.TestCase):
         path.write_text('{"repos":[]}', encoding="utf-8")
         url = "https://gateway.invalid/v1"
         api = webui.Api(self.config, self.store, config_path=path)
-        keys = {name: f"canary-secret-{n:04}" for n, name in enumerate(apibackends.LABELS)}
-        for name, key in keys.items():
-            self.assertTrue(api.client_api_save(name, key, "custom", url + "/")["ok"])
+        keys = {}
+        for n, protocol in enumerate(("openai", "gemini", "anthropic", "openai")):
+            key = f"canary-secret-{n:04}"
+            draft = self.draft(protocol, url + "/", "custom")
+            name = api.client_api_save(draft, key)["id"]
+            keys[name] = (protocol, key)
+        self.assertEqual(len(keys), 4)
         saved = path.read_text("utf-8")
         self.assertNotIn("canary-secret", saved)
         config = json.loads(saved)
-        self.assertEqual(config["api_backends"], {name: dict(model="custom", base_url=url) for name in keys})
         api = webui.Api(config, self.store, config_path=path)
-        for name, key in keys.items():
+        for name, (protocol, key) in keys.items():
             with self.subTest(provider=name), patch.object(apibackends, "_call") as call:
                 row = apibackends.status(config, name)
-                self.assertEqual(row["masked_tail"], "••••")
+                self.assertTrue(row["configured"])
                 self.assertNotIn("canary-secret", str(row))
-                self.assertTrue(api.client_api_test(name, base_url=url)["ok"])
-                self.assertEqual(call.call_args.args[:3], (name, dict(model="custom", base_url=url), key))
+                entry = dict(row, label="Secondary", model="alternate", models=["custom", "alternate"])
+                self.assertTrue(api.client_api_save(entry)["ok"])
+                self.assertTrue(api.client_api_test(entry)["ok"])
+                fields = dict(self.draft(protocol, url), model="alternate", models=entry["models"], label="Secondary")
+                self.assertEqual(call.call_args.args[:3], (protocol, fields, key))
                 call.reset_mock()
-                other = "https://gateway.invalid/other"
-                self.assertFalse(api.client_api_test(name, base_url=other)["ok"])
-                self.assertFalse(api.client_api_test(name, "", "custom", other)["ok"])
-                config["api_backends"][name]["base_url"] = other
-                self.assertFalse(api.client_api_test(name, base_url=other)["ok"])
+                other = dict(entry, base_url="https://gateway.invalid/other")
+                self.assertFalse(api.client_api_save(other)["ok"])
+                self.assertFalse(api.client_api_test(other, "")["ok"])
+                self.assertTrue(api.client_api_save(other, "different-secret")["ok"])
+                self.assertFalse(api.client_api_test(entry)["ok"])
+                config["api_backends"][name]["base_url"] = url
+                self.assertFalse(api.client_api_test(entry)["ok"])
                 self.assertFalse(apibackends.status(config, name)["configured"])
                 call.assert_not_called()
 
@@ -297,25 +333,25 @@ class ClientApiTests(unittest.TestCase):
         path.write_text('{"repos":[]}', encoding="utf-8")
         api = webui.Api(self.config, self.store, config_path=path)
         with patch("swall.credstore._access") as store, patch("swall.apibackends.urlopen") as http:
-            for name in apibackends.LABELS:
+            for name in ("openai", "gemini", "anthropic"):
                 for url in ("http://example.invalid", "https://user@example.invalid", "https://example.invalid?key=" + key,
                             "https://example.invalid#" + key, "https://example.invalid/" + key, "https://[broken",
                             "https://example.invalid:0", "https://example.invalid:65536", "https://example.invalid/a/../b", 1):
                     for method in (api.client_api_test, api.client_api_save):
-                        result = method(name, key, "m", url)
+                        result = method(self.draft(name, url), key)
                         self.assertFalse(result["ok"])
                         self.assertNotIn(key, str(result))
             base = "https://gateway.invalid/v1"
-            for name, endpoint in (("api-openai", "/Chat/Completions/"), ("api-anthropic", "/messages"),
-                                   ("api-gemini", "/models/custom:generateContent"), ("api-gemini", "/models/")):
+            for name, endpoint in (("openai", "/Chat/Completions/"), ("anthropic", "/messages"),
+                                   ("gemini", "/models/custom:generateContent"), ("gemini", "/models/")):
                 for method in (api.client_api_test, api.client_api_save):
-                    result = method(name, key, "custom", base + endpoint)
+                    result = method(self.draft(name, base + endpoint, "custom"), key)
                     self.assertFalse(result["ok"])
                     self.assertIn("Base URL", result["error"])
                     for lang in ("en", "ja"):
                         self.assertNotEqual(i18n.diagnostic(result["error"], lang), result["error"])
-            for args in (("api-openai", key, key, base), ("api-gemini", key, "foo/bar", base), (key, key, "m", base)):
-                self.assertFalse(api.client_api_save(*args)["ok"])
+            for args in (("openai", key), ("gemini", "foo/bar"), (key, "m")):
+                self.assertFalse(api.client_api_save(self.draft(args[0], base, args[1]), key)["ok"])
             store.assert_not_called()
             http.assert_not_called()
             self.assertNotIn(key, path.read_text("utf-8"))

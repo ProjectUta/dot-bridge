@@ -1550,7 +1550,9 @@ class Delivery(unittest.TestCase):
         return item
 
     def test_an_api_is_listed_for_cards_only_and_only_advises_without_local_paths(self):
-        provider = next(iter(handoff.apibackends.LABELS))
+        provider = "api-00112233"
+        self.config["api_backends"] = {provider: dict(label="Review", provider="custom", format="openai",
+                                                     model="m", models=["m"], base_url="https://api.example.invalid/v1")}
         host = dict(base_url="https://api.example.invalid/v1")
         self.enterContext(patch.object(handoff, "available_targets", return_value=["codex-cli"]))
         self.enterContext(patch.object(handoff.backends, "option", side_effect=lambda _, key: dict(available=key == provider)))
@@ -1559,6 +1561,7 @@ class Delivery(unittest.TestCase):
         self.assertEqual([o["id"] for o in view["options"]], ["codex-cli", "file", "clipboard", provider])
         self.assertEqual({k: view["options"][-1][k] for k in ("kind", "folder", "host")},
                          dict(kind="api", folder="no", host="api.example.invalid"))
+        self.assertEqual(view["options"][-1]["label"], "Review")
         self.assertNotEqual(view["suggested"], provider)
         for plain in (handoff.targets(self.config, self.store.data, devices=True),
                       handoff.targets(self.config, self.store.data)):

@@ -1415,7 +1415,7 @@ html[data-theme="dark"] .setup-btn--danger {
   align-items: center;
   flex-wrap: wrap;
   gap: var(--df-sp-px-7);
-  flex-shrink: 0;
+  max-width: 100%;
 }
 
 /* Model API: the key and the Save button have to be in the first screen */

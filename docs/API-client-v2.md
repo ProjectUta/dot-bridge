@@ -161,7 +161,7 @@
 
 仅当 Python、Git、gh 均可用、GitHub 已登录、未发现明文回退，且 Git 提交身份完整时，`ready` 为真。AI 可跳过。Git 需要 2.30 以上，gh 需要 2.40 以上。私有包按上游发布日期计算 `age_days`，满 90 天时 `update_recommended=true`，显示“建议更新 Dot Bridge”。外部程序的发布日期、无法快速确认的 CLI 版本和登录状态可能为 null。
 
-`git.download` 和 `gh.download` 给出当前平台的固定包。安装前展示 `source`、`version`、`archive`、`url` 和估算的 `size_mb`。不支持的平台返回 null。CLI 三项分别提供 `install_command` 和 `login_command`。引导的登录面板只列 `installed` 为真的 CLI，不提供安装。默认分析后端列表另列全部 CLI 和 API，不可用的置灰并注明原因。`api` 返回三种协议的配置，与 `client_api_providers().providers` 一致。引导在同一张「模型 API」表单中用下拉菜单选择协议。下面只展开一个 CLI，省略下载项和 API 明细。
+`git.download` 和 `gh.download` 给出当前平台的固定包。安装前展示 `source`、`version`、`archive`、`url` 和估算的 `size_mb`。不支持的平台返回 null。CLI 三项分别提供 `install_command` 和 `login_command`。引导提供 CLI 安装和登录入口，另用 `desktop_installed` 表示桌面应用是否安装。默认分析后端列表列出 CLI 和已保存的 API，不可用的置灰并注明原因。`api`、`catalog` 与 `client_api_list()` 一致。下面只展开一个 CLI，省略下载项和 API 明细。
 
 ```json
 {
@@ -241,6 +241,10 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 ```json
 {"args":[],"result":{"ok":true,"running":true}}
 ```
+
+### `client_setup_open_desktop(backend)`
+
+只接受 `claude`、`codex`、`agy`，打开对应的官方下载页。JS 方法为 `setupOpenDesktop`。
 
 ### `client_setup_open_cli(backend, action, confirmed=false, expected=null)`
 
@@ -1648,72 +1652,51 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 
 引导和设置页应提示用户，API 按用量计费，信件、相关上下文和待分析的改动会发给所选服务商。密钥用密码框输入，测试或保存时只作为参数传递，不能放入日志、页面存储、地址或模型名。测试和保存互相独立，切换默认后端另调 `set_backend`。
 
-### `client_api_providers()`
+### `client_api_list()`
 
-「更多设置」折叠区与引导共用 `client_preferences`、`client_setup_status`、`client_set_backend`、`client_api_providers`、`client_api_save`、`client_api_test`、`client_api_delete`。对应的 JS 方法为 `preferences`、`setupStatus`、`setSetupBackend`、`apiProviders`、`apiSave`、`apiTest`、`apiDelete`。用 `configured` 判断凭据状态。兼容旧引导的 `masked_tail` 仅为固定占位符或 null，不含密钥字符。
-
-返回当前分析后端和三种 API 协议的状态。设置页的 `options` 只列已安装 CLI 或桌面应用的 AI、有已保存密钥的 API 和 `none`。当前后端即使不可用也保留，下拉框下方显示 `detail` 中的原因。仅安装桌面应用时仍需 CLI 才能用于分析。“添加 AI…”打开引导的 `ai` 步骤，保留原选择。引导的 `client_setup_status` 仍列出全部选项。用 `providers` 中的 `id` 作为其他接口的 `provider`。仅当配置有效且能读取匹配的系统凭据时，`configured` 为 true。未配置时提供可编辑的默认值和原因。此查询不发网络请求。API 只用于分析，不作为交接去处；设备交接卡片可以另请已配置的 API 给建议（见 `client_device_card_continue`），不检出、不在本机打开。
+登录设置和引导共用 API 条目。JS 方法为 `apiList`。返回 `ok`、`catalog`（服务商）、`api`（已保存的条目）和 `tools`（Claude、Codex、Antigravity 的 CLI 和桌面应用）。工具包含 `id`、`label`、`kind`（cli 或 app）、`installed` 和 `logged_in`（未知为 null）。条目另有 `configured` 和可选的 `error`，页面不接收密钥字符。示例节选如下。
 
 ```json
-{
-  "args": [],
-  "result": {
-    "backend": "claude",
-    "options": [
-      {"id":"claude","label":"Claude","available":true,"detail":"2.1.3"},
-      {"id":"codex","label":"Codex","available":false,"detail":"未登录"},
-      {"id":"api-openai","label":"OpenAI 兼容 API","available":true,"detail":"gpt-5.4-mini"},
-      {"id":"none","label":"不使用 AI 分析","available":true,"detail":"跳过后仍会执行本地检查，但不会进行 AI 分析或弹出分析结果。请确认是否跳过。"}
-    ],
-    "providers": [
-      {"id":"api-anthropic","label":"Anthropic API","configured":false,"masked_tail":null,"model":"claude-haiku-5-5","base_url":"https://api.anthropic.com/v1","error":"请先保存 API 密钥"},
-      {"id":"api-openai","label":"OpenAI 兼容 API","configured":true,"masked_tail":"••••","model":"gpt-5.4-mini","base_url":"https://api.openai.com/v1"},
-      {"id":"api-gemini","label":"Gemini API","configured":false,"masked_tail":null,"model":"gemini-3.6-flash","base_url":"https://generativelanguage.googleapis.com/v1beta","error":"请先保存 API 密钥"}
-    ]
-  }
-}
+{"args":[],"result":{"ok":true,
+  "catalog":[{"id":"openai","label":"OpenAI","format":"openai","base_url":"https://api.openai.com/v1","models":["gpt-5.4-mini"]}],
+  "api":[{"id":"api-12ab34cd","label":"OpenAI","format":"openai","provider":"openai","configured":true,"models":["gpt-5.4-mini"],"model":"gpt-5.4-mini","base_url":"https://api.openai.com/v1"}],
+  "tools":[{"id":"claude","label":"Claude","kind":"cli","installed":true,"logged_in":true}]}}
 ```
 
-### `client_api_save(provider, key, model=null, base_url=null)`
+### `client_api_save(entry, key=null)`
 
-写锁。新增或替换密钥，只返回保存状态。省略模型时沿用配置或默认值。保存和测试前均须显示并确认目标主机，显式传入非空地址。三种协议都支持自定义 HTTPS 基础地址，填写到版本前缀即可。拒绝附带操作路径、用户信息、查询串或片段的地址。切换协议或修改地址时清空密钥输入框。新地址必须重新输入密钥。
-
-| 协议 | `provider` | 程序追加的路径 |
-| --- | --- | --- |
-| OpenAI Chat Completions（默认） | `api-openai` | `/chat/completions` |
-| Anthropic Messages | `api-anthropic` | `/messages` |
-| Gemini generateContent | `api-gemini` | `/models/{model}:generateContent` |
-
-`config.json` 的 `api_backends` 以协议 ID 为键，每种协议保留一份配置，只写 `model` 和 `base_url`。系统凭据按安装目录和协议区分，绑定保存时的地址。Windows 使用当前用户的凭据管理器。macOS 通过管道把一条 `add-generic-password -U` 命令送给 `/usr/bin/security -i`，密钥经 Base64 编码以避免命令解析歧义，不出现在进程参数中。编码不提供加密，能读取进程内存、管道或已解锁钥匙串的本机程序仍可能取得密钥。其他系统无法保存。示例中的密钥仅为占位符。
+写锁。JS 方法为 `apiSave`。新增时省略 `id`，编辑时传原 ID。成功返回 `ok` 和 `id`。每个条目独立保存。服务商可用目录中的 ID 或 `custom`。支持 `anthropic`、`openai`、`gemini`。分析模型 `model` 必须在 `models` 中。地址填 HTTPS 基础地址，不含请求端点、用户信息、查询串或片段。测试和保存前确认目标主机。只有地址不变的已有条目可省略密钥，取模型和测试时也一样。
 
 ```json
-{"args":["api-openai","<输入的密钥>","gpt-5.4-mini","https://api.openai.com/v1"],"result":{"ok":true,"configured":true}}
+{"args":[{"label":"OpenAI","provider":"openai","format":"openai","models":["gpt-5.4-mini"],"model":"gpt-5.4-mini","base_url":"https://api.openai.com/v1"},"<输入的密钥>"],"result":{"ok":true,"id":"api-12ab34cd"}}
 ```
 
-### `client_api_delete(provider)`
+`config.json` 中的 `api_backends` 以条目 ID 为键，值为上面的条目字段，不含 ID 或密钥。旧版配置读取时沿用原 ID 和密钥，没有密钥且仅有默认值的条目会跳过。凭据按安装目录和条目区分，绑定保存时的地址。Windows 便携版使用 DPAPI，其他 Windows 安装使用凭据管理器。macOS 通过管道把一条 `add-generic-password -U` 命令送给 `/usr/bin/security -i`，密钥经 Base64 编码以避免命令解析歧义，不出现在进程参数中。编码不提供加密，能读取进程内存、管道或已解锁钥匙串的本机程序仍可能取得密钥。
 
-写锁。删除系统凭据，保留模型和地址。须先切换后端或确认跳过分析，才能删除当前后端的密钥。
+### `client_api_fetch_models(entry, key=null)`
+
+JS 方法为 `apiFetchModels`。可省略模型字段。请求基础地址下的 `GET /models`，成功返回 `ok` 和模型名数组 `models`，不保存选择。失败时仍可手动添加。
+
+### `client_api_test(entry, key=null)`
+
+JS 方法为 `apiTest`。用所选模型发最小测试请求，不修改配置。成功返回 `{"ok":true}`。
+
+### `client_api_delete(id)`
+
+写锁。JS 方法为 `apiDelete`。删除条目和密钥。如果删除当前分析后端，则暂停分析，等待重新选择。
 
 ```json
-{"args":["api-openai"],"result":{"ok":true}}
-```
-
-### `client_api_test(provider, key=null, model=null, base_url=null)`
-
-发送简短的连接测试，可能计费，不发信件或改动，不写配置。可传入尚未保存的密钥。省略密钥时只允许向已保存的地址测试。失败返回 `{"ok":false,"error":"API 网络连接失败，请检查网络、代理和证书"}` 等提示。
-
-```json
-{"args":["api-openai",null,null,"https://api.openai.com/v1"],"result":{"ok":true}}
+{"args":["api-12ab34cd"],"result":{"ok":true}}
 ```
 
 ### `set_backend(id)`
 
-写锁。传 `client_api_providers().options` 中可用的后端 ID。只影响后续分析。
+写锁。传 `get_settings().options` 中可用的后端 ID。只影响后续分析。
 
 ```json
 {
   "args": [
-    "api-openai"
+    "api-12ab34cd"
   ],
   "result": {
     "ok": true,
@@ -2177,7 +2160,7 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 `targets` 是转交去处（TargetView，见“转交去处（TargetView）”），另把已配置的 API 列在最后：`kind` 为 `api`，`host` 是审核内容会发去的主机。已接手的卡片不再接受请求。工作目录建议优先检查已登记项目，然后检查记住的路径、已关联的克隆、默认工作目录和安装目录的 `项目` 子目录，origin（origin 指向别处时是 Dot Bridge 另加的远端 `dotbridge`）就是该仓库的复用，未找到则建议 `项目/<仓库名>`。
 
 ```json
-{"args":["<卡片 ID>"],"result":{"ok":true,"targets":{"options":[{"id":"codex","label":"Codex","kind":"app","folder":"yes","logged_in":null},{"id":"file","label":"只打开交接单所在文件夹","kind":"file","folder":"no","logged_in":null},{"id":"clipboard","label":"复制交接提示，自己粘贴到正在用的会话","kind":"clipboard","folder":"no","logged_in":null},{"id":"api-openai","label":"OpenAI 兼容 API","kind":"api","folder":"no","logged_in":null,"host":"api.openai.com"}],"default":null,"default_missing":null,"default_missing_label":null,"suggested":"codex"},"workspace":"/demo/项目/orchard"}}
+{"args":["<卡片 ID>"],"result":{"ok":true,"targets":{"options":[{"id":"codex","label":"Codex","kind":"app","folder":"yes","logged_in":null},{"id":"file","label":"只打开交接单所在文件夹","kind":"file","folder":"no","logged_in":null},{"id":"clipboard","label":"复制交接提示，自己粘贴到正在用的会话","kind":"clipboard","folder":"no","logged_in":null},{"id":"api-12ab34cd","label":"OpenAI 兼容 API","kind":"api","folder":"no","logged_in":null,"host":"api.openai.com"}],"default":null,"default_missing":null,"default_missing_label":null,"suggested":"codex"},"workspace":"/demo/项目/orchard"}}
 ```
 
 #### `client_device_card_continue(card_id, target, workspace, preview_hash=null, confirmed=false)`

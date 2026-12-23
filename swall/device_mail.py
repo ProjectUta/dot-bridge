@@ -198,7 +198,7 @@ def completed(store, state, item, *, queued=None):
     if not item["read"] and key not in (queued_reads(state) if queued is None else queued):
         return None
     history = state.get("card_history", {}).get(item["id"])
-    if history and history.get("continued_by") not in handoff.apibackends.LABELS:
+    if history and not handoff.apibackends.is_entry_id(history.get("continued_by")):
         return history
     records = state.get("handoffs", {}).get(key, [])
     for record in reversed(records):

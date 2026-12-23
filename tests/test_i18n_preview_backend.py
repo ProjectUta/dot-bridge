@@ -157,9 +157,9 @@ run(async () => {
         self.node(r"""
 run(async () => {
   for (const [lang, gh, tail, provider, labels] of [
-      ["en", "gh cannot run or is too old.", "Saved", "OpenAI-compatible API",
+      ["en", "gh cannot run or is too old.", "Saved", "OpenAI API",
        ["Setup steps", "Wizard progress", "AI backend mode", "Close"]],
-      ["ja", "gh を実行できないか、バージョンが古すぎます。", "保存済み", "OpenAI 互換 API",
+      ["ja", "gh を実行できないか、バージョンが古すぎます。", "保存済み", "OpenAI API",
        ["セットアップの手順", "セットアップの進行状況", "AI バックエンドの方式", "閉じる"]]]) {
     for (const [query, wanted] of [["step=tools&state=old-gh", [gh]], ["step=ai&state=active-api", [tail, provider]]]) {
       const page = openPage("setup.html", {search: "?preview=1&lang=" + lang + "&" + query, hash: ""});
@@ -257,7 +257,7 @@ run(async () => {
   await page.ready;
   const byId = id => document.getElementById(id);
   const protocol = byId("ai-api-protocol");
-  protocol.value = "api-gemini";
+  protocol.value = "gemini";
   page.fire(protocol, "change");
   await page.settle();
   byId("ai-api-model-input").value = "typed-model";
@@ -265,7 +265,7 @@ run(async () => {
   byId("ai-api-key-input").value = "sk-typed-0000";
   page.fire(byId("ai-api-key-input"), "input");
   const aiKept = when => {
-    assert.equal(byId("ai-api-protocol").value, "api-gemini", when);
+    assert.equal(byId("ai-api-protocol").value, "gemini", when);
     assert.equal(byId("ai-api-model-input").value, "typed-model", when);
     assert.equal(byId("ai-api-key-input").value, "sk-typed-0000", when);
     assert.equal(byId("ai-api-model-label").textContent, "Model", when);

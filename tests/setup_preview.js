@@ -62,30 +62,43 @@ function page(search, protocol = "file:", hash = "", hostname = "") {
 async function checkApiForm(query) {
   const {api, get, run} = page(query + "logged-in&step=ai");
   const protocols = [
-    ["api-openai", "https://api.openai.com/v1", "/chat/completions"],
-    ["api-anthropic", "https://api.anthropic.com/v1", "/messages"],
-    ["api-gemini", "https://generativelanguage.googleapis.com/v1beta", "/models/sample:generateContent"]
+    ["openai", "https://api.openai.com/v1", "/chat/completions"],
+    ["anthropic", "https://api.anthropic.com/v1", "/messages"],
+    ["gemini", "https://generativelanguage.googleapis.com/v1beta", "/models/sample:generateContent"]
   ];
+  const draft = (id, url) => ({provider:id, format:id, base_url:url, model:"demo", models:["demo"]});
   const sample = "dummy-key";
   const custom = "https://gateway.invalid:8443/team/v1";
   for (const [id, , suffix] of protocols) {
     const saved = page(query + "logged-in&step=ai");
-    assert.equal((await saved.api.apiSave(id, sample, "demo", custom)).ok, true);
-    assert.equal((await saved.api.setSetupBackend(id, false)).ok, true);
+    const savedEntry = await saved.api.apiSave({...draft(id, custom), models:["demo", "spare"]}, sample);
+    assert.equal(savedEntry.ok, true);
+    assert.equal((await saved.api.setSetupBackend(savedEntry.id, false)).ok, true);
     saved.run("setup");
     await tick();
-    assert.equal(saved.get("ai-api-protocol").value, id);
+    assert.equal(saved.get("ai-api-protocol").value, savedEntry.id);
     assert.equal(saved.get("ai-api-url-input").value, custom);
     assert.equal(saved.get("ai-api-key-input").value, "");
+    const modelField = saved.get("ai-api-model-input");
+    modelField.value = "new-model";
+    modelField.oninput();
+    saved.get("ai-api-save-btn").onclick();
+    saved.get("setup-dialog-confirm").onclick();
+    await tick();
+    const rows = (await saved.api.apiList()).api;
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].id, savedEntry.id);
+    assert.deepEqual([...rows[0].models], ["demo", "spare", "new-model"]);
+    assert.equal(rows[0].model, "new-model");
     for (const url of ["", "http://example.invalid", "https://name@example.invalid", custom + "?tag=1",
       custom + "#test", custom + "/../v2", custom + "/%2e%2e/", "https://example.invalid:0",
       "https://127.1", custom + suffix.toUpperCase() + "/"]) {
       assert.equal(api.apiBaseUrl(id, url), null, url);
-      assert.equal((await api.apiTest(id, sample, "demo", url)).ok, false);
-      assert.equal((await api.apiSave(id, sample, "demo", url)).ok, false);
+      assert.equal((await api.apiTest(draft(id, url), sample)).ok, false);
+      assert.equal((await api.apiSave(draft(id, url), sample)).ok, false);
     }
   }
-  assert.equal(api.apiBaseUrl("api-gemini", custom + "/models"), null);
+  assert.equal(api.apiBaseUrl("gemini", custom + "/models"), null);
   run("setup");
   await tick();
   get("ai-mode-api-btn").onclick();
@@ -94,8 +107,8 @@ async function checkApiForm(query) {
   const key = get("ai-api-key-input");
   const model = get("ai-api-model-input");
   const dialog = get("setup-dialog-backdrop");
-  assert.equal(select.value, "api-openai");
-  assert.deepEqual(select.children.map(p => p.value), protocols.map(([id]) => id));
+  assert.equal(select.value, "openai");
+  assert.deepEqual(select.children.map(p => p.value), [...(await api.apiList()).catalog].map(p => p.id));
   const calls = [];
   for (const method of ["apiTest", "apiSave"]) {
     const original = api[method];
@@ -142,14 +155,19 @@ async function checkApiForm(query) {
       url.value = "https://changed.invalid";
       get("setup-dialog-confirm").onclick();
       await tick();   // a key is saved after whatever is being saved already
-      assert.deepEqual(calls.pop(), [method, id, sample, "demo", custom]);
+      const [name, entry, sentKey] = calls.pop();
+      assert.equal(name, method);
+      assert.equal(sentKey, sample);
+      assert.deepEqual(JSON.parse(JSON.stringify(entry)), {...draft(id, custom), label:entry.label});
     }
     assert.equal(key.value, "");
-    const config = await api.apiProviders();
+    const config = await api.apiList();
     assert(!JSON.stringify(config).includes(sample));
-    assert.equal(config.providers.find(p => p.id === id).base_url, custom);
-    assert.equal((await api.apiTest(id, null, "demo", custom + "/")).ok, true);
-    assert.equal((await api.apiTest(id, null, "demo", custom + "/other")).ok, false);
+    const entry = config.api.find(p => p.id === select.value);
+    assert.equal(entry.provider, id);
+    assert.equal(entry.base_url, custom);
+    assert.equal((await api.apiTest({...entry, base_url:custom + "/"}, null)).ok, true);
+    assert.equal((await api.apiTest({...entry, base_url:custom + "/other"}, null)).ok, false);
     calls.length = 0;
     key.value = sample;
     get("ai-api-reset").onclick();
@@ -348,13 +366,15 @@ async function checkApiForm(query) {
       ai.run("setup");
       await tick();
       const rows = ai.get("ai-cli-list").children;
-      assert.deepEqual(rows.map(row => row.children[0].children[0].children[0].textContent), names, preset);
-      assert.equal(ai.get("ai-mode-cli-btn").classList.contains("is-hidden-el"), !names.length, preset);
-      // It suggests nothing, so it stays when AI analysis is skipped.
+      const labels = ["Claude", "Codex", "Antigravity"];
+      assert.deepEqual(rows.map(row => row.children[0].children[0].children[0].textContent), labels, preset);
+      assert.equal(ai.get("ai-mode-cli-btn").classList.contains("is-hidden-el"), false, preset);
       assert.equal(ai.get("ai-cli-none-note").classList.contains("is-hidden-el"), names.length > 0, preset);
       if (!names.length) {
         ai.get("ai-mode-cli-btn").onclick();
-        assert.equal(ai.get("ai-cli-panel").classList.contains("is-hidden-el"), true);
+        assert.equal(ai.get("ai-cli-panel").classList.contains("is-hidden-el"), false);
+        const row = (await ai.api.setupStatus()).cli[0];
+        assert.equal(rows[0].children[1].children.length, row.desktop_installed ? 1 : 2);
       }
       for (const id of ["step-subheading", "ai-mode-cli-desc", "ai-mode-api-desc", "ai-cli-recheck-hint",
         "ai-cli-none-note", "ai-skip-desc"]) {
@@ -365,10 +385,10 @@ async function checkApiForm(query) {
       }
       if (preset === "skip") assert.ok(textOf(ai.get("ai-skip-active-banner")).trim(), preset);
       for (const [index, row] of rows.entries()) {
-        // name, version and sign-in state; the only action is to sign in (the default is chosen on its own card)
+        // name, version and sign-in state; sign-in or installation, plus an optional desktop link
         assert.ok(row.children[0].children[0].children.length <= 3, preset);
-        assert.ok(row.children[1].children.length <= 1, preset);
-        assert.ok(!products.test(textOf(row).split(names[index]).join("")), preset + " " + textOf(row));
+        assert.ok(row.children[1].children.length <= 2, preset);
+        assert.ok(!products.test(textOf(row).split(labels[index]).join("")), preset + " " + textOf(row));
       }
     }
     // A CLI that is installed but signed out still offers its own sign-in command in a terminal.
@@ -376,7 +396,7 @@ async function checkApiForm(query) {
     signin.run("setup");
     await tick();
     const codex = signin.get("ai-cli-list").children[1];
-    assert.equal(codex.children[1].children.length, 1);
+    assert.ok(codex.children[1].children.length);
     codex.children[1].children[0].onclick();
     // intro ending in a colon, the command, its copy button, then what to do once signed in
     const dialog = signin.get("setup-dialog-body").children;
@@ -390,11 +410,13 @@ async function checkApiForm(query) {
     assert.equal((await signin.api.setupStatus()).cli[1].logged_in, true);
     await checkApiForm(query);
     const {api, get, run} = page(query + "active-api&step=ai");
-    assert.equal((await api.apiDelete("api-openai")).ok, false);
+    const active = (await api.preferences()).backend;
     run("setup");
     await tick();
-    assert.equal(get("ai-api-protocol").value, "api-openai");
+    assert.equal(get("ai-api-protocol").value, active);
     assert.equal(get("ai-api-url-input").value, "https://custom.invalid/v1");
+    assert.equal((await api.apiDelete(active)).ok, true);
+    assert.equal((await api.preferences()).choice_required, true);
     const ro = await api.addGroupCheck("github.com/example/readonly");
     assert.equal(ro.branch, "develop");
     const joined = await api.addGroup(ro.key, null, true, ro.branch, ro.status);

@@ -215,7 +215,11 @@ def read_config(path=None):
     (swall.portable.paths)."""
     from .portable import paths
     path = config_path() if path is None else Path(path)
-    return paths(path, json.loads(path.read_text("utf-8-sig")), loading=True)
+    config = paths(path, json.loads(path.read_text("utf-8-sig")), loading=True)
+    if isinstance(config, dict) and config.get("api_backends"):
+        from .apibackends import migrate
+        migrate(config)
+    return config
 
 
 def resolve_config_value(value, root=None, *, strict=False):

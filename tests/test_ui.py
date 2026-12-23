@@ -661,7 +661,7 @@ class ReviewTests(unittest.TestCase):
             "client_handshake", "client_preferences", "client_set_preferences", "client_set_backend",
             "set_handoff_default", "client_setup_status", "client_setup_install", "client_setup_install_poll",
             "client_setup_gh_login", "client_setup_gh_poll", "client_setup_gh_cancel", "client_setup_open_cli",
-            "client_api_providers", "client_api_save", "client_api_delete", "client_api_test",
+            "client_setup_open_desktop", "client_api_list", "client_api_fetch_models", "client_api_save", "client_api_delete", "client_api_test",
             "client_devices_status", "client_devices_discover", "client_devices_start_preview", "client_devices_start_confirm",
             "setup_choose_folder", "setup_finish", "setup_later", "setup_minimize",
             "client_group_project_folders", "client_open_project_folder", "client_link_workdir",
@@ -1118,7 +1118,7 @@ class ReviewTests(unittest.TestCase):
                     "client_add_group_check", "client_add_group", "client_write_request", "client_leave_group_preview", "client_leave_group_confirm",
                     "client_setup_status", "client_setup_install", "client_setup_install_poll",
                     "client_setup_gh_login", "client_setup_gh_poll", "client_setup_gh_cancel", "client_setup_open_cli",
-                    "client_api_providers", "client_api_save", "client_api_delete", "client_api_test",
+                    "client_setup_open_desktop", "client_api_list", "client_api_fetch_models", "client_api_save", "client_api_delete", "client_api_test",
                     "client_notices", "client_mark_notices_read", "client_notice_history", "client_pending_invites",
                     "client_devices_status", "client_devices_discover", "client_devices_start_preview", "client_devices_start_confirm",
                     "client_devices_messages", "client_devices_preview", "client_devices_confirm", "open_device_chat",
@@ -3134,9 +3134,7 @@ require("./drawer.js");
         subprocess.run(["node", "-e", i18n_prelude() + script], cwd=WEB / "v2", check=True, timeout=10)
 
     def test_setup_ai_copy_is_neutral_in_every_language(self):
-        # AI 这一步只列本机已有的命令行工具（逐个状态由 tests/setup_preview.js 走一遍），文字不点名产品、不劝装，
-        # 三种语言的键一一对应。查的是这一步和完成页摘要用到的全部文字（ai_*、sum_ai*、cli_* 和这一步的说明），
-        # 一条也不例外：模型 API 表单里的协议名只出现在下拉菜单的选项里（API_FORMATS），不在文字表中。
+        # Installation actions are localized for both CLI and desktop tools. Brand names come from tool data.
         script = (WEB / "v2/setup.js").read_text("utf-8")
         start = [script.index("\n    " + lang + ": {\n") for lang in ("zh", "en", "ja")]
         blocks = [script[a:b] for a, b in zip(start, start[1:] + [script.index("\n  };\n", start[-1])])]
@@ -3157,14 +3155,10 @@ require("./drawer.js");
                 self.assertTrue(catalog[key].strip('"'), key)
             for key, value in shown.items():
                 self.assertNotRegex(value, products, key)
-                self.assertNotRegex(value, install, key)
-            # Shown also when no command-line tool is on this computer, so they do not point at a CLI choice.
-            for key in ("ai_skip_active_body", "sum_ai_unselected", "step_descs[3]"):
-                self.assertNotIn("CLI", shown[key], key)
-        for gone in ("ai_cli_install_btn", "ai_cli_not_installed", "ai_cli_confirm_install_title", "cli_missing"):
-            self.assertNotIn(gone, keys[0])
-        self.assertNotIn('"install"', script)
-        # With no CLI found its choice card is hidden and the API card, which follows it, takes the whole row.
+            for key in ("ai_cli_install_btn", "ai_desktop_install_btn", "ai_cli_confirm_install_title"):
+                self.assertTrue(catalog[key].strip('"'), key)
+            self.assertRegex(catalog["ai_cli_install_btn"], install)
+        self.assertIn('"install"', script)
         page = (WEB / "v2/setup.html").read_text("utf-8")
         self.assertLess(page.index('id="ai-mode-cli-btn"'), page.index('id="ai-mode-api-btn"'))
         self.assertRegex((WEB / "v2/setup.css").read_text("utf-8"),
@@ -3198,9 +3192,11 @@ const assert = require("node:assert/strict");
     assert.equal(added.project_folder.path, "/demo/project");
     assert.deepEqual((await api.setupStatus()).project_folders, await api.groupProjectFolders());
     assert.deepEqual((await api.setupFinish()).project_folders, await api.groupProjectFolders());
-    const saved = await api.apiSave("api-openai", "canary-demo-3421", "demo", "https://example.invalid/v1");
-    assert.deepEqual(saved, {ok: true, configured: true});
-    assert.ok(!JSON.stringify(await api.apiProviders()).includes("3421"));
+    const saved = await api.apiSave({format: "openai", provider: "custom", label: "Demo", model: "demo",
+        models: ["demo"], base_url: "https://example.invalid/v1"}, "canary-demo-3421");
+    assert.equal(saved.ok, true);
+    assert.match(saved.id, /^api-[a-f0-9]{8}$/);
+    assert.ok(!JSON.stringify(await api.apiList()).includes("3421"));
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
@@ -4428,8 +4424,12 @@ class StaticPageTests(unittest.TestCase):
         for page in ("signin", "general", "about"):
             self.assertRegex(card, f'<button [^>]*id="settings-open-{page}"[^>]*aria-controls="settings-{page}"')
         ids = ["settings-home", "setting-health-list", "settings-open-signin", "settings-open-general",
-               "settings-open-about", "settings-signin", "setting-gh-status", "setting-backend", "setting-handoff",
-               "setting-proj-rules-box", "settings-general", "setting-language", "open-hotkey-btn", "setting-close",
+               "settings-open-about", "settings-signin", "setting-gh-status", "setting-backend", "setting-api-add",
+               "setting-ai-list", "setting-handoff", "setting-proj-rules-box", "settings-api", "setting-api-provider-tab",
+               "setting-api-custom-tab", "setting-api-provider", "setting-api-protocol", "setting-api-key",
+               "setting-api-fetch", "setting-api-add-model", "setting-api-models", "setting-api-advanced",
+               "setting-api-name", "setting-api-url", "setting-api-test", "setting-api-cancel", "setting-api-save",
+               "settings-general", "setting-language", "open-hotkey-btn", "setting-close",
                "setting-tray-btn", "settings-about", "setting-update-box", "setting-uninstall"]
         positions = [card.index(f'id="{name}"') for name in ids]
         self.assertEqual(positions, sorted(positions))

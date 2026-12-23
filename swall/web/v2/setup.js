@@ -1,11 +1,10 @@
 (function () {
   "use strict";
 
-  var HTTPS_PREFIX = "https:" + "//";
   var API_FORMATS = {
-    "api-openai": { name: "OpenAI Chat Completions", base: HTTPS_PREFIX + "api.openai.com/v1", path: "/chat/completions" },
-    "api-anthropic": { name: "Anthropic Messages", base: HTTPS_PREFIX + "api.anthropic.com/v1", path: "/messages" },
-    "api-gemini": { name: "Gemini generateContent", base: HTTPS_PREFIX + "generativelanguage.googleapis.com/v1beta", path: "/models/{model}:generateContent" }
+    openai: { name: "OpenAI Chat Completions", path: "/chat/completions" },
+    anthropic: { name: "Anthropic Messages", path: "/messages" },
+    gemini: { name: "Gemini generateContent", path: "/models/{model}:generateContent" }
   };
   var STEP_IDS = ["prefs", "tools", "github", "ai", "finish"];
 
@@ -36,7 +35,6 @@
       none_val: "-",
       days_unit: " 天",
       opt_badge: "可选",
-      active_key: "请先选择其他后端或确认跳过，再删除当前密钥。",
       cli_restart: "完成后请点击“重新检测”。",
       gh_offline: "无法验证 GitHub 登录。请检查网络后重新检测。",
       gh_fix: "请修复系统凭据库。在终端退出此共享账号，再重新检测、登录并复查。不要展示令牌或 hosts.yml 内容。",
@@ -166,15 +164,20 @@
       gh_identity_missing_note: "还没有 Git 提交姓名与邮箱。登录 GitHub 后会自动补全。",
       gh_identity_recheck_note: "还没有 Git 提交姓名与邮箱。点右上角“重新检测”再取一次。",
       /* Step 4 */
-      ai_choice_cli_title: "订阅（CLI）",
-      ai_choice_cli_desc: "用你的订阅登录，不需要 API 密钥。",
+      ai_choice_cli_title: "命令行与桌面应用",
+      ai_choice_cli_desc: "使用订阅登录，分析信件需使用命令行工具。",
       ai_choice_api_title: "模型 API",
       ai_choice_api_desc: "填写接口地址、模型名和密钥。",
       ai_mode_ready_count: " 个可用",
       ai_mode_none_ready: "暂未就绪",
       ai_mode_configured_count: " 个已配置",
       ai_mode_none_configured: "暂未配置",
-      ai_cli_heading: "命令行 AI 工具",
+      ai_cli_install_btn: "安装 CLI",
+      ai_desktop_install_btn: "下载桌面版 ↗",
+      ai_cli_confirm_install_title: "确认在终端中安装 ",
+      ai_cli_missing_tools: "请先安装 ",
+      ai_api_add: "添加 · ",
+      ai_cli_heading: "本机 AI 工具",
       ai_cli_recheck_hint: "已在终端登录？请点击右上角“重新检测”。",
       ai_cli_none_found: "本机没有检测到可用的 AI 命令行工具。",
       ai_cli_logged_in: "已登录",
@@ -188,19 +191,18 @@
       ai_api_billing_note: "请使用可信的接口。服务商会收到待分析的信件、上下文和改动，可能按用量收费。",
       ai_api_saved_tag: "已保存",
       ai_api_unsaved_tag: "未配置",
-      ai_api_not_set: "未设置",
-      ai_api_delete_btn: "删除密钥",
+      ai_api_delete_btn: "删除 API",
       ai_api_key_label: "API 密钥",
       ai_api_key_placeholder: "输入 API 密钥",
       ai_api_key_hint: "密钥仅保存在系统凭据库。更换地址或接口格式后，请重新输入密钥。",
       ai_api_model_label: "模型名称",
       ai_api_url_label: "接口地址（Base URL）",
-      ai_api_protocol: "接口格式",
+      ai_api_protocol: "已有 API 或添加提供商",
       ai_api_url_hint: "HTTPS 地址填到版本号即可。程序会自动追加 {path}。",
       ai_api_model_required: "请填写服务商提供的模型名。",
       ai_api_no_secret: "请勿在地址或模型名中填写密钥。",
-      ai_api_stored_key: "留空可用已保存的密钥测试连接",
-      ai_api_replace: "保存将替换此格式原有的地址、模型和密钥。",
+      ai_api_stored_key: "留空则使用已保存的密钥",
+      ai_api_replace: "仅更新此 API，密钥留空时保留原密钥。",
       ai_api_test_btn: "测试连接",
       ai_api_testing: "测试中…",
       ai_api_save_btn: "保存配置",
@@ -210,8 +212,7 @@
       api_destination: "请确认密钥的目标主机",
       ai_api_err_need_key: "请先输入 API 密钥。",
       ai_api_err_https: "请填写 HTTPS 基础地址，不含账号、查询参数、片段或末尾的接口路径。",
-      ai_api_delete_title: "删除已保存的 API 密钥",
-      ai_api_delete_body: "将删除此接口格式已保存的密钥，保留模型名和地址。确认删除吗？",
+      ai_api_delete_body: "删除此 API 及其密钥？若正在使用，分析将暂停。",
       ai_api_delete_confirm: "确认删除",
       ai_default_title: "默认 AI 分析后端",
       ai_skip_desc: "也可以先不用 AI 分析，之后随时在设置中开启。",
@@ -299,7 +300,6 @@
       none_val: "-",
       days_unit: " days",
       opt_badge: "Optional",
-      active_key: "Choose another backend or confirm Skip before deleting the active key.",
       cli_restart: "Click Re-check when done.",
       gh_offline: "Cannot verify GitHub sign-in. Check your connection and re-check.",
       gh_fix: "Repair or unlock the system credential store. Sign out of this shared account in a terminal, re-check, sign in and re-check. Never display tokens or hosts.yml contents.",
@@ -429,15 +429,20 @@
       gh_identity_missing_note: "There is no commit name and email yet. They are filled in after you sign in to GitHub.",
       gh_identity_recheck_note: "There is no commit name and email yet. Click Re-check at the top right to look again.",
       /* Step 4 */
-      ai_choice_cli_title: "Subscription (CLI)",
-      ai_choice_cli_desc: "Uses your subscription. No API key.",
+      ai_choice_cli_title: "CLI and desktop apps",
+      ai_choice_cli_desc: "Use your subscription. Analysis requires a CLI.",
       ai_choice_api_title: "Model API",
       ai_choice_api_desc: "Uses a provider’s URL, model and key.",
       ai_mode_ready_count: " ready",
       ai_mode_none_ready: "None ready",
       ai_mode_configured_count: " configured",
       ai_mode_none_configured: "Not configured",
-      ai_cli_heading: "AI command-line tools",
+      ai_cli_install_btn: "Install CLI",
+      ai_desktop_install_btn: "Download desktop app ↗",
+      ai_cli_confirm_install_title: "Install in terminal · ",
+      ai_cli_missing_tools: "Install first · ",
+      ai_api_add: "Add · ",
+      ai_cli_heading: "AI tools on this device",
       ai_cli_recheck_hint: "Signed in via terminal? Click Re-check.",
       ai_cli_none_found: "No AI command-line tool was found on this device.",
       ai_cli_logged_in: "Signed in",
@@ -451,19 +456,18 @@
       ai_api_billing_note: "Your endpoint receives messages, context and changes for analysis. Use a trusted service. Usage charges may apply.",
       ai_api_saved_tag: "Saved",
       ai_api_unsaved_tag: "Not configured",
-      ai_api_not_set: "Not set up",
-      ai_api_delete_btn: "Delete key",
+      ai_api_delete_btn: "Delete API",
       ai_api_key_label: "API key",
       ai_api_key_placeholder: "Enter API key",
       ai_api_key_hint: "Keys stay in the system credential store. Re-enter the key after changing the URL or the API format.",
       ai_api_model_label: "Model",
       ai_api_url_label: "Base URL",
-      ai_api_protocol: "API format",
+      ai_api_protocol: "Saved API or new provider",
       ai_api_url_hint: "HTTPS URL up to the version prefix. Dot Bridge adds {path}.",
       ai_api_model_required: "Enter the model name provided by your service.",
       ai_api_no_secret: "Keep the key out of the URL and model name.",
-      ai_api_stored_key: "Leave blank to test with the saved key",
-      ai_api_replace: "Saving replaces the URL, model and key saved for this format.",
+      ai_api_stored_key: "Leave blank to use the saved key",
+      ai_api_replace: "Updates only this API. Leave the key blank to keep it.",
       ai_api_test_btn: "Test connection",
       ai_api_testing: "Testing…",
       ai_api_save_btn: "Save",
@@ -473,9 +477,8 @@
       api_destination: "Confirm destination host for this key",
       ai_api_err_need_key: "Enter an API key first.",
       ai_api_err_https: "Enter an HTTPS base URL without credentials, query, fragment or the operation path.",
-      ai_api_delete_title: "Delete saved API key",
-      ai_api_delete_body: "Delete the saved key for this API format? The model and URL will be kept.",
-      ai_api_delete_confirm: "Delete key",
+      ai_api_delete_body: "Delete this API and its key? Analysis pauses if this API is selected.",
+      ai_api_delete_confirm: "Delete",
       ai_default_title: "Default AI backend",
       ai_skip_desc: "You can also skip AI analysis for now and turn it on anytime in Settings.",
       ai_skip_btn: "Skip for now",
@@ -562,7 +565,6 @@
       none_val: "-",
       days_unit: " 日",
       opt_badge: "任意",
-      active_key: "別のバックエンドを選択するかスキップを確定してからキーを削除してください。",
       cli_restart: "完了したら「再検出」を押してください。",
       gh_offline: "GitHub のログイン状態を確認できません。接続を確認し再検出してください。",
       gh_fix: "認証情報ストアを修復するか、ロックを解除してください。次に、ターミナルで共有アカウントからログアウトし、再検出、ログイン、再確認の順に行ってください。トークンや hosts.yml の内容は表示しないでください。",
@@ -692,15 +694,20 @@
       gh_identity_missing_note: "コミット作成者（名前・メール）はまだありません。GitHub にログインすると自動で入ります。",
       gh_identity_recheck_note: "コミット作成者（名前・メール）はまだありません。右上の「再検出」でもう一度取得してください。",
       /* Step 4 */
-      ai_choice_cli_title: "サブスクリプション（CLI）",
-      ai_choice_cli_desc: "サブスクリプションで利用。キーは不要です。",
+      ai_choice_cli_title: "CLI とデスクトップアプリ",
+      ai_choice_cli_desc: "サブスクリプションでログインします。分析には CLI が必要です。",
       ai_choice_api_title: "モデル API",
       ai_choice_api_desc: "接続先、モデル名、キーを入力します。",
       ai_mode_ready_count: " 件利用可",
       ai_mode_none_ready: "未準備",
       ai_mode_configured_count: " 件設定済み",
       ai_mode_none_configured: "未設定",
-      ai_cli_heading: "CLI AI ツール",
+      ai_cli_install_btn: "CLI をインストール",
+      ai_desktop_install_btn: "デスクトップ版をダウンロード ↗",
+      ai_cli_confirm_install_title: "ターミナルでインストール · ",
+      ai_cli_missing_tools: "先にインストール · ",
+      ai_api_add: "追加 · ",
+      ai_cli_heading: "この端末の AI ツール",
       ai_cli_recheck_hint: "ターミナルでログインしたら、右上の「再検出」を押してください。",
       ai_cli_none_found: "この端末では AI のコマンドラインツールが見つかりませんでした。",
       ai_cli_logged_in: "ログイン済み",
@@ -714,19 +721,18 @@
       ai_api_billing_note: "分析対象のメッセージ、関連情報、変更内容が送信され、従量料金が発生する場合があります。信頼できる接続先を指定してください。",
       ai_api_saved_tag: "保存済み",
       ai_api_unsaved_tag: "未設定",
-      ai_api_not_set: "設定なし",
-      ai_api_delete_btn: "キーを削除",
+      ai_api_delete_btn: "API を削除",
       ai_api_key_label: "API キー",
       ai_api_key_placeholder: "API キーを入力",
       ai_api_key_hint: "キーはシステムの認証情報ストアにのみ保存されます。接続先や形式を変更したら、キーを再入力してください。",
       ai_api_model_label: "モデル名",
       ai_api_url_label: "接続先（ベース URL）",
-      ai_api_protocol: "API 形式",
+      ai_api_protocol: "保存済み API または新規プロバイダー",
       ai_api_url_hint: "バージョン部分までの HTTPS URL を入力します。{path} は自動で追加されます。",
       ai_api_model_required: "サービスで指定されたモデル名を入力してください。",
       ai_api_no_secret: "接続先やモデル名にキーを含めないでください。",
-      ai_api_stored_key: "空欄なら保存済みのキーで接続テスト",
-      ai_api_replace: "保存すると、この形式の接続先、モデル、キーが上書きされます。",
+      ai_api_stored_key: "空欄なら保存済みのキーを使用",
+      ai_api_replace: "この API だけを更新します。キーが空欄なら以前のキーを保持します。",
       ai_api_test_btn: "接続テスト",
       ai_api_testing: "テスト中…",
       ai_api_save_btn: "保存",
@@ -736,8 +742,7 @@
       api_destination: "キーの送信先ホストを確認",
       ai_api_err_need_key: "先に API キーを入力してください。",
       ai_api_err_https: "認証情報、クエリ、フラグメント、末尾の操作パスを除いた HTTPS ベース URL を入力してください。",
-      ai_api_delete_title: "保存済み API キーを削除",
-      ai_api_delete_body: "この形式で保存したキーを削除しますか？モデル名と URL は残ります。",
+      ai_api_delete_body: "この API とキーを削除しますか？使用中の場合は分析が一時停止します。",
       ai_api_delete_confirm: "削除する",
       ai_default_title: "既定の AI 分析バックエンド",
       ai_skip_desc: "AI 分析を今はスキップして、後で設定からいつでも有効にすることもできます。",
@@ -925,6 +930,10 @@
   var aiApiProtocolLabelEl = document.getElementById("ai-api-protocol-label");
   var aiApiResetEl = document.getElementById("ai-api-reset");
   var aiApiSavedPillEl = document.getElementById("ai-api-saved-pill");
+  var aiApiDeleteRowEl = document.getElementById("ai-api-delete-row");
+  var aiApiDeleteNoteEl = document.getElementById("ai-api-delete-note");
+  var aiApiDeleteCancelEl = document.getElementById("ai-api-delete-cancel");
+  var aiApiDeleteConfirmEl = document.getElementById("ai-api-delete-confirm");
   var aiApiDeleteBtnEl = document.getElementById("ai-api-delete-btn");
   var aiApiKeyLabelEl = document.getElementById("ai-api-key-label");
   var aiApiKeyInputEl = document.getElementById("ai-api-key-input");
@@ -1015,7 +1024,8 @@
     },
     backendChoice: null, /* the default AI backend just chosen, until its answer is back */
     aiTab: null, /* "cli" | "api" | null */
-    selectedProviderId: "api-openai",
+    selectedProviderId: null,
+    deletingApi: null,
     apiFormDrafts: {}, /* providerId -> { model, base_url } (NEVER stores API key!) */
     apiBusy: false,  /* "test" or "save" while that request is out */
     apiFeedback: { kind: "", text: "" },
@@ -1331,17 +1341,6 @@
       }
       if (!draft.dirty.handoff) draft.handoff_target = (state.prefs.handoff_targets || {}).default || null;
       if (!draft.dirty.workdir) draft.default_workdir = state.prefs.default_workdir || "";
-    }
-    if (state.status && Array.isArray(state.status.api)) {
-      state.status.api.forEach(function (p) {
-        if (!p || !p.id) return;
-        if (!state.apiFormDrafts[p.id]) {
-          state.apiFormDrafts[p.id] = {
-            model: p.model || "",
-            base_url: p.base_url || ""
-          };
-        }
-      });
     }
   }
 
@@ -1825,7 +1824,7 @@
 
   // A language set elsewhere on this page (the handshake) redraws the wizard once it has data;
   // selectLanguage below changes state.lang first, so its own call to setLang finds nothing to do here.
-  // What the backend wrote (a tool's error, provider names, the key's tail) is in the language it had then,
+  // What the backend wrote (a tool's error, a legacy label) is in the language it had then,
   // so the wizard asks again, as selectLanguage does.
   DotBridgeI18n.onChange(function (next) {
     if (next === state.lang) return;
@@ -2876,10 +2875,13 @@
   /* ====== Render & Logic: Step 4 (AI Backend) ====== */
 
   function getProviderList() {
-    if (state.status && Array.isArray(state.status.api) && state.status.api.length) {
-      return state.status.api;
-    }
-    return [];
+    if (!state.status) return [];
+    var saved = state.status.api || [];
+    var templates = (state.status.catalog || []).map(function (p) {
+      return { id: p.id, template: true, label: p.label, format: p.format, provider: p.id,
+        base_url: p.base_url, model: (p.models || [])[0] || "" };
+    });
+    return saved.concat(templates);
   }
 
   function getSelectedProvider() {
@@ -2888,6 +2890,7 @@
       if (list[i] && list[i].id === state.selectedProviderId) return list[i];
     }
     if (list.length) {
+      if (state.selectedProviderId) aiApiKeyInputEl.value = "";
       state.selectedProviderId = list[0].id;
       return list[0];
     }
@@ -2903,9 +2906,7 @@
   }
 
   function renderAiStep() {
-    /* Only detected tools have sign-in controls. The chooser below includes missing ones too. */
-    var cliList = ((state.status && Array.isArray(state.status.cli)) ? state.status.cli : [])
-      .filter(function (c) { return c && c.installed === true; });
+    var cliList = (state.status && state.status.cli) || [];
     var cliTab = cliList.length > 0 && state.aiTab === "cli";
     var providers = getProviderList();
     var currentBackend = getCurrentBackendId();
@@ -2916,7 +2917,7 @@
     var configuredApiCount = providers.filter(function (p) { return p && p.configured; }).length;
 
     setText(aiCliNoneNoteEl, t("ai_cli_none_found"));
-    aiCliNoneNoteEl.classList.toggle("is-hidden-el", cliList.length > 0 || state.aiTab === "api");
+    aiCliNoneNoteEl.classList.toggle("is-hidden-el", cliList.some(function (c) { return c.installed; }) || state.aiTab === "api");
     aiModeCliBtnEl.classList.toggle("is-hidden-el", !cliList.length);
     aiModeCliTitleEl.textContent = t("ai_choice_cli_title");
     aiModeCliDescEl.textContent = t("ai_choice_cli_desc");
@@ -2963,7 +2964,10 @@
         }
 
         var loginPill = document.createElement("span");
-        if (cli.logged_in === true) {
+        if (!cli.installed) {
+          loginPill.className = "setup-pill setup-pill--muted";
+          loginPill.textContent = t("tool_missing");
+        } else if (cli.logged_in === true) {
           loginPill.className = "setup-pill setup-pill--ok";
           loginPill.textContent = t("ai_cli_logged_in");
         } else if (cli.logged_in === false) {
@@ -2981,17 +2985,29 @@
         var actionsCol = document.createElement("div");
         actionsCol.className = "setup-cli-actions";
 
-        if (cli.logged_in !== true) {
+        if (!cli.installed || cli.logged_in !== true) {
           var loginBtn = document.createElement("button");
           loginBtn.type = "button";
           loginBtn.className = "setup-btn setup-btn--soft setup-btn--sm";
-          loginBtn.textContent = t("ai_cli_login_btn");
+          loginBtn.textContent = t(cli.installed ? "ai_cli_login_btn" : "ai_cli_install_btn");
           loginBtn.addEventListener("click", function () {
-            promptCliLogin(cli);
+            promptCliCommand(cli);
           });
           actionsCol.appendChild(loginBtn);
         }
 
+        if (!cli.desktop_installed) {
+          var download = document.createElement("button");
+          download.type = "button";
+          download.className = "setup-btn setup-btn--soft setup-btn--sm";
+          download.textContent = t("ai_desktop_install_btn");
+          download.addEventListener("click", function () {
+            window.DotBridgeData.setupOpenDesktop(cli.id).catch(function () { return null; }).then(function (res) {
+              if (!res || !res.ok) showToast(t("setup_failed"), 3200);
+            });
+          });
+          actionsCol.appendChild(download);
+        }
         row.appendChild(actionsCol);
         aiCliListEl.appendChild(row);
       });
@@ -3003,10 +3019,8 @@
 
     var selectedProv = getSelectedProvider();
     aiApiProtocolLabelEl.textContent = t("ai_api_protocol");
-    var formats = [];
-    Object.keys(API_FORMATS).forEach(function (id) {
-      var provider = providers.find(function (p) { return p.id === id; });
-      if (provider) formats.push({ id: id, label: API_FORMATS[id].name + (provider.configured ? " ✓" : "") });
+    var formats = providers.map(function (p) {
+      return { id: p.id, label: p.template ? t("ai_api_add") + p.label : p.label + " · " + p.model };
     });
     redraw(aiApiProtocolEl, formats, function () {
       formats.forEach(function (item) {
@@ -3022,41 +3036,55 @@
     });
     if (selectedProv) {
       aiApiProtocolEl.value = selectedProv.id;
-      var format = API_FORMATS[selectedProv.id];
+      var format = API_FORMATS[selectedProv.format] || API_FORMATS.openai;
+      var preset = (state.status.catalog || []).find(function (p) { return p.id === selectedProv.provider; });
+      var base = preset ? preset.base_url : selectedProv.base_url;
       if (selectedProv.configured) {
         aiApiSavedPillEl.className = "setup-pill setup-pill--ok";
         setText(aiApiSavedPillEl, t("ai_api_saved_tag"));
-        aiApiDeleteBtnEl.classList.remove("is-hidden-el");
       } else {
         aiApiSavedPillEl.className = "setup-pill setup-pill--muted";
         setText(aiApiSavedPillEl, t("ai_api_unsaved_tag"));
-        aiApiDeleteBtnEl.classList.add("is-hidden-el");
       }
       aiApiDeleteBtnEl.textContent = t("ai_api_delete_btn");
-      aiApiDeleteBtnEl.disabled = state.apiBusy;
+      aiApiDeleteBtnEl.disabled = Boolean(state.apiBusy);
+      aiApiDeleteBtnEl.classList.toggle("is-hidden-el", Boolean(selectedProv.template));
+      aiApiDeleteRowEl.classList.toggle("is-hidden-el", state.deletingApi !== selectedProv.id);
+      aiApiDeleteNoteEl.textContent = t("ai_api_delete_body");
+      aiApiDeleteCancelEl.textContent = t("cancel");
+      aiApiDeleteConfirmEl.textContent = t("ai_api_delete_confirm");
 
       aiApiKeyLabelEl.textContent = t("ai_api_key_label");
       aiApiKeyHintEl.textContent = t(state.status && state.status.portable ? "ai_local" : "ai_api_key_hint");
       aiApiModelLabelEl.textContent = t("ai_api_model_label");
       aiApiUrlLabelEl.textContent = t("ai_api_url_label");
 
-      var draft = state.apiFormDrafts[selectedProv.id] || {
+      var previous = state.apiFormDrafts[selectedProv.id];
+      if (previous && previous.savedBase !== selectedProv.base_url) {
+        // An edit made in the drawer changed the destination. Never carry over a typed key.
+        aiApiKeyInputEl.value = "";
+        clearApiFeedback();
+        previous = null;
+      }
+      var draft = previous || {
+        savedBase: selectedProv.base_url,
         model: selectedProv.model || "",
         base_url: selectedProv.base_url || ""
       };
       state.apiFormDrafts[selectedProv.id] = draft;
 
-      if (document.activeElement !== aiApiModelInputEl) {
+      if (!previous || document.activeElement !== aiApiModelInputEl) {
         aiApiModelInputEl.value = draft.model;
       }
       aiApiModelInputEl.placeholder = selectedProv.model || "";
 
-      if (document.activeElement !== aiApiUrlInputEl) aiApiUrlInputEl.value = draft.base_url;
+      if (!previous || document.activeElement !== aiApiUrlInputEl) aiApiUrlInputEl.value = draft.base_url;
       updateKeyPlaceholder(selectedProv);
-      aiApiUrlInputEl.placeholder = format.base;
+      aiApiUrlInputEl.placeholder = base;
+      aiApiResetEl.classList.toggle("is-hidden-el", !preset);
       aiApiResetEl.textContent = t("api_reset");
       aiApiResetEl.onclick = function () {
-        aiApiUrlInputEl.value = format.base;
+        aiApiUrlInputEl.value = base;
         editApiAddress();
       };
       aiApiUrlHintEl.textContent = t("ai_api_url_hint").replace("{path}", format.path);
@@ -3105,11 +3133,16 @@
     state.defaultOffered = offered;
   }
 
-  function promptCliLogin(cli) {
-    var cmd = cli.login_command;
+  function promptCliCommand(cli) {
+    if (!cli.installed && cli.missing && cli.missing.length) {
+      showToast(t("ai_cli_missing_tools") + cli.missing.join(", "), 3600);
+      return;
+    }
+    var action = cli.installed ? "login" : "install";
+    var cmd = cli[action + "_command"];
 
     openDialog({
-      title: t("ai_cli_confirm_login_title") + (cli.label || cli.id),
+      title: t(cli.installed ? "ai_cli_confirm_login_title" : "ai_cli_confirm_install_title") + (cli.label || cli.id),
       confirmLabel: t("ai_cli_confirm_btn"),
       buildBody: function (body) {
         var intro = document.createElement("div");
@@ -3140,7 +3173,7 @@
       },
       onConfirm: function () {
         setDialogBusy(true);
-        window.DotBridgeData.setupOpenCli(cli.id, "login", true, cmd).then(function (res) {
+        window.DotBridgeData.setupOpenCli(cli.id, action, true, cmd).then(function (res) {
           closeDialog(true);
           if (!res || res.ok === false) {
             showToast((res && res.error) || t("setup_failed"), 3600);
@@ -3222,14 +3255,14 @@
     if (!prov || state.apiBusy) return;
     var key = aiApiKeyInputEl.value.trim();
     var model = aiApiModelInputEl.value.trim();
-    var url = window.DotBridgeData.apiBaseUrl(prov.id, aiApiUrlInputEl.value.trim());
+    var url = window.DotBridgeData.apiBaseUrl(prov.format, aiApiUrlInputEl.value.trim());
     if (!url || !model || (key && (url.includes(key) || model.includes(key)))) {
       state.apiFeedback = { kind: "error", text: t(!url ? "ai_api_err_https"
         : !model ? "ai_api_model_required" : "ai_api_no_secret") };
       renderAiStep();
       return;
     }
-    if (!key && (save || !prov.configured || url !== prov.base_url)) {
+    if (!key && (!prov.configured || url !== prov.base_url)) {
       state.apiFeedback = { kind: "error", text: t("ai_api_err_need_key") };
       renderAiStep();
       aiApiKeyInputEl.focus();
@@ -3245,7 +3278,7 @@
         body.appendChild(destination);
         var details = document.createElement("div");
         details.className = "setup-api-destination";
-        details.textContent = API_FORMATS[prov.id].name + " · " + model + "\n" + url;
+        details.textContent = (API_FORMATS[prov.format] || API_FORMATS.openai).name + " · " + model + "\n" + url;
         body.appendChild(details);
         if (save && prov.configured) {
           var warning = document.createElement("div");
@@ -3256,38 +3289,54 @@
       onConfirm: function () {
         closeDialog(true);
         if (state.apiBusy) return;
-        (save ? saveEndpoint : testEndpoint)(prov, key, model, url);
+        var models = (prov.models || []).slice();
+        if (!models.includes(model)) models.push(model);
+        var entry = { label: prov.label, provider: prov.provider, format: prov.format,
+          model: model, models: models, base_url: url };
+        if (!prov.template) entry.id = prov.id;
+        (save ? saveEndpoint : testEndpoint)(entry, key);
       }
     });
   }
 
-  /* What a saved or deleted key changes, on screen at once: the check that follows takes seconds. */
-  function noteProvider(providerId, changes) {
-    var row = getProviderList().find(function (p) { return p.id === providerId; });
-    if (!row) return;
-    Object.assign(row, changes);
-    var options = Array.isArray(state.status.options) ? state.status.options : [];
-    var option = options.find(function (o) { return o.id === providerId; });
-    if (option) {
-      option.available = row.configured;
-      option.detail = row.configured ? row.model : t("ai_api_not_set");
+  /* Update the choice list immediately. The hardware checks in the next refresh can take seconds. */
+  function noteEntry(id, entry) {
+    if (!state.status) return;
+    var rows = state.status.api || [];
+    var options = state.status.options || [];
+    var existing = rows.find(function (r) { return r.id === id; });
+    var option = options.find(function (r) { return r.id === id; });
+    if (entry) {
+      var saved = Object.assign(existing || {}, entry, { id: id, configured: true });
+      var choice = Object.assign(option || {}, { id: id, label: entry.label, available: true, detail: entry.model });
+      if (!existing) rows.push(saved);
+      if (!option) options.push(choice);
+    } else {
+      state.status.api = rows.filter(function (r) { return r.id !== id; });
+      state.status.options = options.filter(function (r) { return r.id !== id; });
+      if (state.prefs && state.prefs.backend === id) {
+        state.prefs.backend = null;
+        state.prefs.choice_required = true;
+      }
     }
+    delete state.apiFormDrafts[id];
+    state.selectedProviderId = entry ? id : null;
+    state.deletingApi = null;
+    aiApiKeyInputEl.value = "";
+    clearApiFeedback();
+    renderAll();
+    refreshStatusAndProviders();
   }
 
   function handleApiTest() { confirmEndpoint(false); }
   function handleApiSave() { confirmEndpoint(true); }
 
-  function testEndpoint(prov, keyVal, modelVal, urlVal) {
+  function testEndpoint(entry, keyVal) {
     state.apiBusy = "test";
     state.apiFeedback = { kind: "", text: "" };  // the button says it
     renderAiStep();
 
-    window.DotBridgeData.apiTest(
-      prov.id,
-      keyVal || null,
-      modelVal || null,
-      urlVal
-    ).catch(function () { return null; }).then(function (res) {
+    window.DotBridgeData.apiTest(entry, keyVal || null).catch(function () { return null; }).then(function (res) {
       state.apiBusy = false;
       if (!res || res.ok === false) {
         state.apiFeedback = { kind: "error", text: (res && res.error) || t("setup_failed") };
@@ -3299,13 +3348,13 @@
     });
   }
 
-  function saveEndpoint(prov, keyVal, modelVal, urlVal) {
+  function saveEndpoint(entry, keyVal) {
     state.apiBusy = "save";
     state.apiFeedback = { kind: "", text: "" };
     renderAiStep();
 
     queueWrite(function () {
-      return window.DotBridgeData.apiSave(prov.id, keyVal, modelVal || null, urlVal);
+      return window.DotBridgeData.apiSave(entry, keyVal || null);
     }).then(function (res) {
       state.apiBusy = false;
       if (!res || res.ok === false) {
@@ -3314,47 +3363,25 @@
         renderAll();
         return;
       }
-      /* Immediately clear API key field after successful save: the tag above it says that the key is kept. */
-      aiApiKeyInputEl.value = "";
-      delete state.apiFormDrafts[prov.id];
-      noteProvider(prov.id, { configured: true, model: modelVal, base_url: urlVal });
-      renderAll();
-      refreshStatusAndProviders();
+      delete state.apiFormDrafts[state.selectedProviderId];
+      noteEntry(res.id, entry);
     });
   }
 
-  function promptApiDelete() {
-    var prov = getSelectedProvider();
-    if (!prov || state.apiBusy) return;
-    if (prov.id === getCurrentBackendId()) {
-      state.apiFeedback = {kind: "error", text: t("active_key")};
-      renderAiStep();
-      return;
-    }
-    openDialog({
-      title: t("ai_api_delete_title"),
-      confirmLabel: t("ai_api_delete_confirm"),
-      danger: true,
-      buildBody: function (body) {
-        var p = document.createElement("div");
-        p.textContent = t("ai_api_delete_body");
-        body.appendChild(p);
-      },
-      onConfirm: function () {
-        setDialogBusy(true);
-        queueWrite(function () { return window.DotBridgeData.apiDelete(prov.id); }).then(function (res) {
-          closeDialog(true);
-          if (!res || res.ok === false) {
-            showToast((res && res.error) || t("setup_failed"), 3400);
-            return;
-          }
-          aiApiKeyInputEl.value = "";
-          state.apiFeedback = { kind: "", text: "" };
-          noteProvider(prov.id, { configured: false, masked_tail: null });
-          renderAll();
-          refreshStatusAndProviders();
-        });
+  function deleteApi() {
+    var id = state.deletingApi;
+    if (!id || state.apiBusy || state.selectedProviderId !== id) return;
+    state.deletingApi = null;
+    state.apiBusy = "delete";
+    renderAiStep();
+    queueWrite(function () { return window.DotBridgeData.apiDelete(id); }).then(function (res) {
+      state.apiBusy = false;
+      if (!res || res.ok === false) {
+        renderAll();
+        showToast((res && res.error) || t("setup_failed"), 3400);
+        return;
       }
+      noteEntry(id, null);
     });
   }
 
@@ -3923,7 +3950,9 @@
     state.ghLogin.phase = null;
     state.ghLogin.cancelling = false;
     state.ghLogin.error = "";
-    state.selectedProviderId = "api-openai";
+    state.selectedProviderId = null;
+    state.deletingApi = null;
+    aiApiKeyInputEl.value = "";
     state.apiFormDrafts = {};
     state.apiFeedback = { kind: "", text: "" };
     state.prefDraft.picking = false;
@@ -4054,7 +4083,7 @@
   }
 
   function updateKeyPlaceholder(prov) {
-    var saved = prov.configured && window.DotBridgeData.apiBaseUrl(prov.id, aiApiUrlInputEl.value.trim()) === prov.base_url;
+    var saved = prov.configured && window.DotBridgeData.apiBaseUrl(prov.format, aiApiUrlInputEl.value.trim()) === prov.base_url;
     aiApiKeyInputEl.placeholder = t(saved ? "ai_api_stored_key" : "ai_api_key_placeholder");
   }
 
@@ -4069,6 +4098,7 @@
 
   aiApiProtocolEl.addEventListener("change", function () {
     if (state.apiBusy || state.selectedProviderId === aiApiProtocolEl.value) return;
+    state.deletingApi = null;
     state.selectedProviderId = aiApiProtocolEl.value;
     aiApiKeyInputEl.value = "";
     clearApiFeedback();
@@ -4084,7 +4114,15 @@
 
   aiApiTestBtnEl.addEventListener("click", handleApiTest);
   aiApiSaveBtnEl.addEventListener("click", handleApiSave);
-  aiApiDeleteBtnEl.addEventListener("click", promptApiDelete);
+  aiApiDeleteBtnEl.addEventListener("click", function () {
+    state.deletingApi = state.selectedProviderId;
+    renderAiStep();
+  });
+  aiApiDeleteCancelEl.addEventListener("click", function () {
+    state.deletingApi = null;
+    renderAiStep();
+  });
+  aiApiDeleteConfirmEl.addEventListener("click", deleteApi);
   aiSkipBtnEl.addEventListener("click", promptSkipAi);
 
   backBtnEl.addEventListener("click", function () {

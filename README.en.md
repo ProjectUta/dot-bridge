@@ -119,13 +119,13 @@ On Windows, the installer puts Dot Bridge in your Start menu and, by default and
 
 To update, get the new version from the same application repository, review it and rerun the installer in the original location. Your groups, identity, review scope and local data are preserved.
 
-To check the installation without making changes, run `powershell -ExecutionPolicy Bypass -File .\install_windows.ps1 -Detect` or `bash install_mac.sh --detect`. Updates keep your confirmed backend. If settings are missing, damaged or inconsistent with the configuration, AI analysis pauses and local checks continue. Use `-Backend` on Windows or `--backend` on macOS to select `claude`, `codex`, `agy`, `api-openai`, `api-anthropic`, `api-gemini` or `none` (skip AI for now and keep local checks). A fresh unattended install defaults to `none` if you omit the backend. Explicitly choose `-Tray` / `-NoTray` or `--tray` / `--no-tray`. You can change the backend in the wizard or in Settings.
+To check the installation without making changes, run `powershell -ExecutionPolicy Bypass -File .\install_windows.ps1 -Detect` or `bash install_mac.sh --detect`. Updates keep your confirmed backend. If settings are missing, damaged or inconsistent with the configuration, AI analysis pauses and local checks continue. Use `-Backend` on Windows or `--backend` on macOS to select `claude`, `codex`, `agy`, an existing API entry ID or `none` (skip AI for now and keep local checks). A fresh unattended install defaults to `none` if you omit the backend. Explicitly choose `-Tray` / `-NoTray` or `--tray` / `--no-tray`. You can change the backend in the wizard or in Settings.
 
 ### Configure a model API (optional)
 
 In the wizard’s **Model API** panel, choose the protocol your service supports. OpenAI Chat Completions is the default. Anthropic Messages and Gemini generateContent are also available. Enter the HTTPS base URL (for example, `https://example.invalid/v1`, without a suffix such as `/chat/completions`), the model name and your API key.
 
-Check the destination host before testing or saving. You can save one configuration per protocol. Changing the protocol or address clears the key input field. To use the saved configuration for analysis, select it as your default backend.
+Under sign-in settings, choose **Add API**. You can add the same provider several times, each with its own key and models. Fetch the model list or add names manually, then choose one for analysis. Check the host before fetching, testing or saving. Changing the base URL requires entering the key again. After saving, select the entry in the analysis dropdown.
 
 ## Add your first group
 

@@ -557,6 +557,16 @@ class SetupTests(unittest.TestCase):
             api.assert_not_called()
             self.assertEqual(list((root / "data").iterdir()), [root / "data/gitconfig"])
 
+    def test_download_page_is_selected_locally_by_product_id(self):
+        api = setupapi.SetupApi()
+        with patch.object(setupapi.webbrowser, "open", return_value=True) as launch:
+            for invalid in ("https://example.invalid", "custom", None, []):
+                self.assertFalse(api.client_setup_open_desktop(invalid)["ok"])
+            launch.assert_not_called()
+            for name, url in setupapi.DESKTOP_DOWNLOADS.items():
+                self.assertTrue(api.client_setup_open_desktop(name)["ok"])
+                launch.assert_called_with(url)
+
     def test_status_only_required_tools_and_secure_login_block_completion(self):
         with patch.object(runtime, "detect", return_value={"available": True}), \
                 patch.object(runtime, "python_status", return_value={"available": True}), \
@@ -569,7 +579,8 @@ class SetupTests(unittest.TestCase):
                 login.return_value = dict(logged_in=active, plaintext=plain, login="sample-account")
                 result = setupapi.summary(toolrun.ROOT, {})
                 self.assertEqual(result["ready"], expected)
-                self.assertEqual(len(result["api"]), 3)
+                self.assertEqual(result["api"], [])
+                self.assertEqual(result["catalog"], setupapi.apibackends.CATALOG)
                 self.assertEqual(len(result["cli"]), 3)
             login.return_value = dict(logged_in=True, plaintext=False, login="sample-account")
             author.return_value = identity.MISSING.copy()

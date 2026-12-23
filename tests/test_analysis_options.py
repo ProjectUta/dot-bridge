@@ -31,11 +31,12 @@ class OptionsTests(unittest.TestCase):
         return [(o["id"], o["available"], o["detail"])
                 for o in backends.analysis_options({}, self.data, status=status)["options"]]
 
-    def test_only_installed_tools_and_configured_providers_are_listed(self):
+    def test_installed_tools_and_all_saved_entries_are_listed(self):
         clis = [row("claude"), row("codex", installed=False), row("agy", logged_in=None)]
         apis = [api("api-anthropic"), api("api-openai", configured=True), api("api-gemini")]
         self.assertEqual(self.options(clis, apis)[:-1], [
-            ("claude", True, "2.1.3"), ("agy", True, backends.LOGIN_UNKNOWN), ("api-openai", True, "model")])
+            ("claude", True, "2.1.3"), ("agy", True, backends.LOGIN_UNKNOWN),
+            ("api-anthropic", False, "未设置"), ("api-openai", True, "model"), ("api-gemini", False, "未设置")])
 
     def test_desktop_only_and_signed_out_tools_explain_why_they_cannot_analyse(self):
         self.apps.update(("claude", "codex"))
@@ -46,18 +47,18 @@ class OptionsTests(unittest.TestCase):
 
     def test_missing_current_choice_is_kept_until_the_user_switches(self):
         clis = [row(name, installed=False) for name in backends.LABELS]
-        apis = [api(name) for name in backends.apibackends.LABELS]
         for selected, detail in (("codex", "未安装"), ("api-gemini", "未设置")):
+            apis = [api(selected)] if selected.startswith("api-") else []
             backends.update_settings(self.data, {"ai_backend": selected, "ai_config_backend": None})
             self.assertEqual(self.options(clis, apis)[:-1], [(selected, False, detail)])
         backends.update_settings(self.data, {"ai_backend": "none"})
-        self.assertEqual([o[:2] for o in self.options(clis, apis)], [("none", True)])
+        self.assertEqual([o[:2] for o in self.options(clis, [])], [("none", True)])
 
     def test_provider_editor_and_setup_wizard_can_still_add_a_new_backend(self):
         status = dict(cli=[row("agy", installed=False)], api=[api("api-gemini")])
         result = backends.analysis_options({}, self.data, status=status)
         self.assertEqual(result["providers"], status["api"])
-        self.assertEqual([o["id"] for o in result["options"]], ["none"])
+        self.assertEqual([o["id"] for o in result["options"]], ["api-gemini", "none"])
         wizard = backends.analysis_options({}, self.data, status=status, include_all=True)
         self.assertEqual([o["id"] for o in wizard["options"]], ["agy", "api-gemini", "none"])
 
