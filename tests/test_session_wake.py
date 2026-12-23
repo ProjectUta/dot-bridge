@@ -441,22 +441,33 @@ class _Open(base._On):
         super().setUpClass()
         if sys.platform not in ("win32", "darwin"):
             raise unittest.SkipTest("whether a process is there: Windows and macOS")
-        cls.child = subprocess.Popen([sys.executable, "-I", "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)
-        cls.addClassCleanup(cls.child.wait)
-        cls.addClassCleanup(cls.child.stdin.close)
+        cls.children = []
+        cls.process(0)
+        cls.child, = cls.children
         with subprocess.Popen([sys.executable, "-I", "-c", ""]) as gone:
             gone.wait()
             cls.gone = gone.pid
 
+    @classmethod
+    def process(cls, number):
+        """The number-th of the processes these tests record sessions with: each session has one of its own."""
+        while len(cls.children) <= number:
+            child = subprocess.Popen([sys.executable, "-I", "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)
+            cls.addClassCleanup(child.wait)
+            cls.addClassCleanup(child.stdin.close)
+            cls.children.append(child)
+        return cls.children[number].pid
+
     def setUp(self):
         super().setUp()
-        self.data = self.store.data
+        self.data, self.own = self.store.data, {}
         # The one process of these tests is older than each test's bell (test_open_since_before_the_bell).
         self.made = self.enterContext(patch.object(session_inbox, "bell_made", return_value=None))
 
     def session(self, session_id, *, pid="", ago=0, can_wake=True, **fields):
         session_inbox.register(self.data, self.work, session_id, source="startup", started=time.time(),
-                               pid=self.child.pid if pid == "" else pid, can_wake=can_wake, **fields)
+                               pid=self.process(self.own.setdefault(session_id, len(self.own))) if pid == "" else pid,
+                               can_wake=can_wake, **fields)
         path = Path(session_inbox.sessions_dir(self.data)) / (key(session_id) + ".json")
         os.utime(path, (time.time() - ago,) * 2)
         return path
@@ -503,6 +514,30 @@ class ChooseTests(_Open):
         self.assertEqual(self.rows(), [("old-sess", None, True, False)])
         self.session("open-session", ago=600, can_wake=False)
         self.assertEqual(self.rows(), [("open-ses", True, False, True), ("old-sess", None, True, False)])
+
+    def test_one_its_process_has_left_for_another_is_not_listed(self):
+        # /clear or /resume, and the hook that forgets the first was cut off.
+        pid = self.child.pid
+
+        def listed(*step, **fields):
+            for path in Path(session_inbox.sessions_dir(self.data)).iterdir():   # a second later
+                row, at = read_json(path), path.stat().st_mtime - 1
+                write_json(path, dict(row, pid_at=row["pid_at"] - 1))
+                os.utime(path, (at, at))
+            if step:
+                run(self.data, *step, pid=pid, **fields)
+            return sorted(row[0] for row in self.rows())
+
+        self.session("first-session")
+        self.session("other-session", ago=60)
+        self.assertEqual(listed(), ["first-se", "other-se"])
+        # The other has a process of its own: the positive control of all of these.
+        elsewhere = self.folder / "elsewhere"
+        self.assertEqual(listed(elsewhere, "session-start", "second-session", source="resume"), ["other-se"])
+        # Back in the first: recorded anew, or by its next prompt should that hook have been cut off too.
+        self.assertEqual(listed(self.work, "session-start", "first-session", source="resume"), ["first-se", "other-se"])
+        self.assertEqual(listed(self.work, "session-start", "second-session", source="clear"), ["other-se", "second-s"])
+        self.assertEqual(listed(self.work, "handoff-inbox", "first-session"), ["first-se", "other-se"])
 
     def test_open_since_before_the_bell_it_cannot_be_woken(self):
         # /clear records the session anew once the hooks are in the settings; it watches no bell all the same.
@@ -737,6 +772,16 @@ class FollowTests(_Open):
         self.assertTrue(handoff.settle_sessions(self.store, self.config))
         self.assertEqual(self.outcomes(), [("unclaimed", "session_ended")])
         self.assertEqual([n["text_key"] for n in self.handoff_notices()], ["notice_handoff_session_ended"])
+
+    def test_a_chosen_session_its_process_has_left_has_ended(self):
+        self.session("open-session")
+        self.hand("running", key("open-session"))
+        self.session("other-session")
+        self.assertFalse(handoff.settle_sessions(self.store, self.config))   # the positive control: another process
+        self.session("later-session", pid=self.child.pid)
+        self.assertTrue(handoff.settle_sessions(self.store, self.config))
+        self.assertEqual(self.outcomes(), [("unclaimed", "session_ended")])
+        self.assertEqual(self.hand("running", key("open-session"))["code"], "session_gone")
 
     def test_a_device_messages_record_is_settled_without_a_notice(self):
         self.session("open-session")

@@ -395,17 +395,18 @@ def forget(data, session_id):
         pass
 
 
-def sessions(data, folder):
-    """The sessions recorded in folder, the most recently active first: [{id: session key, short, started_at, source,
-    title, last_active, can_wake, pid, pid_at}] (no process: a record of an older version, or of an older Claude Code).
-    The session ID itself stays on this device's disk."""
-    key, rows = folder_key(folder), []
+def recorded(data):
+    """Every session recorded, whatever its folder: {session key: its record, with last_active (the record's time) and
+    left: its process has gone on in another session}. A Claude Code process runs one session at a time (/clear and
+    /resume go on in another), so of those recorded with one process it is the one seen in it last, recorded or spoken
+    in. The hook that forgets the one before (session-end) has 1.5 seconds there, and may be cut off."""
+    rows, last = {}, {}
     try:
         names = os.listdir(sessions_dir(data))
     except OSError:
         return rows
     for name in names:
-        if not (name.endswith(".json") and SESSION.fullmatch(name[:-5])):
+        if not SESSION_FILE.fullmatch(name):
             continue
         path = os.path.join(sessions_dir(data), name)
         row = read(path)
@@ -413,11 +414,25 @@ def sessions(data, folder):
             active = os.stat(path).st_mtime
         except OSError:
             continue
-        if not row or row.get("tool") != TOOL or row.get("folder_key") != key or not isinstance(row.get("session_id"), str):
-            continue
-        rows.append(dict(id=name[:-5], short=row["session_id"][:8], started_at=row.get("started_at"),
-                         source=row.get("source"), title=row.get("title"), last_active=active,
-                         can_wake=row.get("can_wake") is True, pid=row.get("pid"), pid_at=row.get("pid_at")))
+        if row and row.get("tool") == TOOL and isinstance(row.get("session_id"), str):
+            rows[name[:-5]] = dict(row, last_active=active)
+    for key, row in rows.items():
+        if row.get("pid") is not None:
+            last[row["pid"]] = max(last.get(row["pid"], (0, "")), (max(row["last_active"], row.get("pid_at") or 0), key))
+    for key, row in rows.items():
+        row["left"] = row.get("pid") is not None and last[row["pid"]][1] != key
+    return rows
+
+
+def sessions(data, folder):
+    """The sessions recorded in folder, the most recently active first: [{id: session key, short, started_at, source,
+    title, last_active, can_wake, pid, pid_at, left}] (no process: a record of an older version, or of an older Claude
+    Code; left: recorded). The session ID itself stays on this device's disk."""
+    folder = folder_key(folder)
+    rows = [dict(id=key, short=row["session_id"][:8], started_at=row.get("started_at"), source=row.get("source"),
+                 title=row.get("title"), last_active=row["last_active"], can_wake=row.get("can_wake") is True,
+                 pid=row.get("pid"), pid_at=row.get("pid_at"), left=row["left"])
+            for key, row in recorded(data).items() if row.get("folder_key") == folder]
     rows.sort(key=lambda r: -r["last_active"])
     return rows
 

@@ -761,40 +761,47 @@ def open_sessions(store, folder, *, group=None, taking=True):
     """The Claude Code sessions in a working folder a handoff file can go to: [{id (its key), short, title, folder,
     group, tool, source, started_at, last_active, can_wake, open, default}], the default first, then the most recently
     active. open: true, its process is there; null, it cannot be told (recorded without one); one whose process has
-    gone is left out (closed without its SessionEnd hook). can_wake: it watches the folder's bell, so that a delivery
-    wakes it (push_to_session); any other takes it in at the next prompt there. default: at most one, where a letter
-    goes unless the user chooses: among those known to be open, one that can be woken before any other, then the one
-    spoken in last. taking: whether the folder's hooks take handoffs in now (hooks.takes_handoffs); where they do not,
-    no session can be woken and none is the default. Reads files only, and asks the system about each process."""
+    gone, or has gone on in another session, is left out (over without its SessionEnd hook). can_wake: it watches the
+    folder's bell, so that a delivery wakes it (push_to_session); any other takes it in at the next prompt there.
+    default: at most one, where a letter goes unless the user chooses: among those known to be open, one that can be
+    woken before any other, then the one spoken in last. taking: whether the folder's hooks take handoffs in now
+    (hooks.takes_handoffs); where they do not, no session can be woken and none is the default. Reads files only, and
+    asks the system about each process."""
     try:
         rows = session_inbox.sessions(store.data, folder)
     except (OSError, ValueError):
         return []
     made, found = session_inbox.bell_made(store.data, folder), []
     for row in rows:
-        pid, seen = row.pop("pid"), row.pop("pid_at")
-        there = health.still_running(pid, seen)
+        there = _runs(row)
         if there is False:
             continue
-        born = health.started(pid) if there and made else None
+        born = health.started(row["pid"]) if there and made else None
         found.append(dict(row, folder=str(folder), group=group, tool=session_inbox.TOOL, open=there, default=False,
                           can_wake=taking and row["can_wake"] and not (born and born < made)))
     best = max((row for row in found if taking and row["open"]), key=lambda r: (r["can_wake"], r["last_active"]),
                default=None)
     if best is not None:
         best["default"] = True
+    for row in found:
+        del row["pid"], row["pid_at"], row["left"]   # this device's business
     return sorted(found, key=lambda r: (not r["default"], -r["last_active"]))
 
 
+def _runs(row):
+    """Whether a recorded session (a row of session_inbox.recorded, or of sessions) is there: its process is
+    (health.still_running: None, it cannot be told) and has not gone on in another session."""
+    return False if row.get("left") else health.still_running(row.get("pid"), row.get("pid_at"))
+
+
 def _session_runs(data, key):
-    """Whether the process of the session recorded with this key is there (health.still_running: None, it cannot be
-    told, as with no record)."""
-    row = session_inbox.read(os.path.join(session_inbox.sessions_dir(data), key + ".json")) or {}
-    return health.still_running(row.get("pid"), row.get("pid_at"))
+    """_runs, of the session with this key (no record: None)."""
+    return _runs(session_inbox.recorded(data).get(key) or {})
 
 
 def _session_ended(data, key):
-    """Whether the session with this key is over: forgotten (its SessionEnd hook), or its process gone without it."""
+    """Whether the session with this key is over: forgotten (its SessionEnd hook), or its process gone, or gone on in
+    another session, without it."""
     path = os.path.join(session_inbox.sessions_dir(data), key + ".json")
     return not os.path.exists(path) or _session_runs(data, key) is False
 
@@ -997,7 +1004,7 @@ def log_unread(store, group, error):
 def settle_sessions(store, config, now=None, *, config_path=None):
     """What the hooks did, into the handoff records: a delivery a session took is claimed (when, by which session),
     and its letters are marked as read (finish_handoff) by whoever wrote that, the scan or the window, so only once.
-    One no session took in UNCLAIMED_SECONDS, or whose chosen session has ended (its process gone: the same), moves to
+    One no session took in UNCLAIMED_SECONDS, or whose chosen session has ended (_session_ended), moves to
     expired/ and is unclaimed, with one notice for each of its letters: the card offers to hand it off elsewhere (one
     withdraw took back has none). When the wake hook ran for a delivery goes into its record too (rung_at, from its
     receipt). A device message's record (its key is no letter of a group's) is settled as well; it is neither marked
@@ -1359,7 +1366,7 @@ _TAKING = re.compile(session_inbox.NAME.pattern.removesuffix(r"\.json") + r"\.ta
 
 def _sweep_sessions(store, now):
     """Running sessions, SESSION_DAYS on: a session with no prompt (closed without its SessionEnd hook, or gone with
-    its terminal; one whose process is there stays: it may only have been woken), a delivery out of the inbox untaken
+    its terminal; one still there stays: it may only have been woken), a delivery out of the inbox untaken
     (settle_sessions said so), one a session took that no record ever named, a receipt no record took over, the bell
     of a folder nothing is written in any more. The hooks record sessions whether or not anything was handed off here
     yet (no data/handoff)."""
