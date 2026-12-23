@@ -87,6 +87,18 @@ _MESSAGES = {
     "warning_first_group": ("首次加入，请确认这个群的整个文件夹 {root}/",
                             "First time joining. Review the group's entire folder, {root}/.",
                             "初めての参加です。このグループのフォルダー {root}/ 全体を確認してください。"),
+    # Under a file's path in the warning: {other} is the path of the name it may be taken for (changes.name_note).
+    "warning_name_collision": (
+        "电脑可能把它和 {other} 当成同一个名字，更新时会覆盖已审核的内容。请核对这两个名字和内容。",
+        "Your computer may treat this and {other} as the same name and overwrite reviewed content when it updates. Check both names and what they hold.",
+        "PC がこの名前を {other} と同じものとみなし、更新時に確認済みの内容を上書きするおそれがあります。両方の名前と内容を確認してください。",
+    ),
+    # A notice (bridgeupgrade._held): {file} is what the upgrade writes, {name} what is in the repository beside it.
+    "upgrade_name_taken": (
+        "{group} 的协议没有自动更新到 {version}：电脑可能把更新要写的 {file} 和仓库里的 {name} 当成同一个名字。请把 {name} 改名或删除，审核后会自动更新。",
+        "The protocol of {group} was not updated to {version} automatically: a computer may treat {file}, which the update writes, and {name} in the repository as the same name. Rename or delete {name}. Once that is reviewed, the update goes out by itself.",
+        "{group} のプロトコルを {version} に自動で更新できませんでした。更新で書き込む {file} とリポジトリの {name} を、PC が同じ名前とみなすおそれがあります。{name} の名前を変えるか削除してください。確認が済むと自動で更新されます。",
+    ),
     # The title of a warning in the 320px sidebar: kept short. {n} counts the changed files.
     "warning_file_count": ("仓库改动：{n} 个文件",
                            {"one": "Repo change ({n})", "other": "Repo changes ({n})"},
@@ -1102,6 +1114,14 @@ _DIAGNOSTICS = {
         "Reported for its name: this is all it holds, not a change.",
         "名前が理由の警告です。変更ではなく、内容のすべてを表示しています。",
     ),
+    "因名字而告警：这里只列出文件夹里的文件名，不是改动": (
+        "Reported for its name: these are the names of the files in the folder, not a change.",
+        "名前が理由の警告です。変更ではなく、フォルダー内のファイル名だけを表示しています。",
+    ),
+    "升级要写 {other}，但电脑可能把 {name} 当成同一个名字。请先把后者改名或删除，再重新预览": (
+        "The upgrade writes {other}, but a computer may take {name} for the same name. Rename or delete {name} first, then preview again.",
+        "更新では {other} に書き込みますが、PC が {name} を同じ名前とみなすおそれがあります。先に {name} の名前を変えるか削除してから、再プレビューしてください。",
+    ),
     "无法与上次记录的提交比较，请手动检查改动": (
         "Could not compare with the last recorded commit. Review changes manually.",
         "前回記録したコミットと比較できません。変更を手動で確認してください。",
@@ -1433,7 +1453,7 @@ _DIAGNOSTICS = {
 # _NESTED fields are themselves translated (two levels deep).
 _NESTED = ("detail", "log_error")
 _FIELDS = {"backend": "Claude|Codex|Antigravity", "number": r"-?[0-9]+",
-           "field": r"[a-z_0-9-]+", "login": r"[^（）]+", "identity": ".+", "detail": ".*", "name": ".+",
+           "field": r"[a-z_0-9-]+", "login": r"[^（）]+", "identity": ".+", "detail": ".*", "name": ".+", "other": ".+",
            "root": r"\.bridge/groups/[a-z0-9][a-z0-9-]{0,39}"}   # another group's folder (bridgeroot.bridge_root)
 
 # The modules swall/catalog/<name>.py are pure data: MESSAGES {key: (zh, en, ja)},

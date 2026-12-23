@@ -191,7 +191,7 @@ class ReviewTests(RepositoryFixture):
     def previous(self, hidden=False):
         """The record of a scan of the base commit that checked its names and left nothing to confirm."""
         return dict(last_sha=self.base, checked_sha=self.base, approved_sha=self.base, pending_warnings=[],
-                    scan_inputs=dict(subgroups_hidden=hidden))
+                    scan_inputs=bridgeroot.name_check(hidden))
 
     def warnings(self, scope="bridge", hidden=False, previous=None, accepted=None, subgroup=None, own_commits=None):
         self.reader.fetch("main")
@@ -352,6 +352,85 @@ class ReviewTests(RepositoryFixture):
         # files would reach this group's review and change explanations otherwise).
         self.assertEqual(self.warnings(hidden=True), [])
 
+    def test_names_alike_at_every_level_of_the_folder_warn_together(self):
+        """Both names of a pair, whichever was there first, also on a first review; each says which other it is like."""
+        letter, start = LETTER.encode(), self.base
+        cases = {"a document": ({".bridge/protocol.md": b"other"}, (".bridge/PROTOCOL.md", ".bridge/protocol.md"), ()),
+                 "a folder": ({".bridge/Inbox/20261202-0900-figs.md": letter}, (".bridge/Inbox", ".bridge/inbox"),
+                              (".bridge/Inbox/20261202-0900-figs.md",)),
+                 "the file of both folders": ({f".bridge/Inbox/{HELLO}": letter},
+                                              (f".bridge/Inbox/{HELLO}", f".bridge/inbox/{HELLO}"),
+                                              (".bridge/Inbox", ".bridge/inbox")),
+                 "further down": ({".bridge/notes/a/File": b"a", ".bridge/notes/a/file": b"b"},
+                                  (".bridge/notes/a/File", ".bridge/notes/a/file"), ()),
+                 "written another way": ({".bridge/caf\u00e9.md": b"a", ".bridge/cafe\u0301.md": b"b"},
+                                         (".bridge/caf\u00e9.md", ".bridge/cafe\u0301.md"), ())}
+        for what, (files, pair, more) in cases.items():
+            with self.subTest(what=what):
+                self.bare.run("update-ref", "refs/heads/main", start)
+                self.base = start
+                self.commit(files)
+                for scope, hidden in (("bridge", True), ("bridge", False), ("repo", False)):
+                    self.assertCountEqual(self.warnings(scope=scope, hidden=hidden), (*pair, *more))
+                first = [path for path in (*pair, *more) if path != ".bridge/Inbox/20261202-0900-figs.md"]
+                self.assertCountEqual(self.warnings(hidden=True, previous={}), [changes.FIRST_BRIDGE, *first])
+                found = bridgeroot.tree_alarms(self.reader, self.reader.pin("main"), ".bridge")
+                self.assertEqual([found[path][2] for path in pair], [pair[1], pair[0]])
+        # Positive control: names that are not alike, in the same places.
+        self.bare.run("update-ref", "refs/heads/main", start)
+        self.commit({".bridge/protocols.md": b"other", ".bridge/inbox2/a.md": b"a", ".bridge/notes/a/file": b"b"})
+        self.assertCountEqual(self.warnings(), [".bridge/protocols.md", ".bridge/inbox2/a.md", ".bridge/notes/a/file"])
+        self.assertEqual(self.warnings(previous={}), [changes.FIRST_BRIDGE])
+
+    def test_a_group_checks_the_names_in_its_own_folder_only(self):
+        default, chat = (".bridge/PROTOCOL.md", ".bridge/protocol.md"), (f"{CHAT}/contracts.md", f"{CHAT}/Contracts.md")
+        self.commit({default[1]: b"other", chat[1]: b"other"})
+        self.assertCountEqual(self.warnings(hidden=True), default)
+        self.assertCountEqual(self.warnings(subgroup="chat"), chat)
+        self.assertEqual(self.warnings(subgroup="side-proj"), [])
+        for scope in ("bridge", "repo"):   # the other groups' folders are in the checkout
+            self.assertCountEqual(self.warnings(scope=scope), default + chat)
+        # Positive control: a name beside the groups' folders is every group's to know.
+        self.commit({f"{bridgeroot.GROUPS}/Chat/PROTOCOL.md": b"other"})
+        for options in (dict(hidden=True), dict(subgroup="chat"), dict(subgroup="side-proj"), dict(scope="repo")):
+            self.assertIn(f"{bridgeroot.GROUPS}/Chat", self.warnings(**options))
+        # Groups beside groups: that name alone, not the folder the real groups are in.
+        sha = self.commit({f"{bridgeroot.GROUPS}/Chat/PROTOCOL.md": None, default[1]: None, chat[1]: None,
+                           ".bridge/Groups/chat/PROTOCOL.md": b"other"})
+        for root in (None, ".bridge", CHAT):
+            self.assertEqual(list(bridgeroot.tree_alarms(self.bare, sha, root)), [".bridge/Groups"])
+
+    def test_confirmed_folders_alike_do_not_warn_for_each_letter(self):
+        self.commit({".bridge/Inbox/20261202-0900-figs.md": LETTER.encode()})
+        self.assertIn(".bridge/inbox", self.warnings(hidden=True))
+        self.reader.fetch("main")
+        self.base = self.reader.pin("main")   # confirmed there
+        self.commit({".bridge/inbox/20261203-0900-next.md": LETTER.encode()})
+        self.assertEqual(self.warnings(hidden=True), [])
+        # Positive controls: what comes into the folder that takes no letters, and a letter that both of them have.
+        self.commit({".bridge/Inbox/20261203-0900-plums.md": LETTER.encode()})
+        self.assertEqual(self.warnings(hidden=True), [".bridge/Inbox/20261203-0900-plums.md"])
+        self.commit({".bridge/Inbox/20261203-0900-plums.md": None, ".bridge/inbox/20261202-0900-figs.md": LETTER.encode()})
+        self.reader.fetch("main")
+        self.assertCountEqual(bridgeroot.new_alarms(self.reader, self.previous(True), self.reader.pin("main"),
+                                                    ".bridge", True, True),
+                              [".bridge/Inbox/20261202-0900-figs.md", ".bridge/inbox/20261202-0900-figs.md"])
+
+    def test_names_with_a_backslash_are_alike_too(self):
+        """A legal name on macOS and Linux, which Git for Windows does not add to an index: the tree is made without one."""
+        def tree(*names):
+            oid = self.bare.run("hash-object", "-w", "--stdin", input=b"note").stdout.decode().strip()
+            made = "".join(f"100644 blob {oid}\t{name}\0" for name in ("PROTOCOL.md", *names)).encode()
+            for folder in (".bridge", None):
+                oid = self.bare.run("mktree", "-z", input=made).stdout.decode().strip()
+                made = f"040000 tree {oid}\t{folder}\0".encode()
+            return self.bare.text("commit-tree", oid, "-m", "names")
+
+        pair = [".bridge/A\\b.md", ".bridge/a\\b.md"]
+        self.assertEqual(list(bridgeroot.tree_alarms(self.bare, tree("A\\b.md", "a\\b.md"))), pair)
+        # Positive control: two that are not alike.
+        self.assertEqual(bridgeroot.tree_alarms(self.bare, tree("A\\b.md", "a\\c.md")), {})
+
     def test_first_run_lists_the_alarms_beside_the_first_review(self):
         self.commit({f".BRIDGE/inbox/{HELLO}": LETTER.encode()})
         self.assertEqual(self.warnings(previous={}), [changes.FIRST_BRIDGE, ".BRIDGE"])
@@ -498,8 +577,9 @@ class ReviewTests(RepositoryFixture):
             self.assertEqual(self.warnings(), [])
         self.assertEqual(self.warnings(scope="repo"), ["src/x.py"])
         # A record that does not say the names at that commit were checked, or checked with the other groups'
-        # folders reviewed differently: they all warn, also with no new commit.
-        for checked in ({}, dict(scan_inputs={}), dict(scan_inputs=dict(subgroups_hidden=False))):
+        # folders reviewed differently, or by a version that looked at fewer: they all warn, also with no new commit.
+        for checked in ({}, dict(scan_inputs={}), dict(scan_inputs=bridgeroot.name_check(False)),
+                        dict(scan_inputs=dict(subgroups_hidden=True))):
             with self.subTest(checked=checked):
                 previous = {k: v for k, v in self.previous().items() if k != "scan_inputs"} | checked
                 self.assertEqual(self.warnings(hidden=True, previous=previous), [".BRIDGE"])
@@ -545,11 +625,12 @@ class ReviewTests(RepositoryFixture):
                            ("en", "Reported for its name: this is all it holds, not a change.")):
             details, shown = self.prepared(unchecked, [".BRIDGE", other], lang)
             entry = details["warning_changes"][".BRIDGE"]
-            self.assertEqual((entry["status"], entry["explain_status"]), ("A", "pending"))
+            self.assertEqual((entry["status"], entry["explain_status"], entry["name_alarm"]), ("A", "pending", ".bridge"))
             self.assertEqual(shown[".BRIDGE"]["diff_note"], note)
             self.assertIn({"kind": "add", "text": "开会吗？"}, shown[".BRIDGE"]["diff"])
             # Positive control: another path that is the same at both ends was reverted.
             self.assertEqual(details["warning_changes"][other]["status"], "reverted")
+            self.assertNotIn("name_alarm", details["warning_changes"][other])
             self.assertIsNone(shown[other]["diff"])
         # On a first review there is nothing to compare with, and nothing is explained before it is confirmed.
         details, shown = self.prepared({}, [changes.FIRST_BRIDGE, ".BRIDGE", other])
@@ -564,6 +645,28 @@ class ReviewTests(RepositoryFixture):
         self.assertEqual(details["warning_changes"][".BRIDGE"]["status"], "M")
         self.assertIsNone(shown[".BRIDGE"]["diff_note"])
         self.assertIn({"kind": "del", "text": "开会吗？"}, shown[".BRIDGE"]["diff"])
+
+    def test_a_folder_of_the_group_that_warns_for_its_name_lists_its_files_alone(self):
+        """The group's own inbox beside Inbox: not all its letters again, and nothing to explain."""
+        new, odd = "20261202-0900-figs.md", "20261203-0900-pl\u200dums.md"
+        self.commit({f".bridge/Inbox/{new}": LETTER.encode(), f".bridge/inbox/{odd}": LETTER.encode()})
+        found = self.warnings(hidden=True)
+        self.assertCountEqual(found, [".bridge/Inbox", f".bridge/Inbox/{new}", ".bridge/inbox"])
+        for previous, listed in ((self.previous(True), found), ({}, [changes.FIRST_BRIDGE, ".bridge/Inbox", ".bridge/inbox"])):
+            details, shown = self.prepared(previous, listed)
+            for folder, names in ((".bridge/inbox", [HELLO, "20261203-0900-pl<U+200D>ums.md"]), (".bridge/Inbox", [new])):
+                self.assertEqual(shown[folder]["diff"], [{"kind": "ctx", "text": name} for name in names])
+                self.assertEqual((shown[folder]["explain_status"], shown[folder]["diff_note"]),
+                                 ("none", changes.FOLDER_BY_NAME))
+                self.assertTrue(details["warning_changes"][folder]["name_alarm"])
+        # Positive control: the new file in it is shown in full and explained, for itself.
+        details, shown = self.prepared(self.previous(True), found)
+        self.assertEqual(shown[f".bridge/Inbox/{new}"]["explain_status"], "pending")
+        self.assertIn({"kind": "add", "text": "开会吗？"}, shown[f".bridge/Inbox/{new}"]["diff"])
+        with patch.object(changes, "MAX_LINES", 1), patch.object(changes, "_directory", return_value=self.folder / "cut"):
+            _, shown = self.prepared(self.previous(True), found)
+        self.assertEqual(shown[".bridge/inbox"]["diff"], [{"kind": "ctx", "text": HELLO}])
+        self.assertIn("已截断", shown[".bridge/inbox"]["diff_note"])
 
 
 class CloneTests(GroupAdminFixture):
@@ -716,7 +819,8 @@ class CloneTests(GroupAdminFixture):
 
         def unchecked():
             with self.store.edit() as state:
-                state["repos"][KEY]["scan_inputs"].pop("subgroups_hidden")
+                for name in bridgeroot.name_check(True):
+                    state["repos"][KEY]["scan_inputs"].pop(name)
 
         sha, pending, _ = scanned({alias: LETTER.encode()})
         self.assertEqual(pending, [".BRIDGE"])
@@ -735,7 +839,8 @@ class CloneTests(GroupAdminFixture):
         self.assertEqual(shown["diff_note"], changes.BY_NAME)
         self.assertIn({"kind": "add", "text": "改期吗？"}, shown["diff"])
         ack(self.store, KEY, sha)
-        # Such a scan while the user confirms what the version before it listed: the name was not on that list.
+        # Such a scan while the user confirms what the version before it listed: the name is not on that list, so
+        # it is not confirmed with it, and the scan lists it.
         sha, pending, _ = scanned({".bridge/notes.txt": b"note"})
         self.assertEqual(pending, [".bridge/notes.txt"])
         unchecked()
@@ -743,14 +848,96 @@ class CloneTests(GroupAdminFixture):
 
         def acknowledged(*args, **kwargs):
             details = prepare(*args, **kwargs)
-            ack(self.store, KEY, sha)
+            with self.assertRaisesRegex(ValueError, "告警列表已变化"):
+                ack(self.store, KEY, sha)
             return details
 
         with patch.object(changes, "prepare", acknowledged):
-            self.assertEqual(scanned()[1], [])
-        self.assertEqual(scanned()[1], [".BRIDGE"])
-        ack(self.store, KEY, sha)
+            self.assertEqual(scanned()[1:], ([".bridge/notes.txt", ".BRIDGE"], False))
+        # Positive control: the list of this version, confirmed while the next scan runs.
+        with patch.object(changes, "prepare", side_effect=lambda *a, **kw: (prepare(*a, **kw), ack(self.store, KEY, sha))[0]):
+            commit_files(bare, {"project.txt": b"again"}, self.folder)
+            self.scan(Mock())
+        self.assertEqual(self.record()["approved_sha"], sha)
         self.assertEqual(scanned()[1:], ([], True))
+
+    def test_an_older_list_does_not_confirm_a_name_it_does_not_have(self):
+        """The user confirms in the window what a version that checked no names, or fewer, had listed."""
+        self.joined()
+        approved = self.record()["approved_sha"]
+        copy = self.path / ".bridge/PROTOCOL.md"
+        before = copy.read_bytes()
+        sha = commit_files(Git(self.origin), {".bridge/protocol.md": b"other", ".bridge/notes.txt": b"note"}, self.folder)
+        self.scan(Mock())
+        pair, listed = [".bridge/PROTOCOL.md", ".bridge/protocol.md"], self.record()["pending_warnings"]
+        self.assertCountEqual(listed, [*pair, ".bridge/notes.txt"])
+        older = [".bridge/notes.txt", ".bridge/protocol.md"]   # the path filter's own
+        for known in ({}, dict(subgroups_hidden=True)):
+            with self.subTest(known=known):
+                with self.store.edit() as state:
+                    record = state["repos"][KEY]
+                    record["pending_warnings"] = older
+                    for name in bridgeroot.name_check(True):
+                        record["scan_inputs"].pop(name, None)
+                    record["scan_inputs"].update(known)
+                for paths in (older, None):
+                    with self.assertRaisesRegex(ValueError, "告警列表已变化"):
+                        ack(self.store, KEY, sha, paths)
+                self.assertEqual((self.record()["approved_sha"], self.record()["pending_warnings"]), (approved, older))
+                self.assertEqual(copy.read_bytes(), before)
+                self.scan(Mock())
+                self.assertCountEqual(self.record()["pending_warnings"], listed)
+        # Positive control: with both names on the list it goes through, once: the next scan has nothing more to ask.
+        with self.store.edit() as state:
+            for name in bridgeroot.name_check(True):
+                state["repos"][KEY]["scan_inputs"].pop(name)
+        ack(self.store, KEY, sha, self.record()["pending_warnings"])
+        self.scan(Mock())
+        self.assertEqual((self.record()["approved_sha"], self.record()["pending_warnings"]), (sha, []))
+
+    def test_a_name_says_why_it_warns_in_each_language(self):
+        self.joined()
+        commit_files(Git(self.origin), {".bridge/protocol.md": b"other", ".bridge/notes.txt": b"note",
+                                        ".Bridge/x.md": b"x"}, self.folder)
+        self.scan(Mock())
+        for lang, words in (("zh", "当成同一个名字，更新时会覆盖已审核的内容"), ("en", "as the same name and overwrite reviewed content"),
+                            ("ja", "同じものとみなし、更新時に確認済みの内容を上書きする")):
+            row, = changes.warning_rows(self.store, KEY, self.record(), lang)
+            notes = {file["path"]: file.get("name_note") for file in row["files"]}
+            for path, other in ((".bridge/protocol.md", ".bridge/PROTOCOL.md"),
+                                (".bridge/PROTOCOL.md", ".bridge/protocol.md"), (".Bridge", ".bridge")):
+                self.assertIn(words, notes[path])
+                self.assertIn(other, notes[path])
+            self.assertIsNone(notes[".bridge/notes.txt"])   # control: it warns for what it is
+            self.assertFalse([file for file in row["files"] if "label" in file])
+        # Left by a version that wrote no reason: the next scan of the same commit adds it.
+        with self.store.edit() as state:
+            record = state["repos"][KEY]
+            record["scan_inputs"].pop("name_check_version")
+            for entry in record["warning_changes"].values():
+                entry.pop("name_alarm", None)
+        self.assertFalse(any("name_note" in file for file in changes.warning_rows(self.store, KEY, record, "zh")[0]["files"]))
+        self.scan(Mock())
+        row, = changes.warning_rows(self.store, KEY, self.record(), "zh")
+        self.assertCountEqual([file["path"] for file in row["files"] if "name_note" in file],
+                              [".bridge/protocol.md", ".bridge/PROTOCOL.md", ".Bridge"])
+
+    def test_a_character_that_draws_nothing_is_written_out(self):
+        """One that turns the text around would turn the reason too; with one of no width both names look the same."""
+        self.joined()
+        turned, joiner = ".bridge/PROTOCOL\u202e.md", ".bridge/contracts\u200d.md"
+        sha = commit_files(Git(self.origin), {turned: b"other", joiner: b"other"}, self.folder)
+        self.scan(Mock())
+        row, = changes.warning_rows(self.store, KEY, self.record(), "zh", with_detail=True)
+        files = {file["path"]: file for file in row["files"]}
+        self.assertEqual((files[turned]["label"], files[joiner]["label"]),
+                         (".bridge/PROTOCOL<U+202E>.md", ".bridge/contracts<U+200D>.md"))
+        self.assertIn(" .bridge/PROTOCOL<U+202E>.md ", files[".bridge/PROTOCOL.md"]["name_note"])
+        self.assertIn(" .bridge/PROTOCOL.md ", files[turned]["name_note"])   # control: a plain name as it is
+        self.assertNotIn("label", files[".bridge/PROTOCOL.md"])
+        self.assertFalse({"\u202e", "\u200d"} & set("".join(f.get("label", f["path"]) + f["name_note"] for f in row["files"])))
+        ack(self.store, KEY, sha, [file["path"] for file in row["files"]])   # the path is still the key
+        self.assertEqual(self.record()["approved_sha"], sha)
 
     def test_session_report_leaves_other_groups_out(self):
         entry = self.joined()

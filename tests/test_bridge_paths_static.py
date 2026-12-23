@@ -58,7 +58,7 @@ ALLOWED = {
         "a sentence",
     ("swall/send.py", "literal", 'raise ValueError("发信提交的路径必须全部位于 .bridge/ 下")'):
         "a sentence",
-    ("swall/send.py", "default", "if any(name.lower() == bridgeroot.DEFAULT_ROOT.encode() for name in names):"):
+    ("swall/send.py", "default", "if any(bridgeroot.same_name(name, bridgeroot.DEFAULT_ROOT) for name in names):"):
         "require_new_bridge: the repository has no default group yet, nor a folder a checkout may take for its",
     ("swall/send.py", "default", "top = git.objects(base, bridgeroot.DEFAULT_ROOT)"):
         "require_new_subgroup: another group is made only beside the repository's default group",

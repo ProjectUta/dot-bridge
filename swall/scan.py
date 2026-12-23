@@ -116,7 +116,6 @@ def warnings_since(git, previous, pinned, config, repo, gh_runner, *, include_pe
                    pending_authors=None, accepted=None, subgroups_hidden=False, own_commits=None):
     """subgroups_hidden: the default group's checkout leaves .bridge/groups/ out (bridgeroot.subgroups_hidden), so
     the other groups' folders are not reviewed here. Otherwise their paths pass only by the rules of a real group.
-    The scan keeps it in scan_inputs, which says that the names in the tree at last_sha were checked (new_alarms).
     own_commits: {commit: [paths]} this device pushed to the group (state.own_commits, send.push_own): those paths of
     those commits are its own and do not warn it; another member's same change does."""
     own_commits = own_commits if isinstance(own_commits, dict) else {}
@@ -163,31 +162,6 @@ def warnings_since(git, previous, pinned, config, repo, gh_runner, *, include_pe
         root = bridgeroot.root_of(path, roots_at(sha or pinned))
         return root is not None and allowed(root, sha, path, modes, new_oid)
 
-    def tree_alarms(sha):
-        found = bridgeroot.tree_alarms(git, sha)
-        if bridge and subgroups_hidden:
-            # Inside another real group, which this checkout leaves out: that group's files, not to be shown here.
-            found = {path: entry for path, entry in found.items()
-                     if bridgeroot.root_of(path, roots_at(sha)) in (None, own.root)}
-        return found
-
-    def new_alarms():
-        """Names that a checkout puts into another folder, or in place of another file: the byte-wise path filter
-        does not show them all, and they never pass as letters. One that warned at the last scanned commit and has
-        not changed since does not warn again. All warn when that commit's names were not checked the same way (a
-        first scan, or the first one by a version that checks them)."""
-        checked = bool(old) and previous.get("scan_inputs", {}).get("subgroups_hidden") == subgroups_hidden
-        if checked and old == pinned:
-            return []
-        found = tree_alarms(pinned)
-        if found and checked:
-            try:
-                before = tree_alarms(old)
-            except GitError:
-                before = {}   # the remote's history was replaced and the old commit is gone
-            return [path for path, entry in found.items() if before.get(path) != entry]
-        return list(found)
-
     @cache
     def commit_author(sha):
         if refresh is not None:
@@ -212,7 +186,9 @@ def warnings_since(git, previous, pinned, config, repo, gh_runner, *, include_pe
     if "pending_warnings" not in previous:
         warnings[changes.FIRST_BRIDGE if bridge else changes.FIRST_RUN] = None
     old = previous.get("last_sha")
-    alarms = new_alarms()
+    # Names that a checkout puts into another folder, or in place of another file: the byte-wise path filter does not
+    # show them all, and they never pass as letters.
+    alarms = bridgeroot.new_alarms(git, previous, pinned, own.root, bridge, subgroups_hidden)
     if old and old != pinned:
         touches = {}
         try:
@@ -335,8 +311,15 @@ def ack(store, group, sha, paths=None):
         if ((paths is None and record.get("status_warnings"))
                 or (paths is not None and paths != visible)):
             raise ValueError("告警列表已变化，请重新查看并确认窗口显示的路径")
-        base = record.get("approved_sha") or record.get("warning_base")
         own = bridgeroot.paths(bridgeroot.bridge_root(inputs))
+        if inputs.get("path"):
+            # The list may be from a version that did not check the names, or fewer of them.
+            hidden = bridgeroot.subgroups_hidden(store, group, inputs)
+            if bridgeroot.new_alarms(Git(inputs["path"]), record, sha, own.root, inputs.get("scope") == "bridge",
+                                     hidden).keys() - set(visible):
+                raise ValueError("告警列表已变化，请重新查看并确认窗口显示的路径")
+            inputs.update(bridgeroot.name_check(hidden))
+        base = record.get("approved_sha") or record.get("warning_base")
         if base and own.contracts in visible and inputs.get("path"):
             from .notices import reviewed
             git = Git(inputs["path"])
@@ -786,7 +769,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                     if no_ai:
                         inputs["no_ai"] = True
                     inputs["status_check_version"] = statuscheck.CHECK_VERSION
-                    inputs["subgroups_hidden"] = bridgeroot.subgroups_hidden(store, group, repo)
+                    inputs.update(bridgeroot.name_check(bridgeroot.subgroups_hidden(store, group, repo)))
                     inputs["max_letter_bytes"] = config["max_letter_bytes"]
                     previous = {item["filename"]: item for item in pending if item["repo"] == group}
                     outdated = [item for item in previous.values()
@@ -883,8 +866,9 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                             record["approved_sha"] = live_record.get("approved_sha")
                             if pin == live_record.get("last_sha"):
                                 # User acknowledged warnings at this exact commit while scan ran: keep cleared.
-                                # A name that only this scan warned about was not among them: the next one checks again.
-                                inputs["subgroups_hidden"] = live_record.get("scan_inputs", {}).get("subgroups_hidden")
+                                # The names count as checked as far as the acknowledgement did (ack).
+                                confirmed = live_record.get("scan_inputs", {})
+                                inputs.update((name, confirmed.get(name)) for name in bridgeroot.name_check(False))
                                 record.update(pending_warnings=[], warning_authors={}, warning_commits={},
                                               warning_base=None, first_run=False, warning_changes={},
                                               author_pending={}, author_base=None, status_warnings={})

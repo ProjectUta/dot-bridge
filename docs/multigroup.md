@@ -30,12 +30,14 @@
 
 1. 在侧边栏选「添加群组」，或运行 `main.py add-group <链接或群键> [--branch 分支] [--me 成员名] [--workdir 工作目录] [--dry-run]`。支持 GitHub HTTPS、SSH（`git@github.com:owner/name.git`）和群键。预检查询权限和远端内容，不保存群组或发送请求。
 2. Dot Bridge 核对仓库和推送权限。无法读取时停止。目标分支缺少 `.bridge/PROTOCOL.md` 时返回 `no_bridge`。`.bridge/VERSION` 为单行整数，缺失按 `1` 处理。无法识别版本时只读，提示更新 Dot Bridge。
-3. 确认加入已有桥后，首次扫描把整份桥列为待审，单列成员名单。确认前或处于只读状态时，Dot Bridge 不分析信件、不发信。若没有推送权限，Dot Bridge 会在你确认加入后，在最近一次涉及桥的提交下留言请求写权限。仓库读者可见，发送失败后后台重试。
+3. 确认加入已有桥后，首次扫描把整份桥列为待审，单列成员名单；电脑可能当成同一个的两个名字（如 `PROTOCOL.md` 和 `protocol.md`）也单独列出，请逐个核对。确认前或处于只读状态时，Dot Bridge 不分析信件、不发信。若没有推送权限，Dot Bridge 会在你确认加入后，在最近一次涉及桥的提交下留言请求写权限。仓库读者可见，发送失败后后台重试。
 4. 有写权限但尚未在群时，Dot Bridge 核对账号、协议版本和已审名单。已审提交必须是远端当前提交的祖先或该提交本身，且两者的 `contracts.md` 对象相同。缺少基准或名单有变化时等待审核，下次查询再试。通过后只追加或恢复本人的名单行，登记本机平台，成功后收到 `joined_group` 通知。
 
 ### 创建桥
 
 有推送权限时可用 `main.py create-bridge <群键>` 预览。模板生成 `.bridge/` 下的 `PROTOCOL.md`、`TEMPLATE.md`、`contracts.md`、`README.md`、`VERSION` 和 `inbox/`、`archive/`、`status/` 占位文件，另加群信息 `GROUP.md`（见下节）。初始名单只有创建者。
+
+仓库里已有 `.bridge`，或电脑可能当成 `.bridge` 的名字（如 `.Bridge`）时不能创建。
 
 默认只提交桥内文件。显式选择 `--agents-line` 才在仓库根目录的 `AGENTS.md` 追加协议提示，预览单列该文件全文。确认时重新生成并核对预览哈希，推送成功后用新提交建立已审基准。若本机登记失败，用 `add-group` 加入已建好的桥。
 

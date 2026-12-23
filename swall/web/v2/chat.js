@@ -1281,7 +1281,7 @@
     var total = validFiles.length;
     var firstSegCounts = {};
     var parsed = validFiles.map(function (f) {
-      var dirs = splitWarningPathDirs(f.path);
+      var dirs = splitWarningPathDirs(f.label || f.path);
       var first = dirs.length ? dirs[0] : WARNING_ROOT_GROUP_KEY;
       firstSegCounts[first] = (firstSegCounts[first] || 0) + 1;
       return { file: f, dirs: dirs, first: first };
@@ -1386,7 +1386,7 @@
     var isOpen = Boolean(state.warningFileOpen[openKey]);
 
     var itemEl = document.createElement("div");
-    itemEl.className = "warning-file-item" + (isOpen ? " is-open" : "");
+    itemEl.className = "warning-file-item" + (isOpen ? " is-open" : "") + (f.name_note ? " is-name" : "");
     part(itemEl, "file:" + openKey);
 
     var rowBtn = document.createElement("button");
@@ -1452,6 +1452,14 @@
       }
     });
     itemEl.appendChild(rowBtn);
+
+    // Why it warns when that is its name: the other name a computer may take it for (changes.name_note).
+    if (f.name_note) {
+      var nameEl = document.createElement("div");
+      nameEl.className = "warning-file-summary";
+      nameEl.textContent = f.name_note;
+      itemEl.appendChild(nameEl);
+    }
 
     var fileBy = showCommitters ? window.DotBridgeData.formatCommitters(f.committers, state.me) : null;
     if (fileBy) {
@@ -3658,6 +3666,7 @@
             summary: f.summary || "",
             explain_status: f.explain_status || "",
             committers: f.committers || null,
+            name_note: f.name_note || "",
             member_status_note: f.member_status_note || ""
           };
         })

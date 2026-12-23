@@ -1,6 +1,6 @@
 """从已审快照识别模板。自动和确认发布共用一次性、带租约的推送。"""
-from . import (bridgeadmin, bridgemerge, bridgetemplate as template, changes, groupadmin as admin, groupinfo, history,
-               i18n, notices, send)
+from . import (bridgeadmin, bridgemerge, bridgeroot, bridgetemplate as template, changes, groupadmin as admin,
+               groupinfo, history, i18n, notices, send)
 from .bridgeroot import DEFAULT_ROOT, MINOR_FILES, UPGRADE_FILES, bridge_root, group_roots, paths, root_of
 from .gitio import Git
 from .groups import group_github, group_key, group_label, require_writable
@@ -201,6 +201,45 @@ def _plan(git, root, approved, tip, auto, options, choices, confirming):
     return edits, diffs, report, digest, target
 
 
+def _held(config, repo, store, runner, git, approved, root):
+    """Whether an automatic upgrade cannot go out, as a checkout may take a name in the repository for a file it
+    writes: seen in what is here already, before GitHub and the remote are asked, as every scan comes here. The user is
+    told once for each version and pair of names, when it is this device that could push it; not while the names wait
+    for review, which says it."""
+    record = store.read()["repos"].get(group_key(repo), {})
+    source, target = _files(git, git.objects(approved, root)), template.upgrade_template()
+    written = {f"{root}/{name}" for name in MINOR_FILES if source.get(name) != target[name]}
+    taken = bridgeroot.names_beside(git, record.get("last_sha") or approved, written)
+    if not taken:
+        return False
+    file, name = next(iter(taken.items()))
+    about = dict(version=version(template.PUBLISHED[-1]), file=changes.shown_name(file), name=changes.shown_name(name))
+
+    def told(state):
+        return any(row["key"] == group_key(repo) and row.get("text_key") == "upgrade_name_taken"
+                   and about.items() <= row["params"].items() for row in state.get("notices", []))
+
+    if not record.get("pending_warnings") and not told(store.read()) and _has_push(config, repo, runner, store):
+        with store.edit() as state:
+            if not told(state):
+                params = dict(about, group=group_label(repo, groupinfo.of(state, group_key(repo))))
+                notices.add(store, state, repo, "update", i18n.t("upgrade_name_taken", "zh", **params),
+                            text_key="upgrade_name_taken", params=params)
+    return True
+
+
+def _check_names(git, repo, store, root, candidate):
+    """An upgrade does not go out over a name that a checkout may take for another and that is not confirmed here
+    (bridgeroot.new_alarms)."""
+    key = group_key(repo)
+    record = store.read()["repos"].get(key, {})
+    if record.get("pending_warnings"):   # what waits for review has no name confirmed yet
+        record = {}
+    if bridgeroot.new_alarms(git, record, candidate, root, repo.get("scope") == "bridge",
+                             bridgeroot.subgroups_hidden(store, key, repo)):
+        raise ValueError("远端协议文件或历史已变化，请审核后重新预览")
+
+
 def _published(store, repo, base, sha, target, auto):
     # sha is in state.own_commits (send.push_own): moved on to at once, or seen by the next scan without a warning.
     bridgeadmin.advance_own(store, repo, base, sha)
@@ -232,6 +271,8 @@ def upgrade(path, store, key, *, preview_hash=None, choices=None, gh_runner=None
         if (not row["supported"] or row["classification"] not in eligible
                 or _auto and row["minor"] >= latest["minor"]):
             raise ValueError("该群没有可用的协议升级")
+        if _auto and _held(config, repo, store, gh_runner, git, approved, root):
+            return None
         if not previewing and not _has_push(config, repo, gh_runner, store):
             raise ValueError("需要有写权限的成员升级")
         receipt = bridgeadmin._receipt(store, "upgrade", key)
@@ -251,6 +292,10 @@ def upgrade(path, store, key, *, preview_hash=None, choices=None, gh_runner=None
         allowed = paths(root).minor if _auto else paths(root).upgrade
         if not edits.keys() <= allowed:
             raise ValueError("升级提交只能修改指定协议文件")
+        for file, name in bridgeroot.names_beside(git, tip, edits).items():
+            # Confirmed or not: the upgrade's own file would be the second one of that name.
+            file, name = changes.shown_name(file), changes.shown_name(name)
+            raise ValueError(f"升级要写 {file}，但电脑可能把 {name} 当成同一个名字。请先把后者改名或删除，再重新预览")
         if not _auto:
             if saved is None:
                 write_json(receipt, dict(options=options, preview_hash=digest))
@@ -269,6 +314,7 @@ def upgrade(path, store, key, *, preview_hash=None, choices=None, gh_runner=None
             raise ValueError("合并结果与本群协议相同，无需提交")
         candidate = send._build(git, tip, edits.copy(), f"更新群聊协议到 {target}", store.data)  # i18n: letter
         send._verify(git, tip, candidate, edits, root=root)
+        _check_names(git, repo, store, root, candidate)
         require_writable(repo, store)
         if _baseline(repo, store) != approved:
             raise ValueError("已审基准变化，请重新预览")

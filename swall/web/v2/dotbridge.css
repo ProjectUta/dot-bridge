@@ -3974,6 +3974,14 @@ html[data-theme="dark"] .warning-file-status.is-del {
   line-height: 1.45;
   color: var(--ink-secondary);
 }
+/* A path that warns for its name is there to be compared with another: all of it shows, as does the note under it. */
+.warning-file-item.is-name .warning-file-path {
+  white-space: normal;
+}
+.warning-file-item.is-name .warning-file-path,
+.warning-file-item.is-name .warning-file-summary {
+  overflow-wrap: anywhere;
+}
 .warning-file-committers {
   padding: 0 var(--df-sp-5) var(--df-sp-3) var(--df-sp-px-29);
   font-size: var(--df-fs-sm);

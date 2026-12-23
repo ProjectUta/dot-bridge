@@ -268,8 +268,7 @@ run(async () => {
         self.assertNotIn("buildWarningFileItem(f, wGroup, wSha)", card)
         item = part(script, "function buildWarningFileItem(f, wGroup, wSha, showCommitters) {",
                     "function hasAnyOpenWarningFile(")
-        self.assertIn('    itemEl.appendChild(rowBtn);\n\n'
-                      '    var fileBy = showCommitters ? window.DotBridgeData.formatCommitters(f.committers, state.me) : null;\n'
+        self.assertIn('    var fileBy = showCommitters ? window.DotBridgeData.formatCommitters(f.committers, state.me) : null;\n'
                       '    if (fileBy) {\n'
                       '      var fileByEl = document.createElement("div");\n'
                       '      fileByEl.className = "warning-file-committers";\n'
@@ -278,6 +277,7 @@ run(async () => {
                       '      itemEl.appendChild(fileByEl);\n'
                       '    }\n', item)
         # 写在文件行下面，不用先展开这个文件的 diff。
+        self.assertLess(item.index("itemEl.appendChild(rowBtn);"), item.index("itemEl.appendChild(fileByEl);"))
         self.assertLess(item.index("itemEl.appendChild(fileByEl);"), item.index("if (isOpen) {"))
         sig = part(script, "function computeChatSignature(", "var members = ")
         self.assertIn("committers: w.committers || null", sig)
@@ -288,6 +288,52 @@ run(async () => {
         self.assertGreaterEqual(len(rules), 3)
         for body in rules:
             self.assertNotRegex(body, r"display:\s*none|visibility:\s*hidden")
+
+    def test_chat_change_card_says_under_the_path_why_a_name_warns(self):
+        run_node(self, CHAT_PAGE + r"""
+const files = [{path: ".bridge/protocol.md", status: "A", name_note: "like PROTOCOL.md"},
+               {path: ".bridge/notes.txt", status: "A"}];
+chat.warnings = [{sha: "abc1234", group: "o/g", files}];
+run(async () => {
+  await open();
+  const items = () => document.querySelectorAll(".warning-file-item");
+  const [named, plain] = items();
+  // On a line of its own right under the row, not in the path, and there before the file is opened.
+  assert.deepEqual(named.children.map(c => [c.className, text(c)]).slice(1), [["warning-file-summary", "like PROTOCOL.md"]]);
+  assert.equal(text(named.querySelector(".warning-file-path")), ".bridge/protocol.md");
+  assert.ok(named.classList.contains("is-name"));
+  assert.equal(plain.children.length, 1);
+  assert.ok(!plain.classList.contains("is-name"));
+  // A note that comes with a later scan of the same commit shows without anything else changing.
+  files[1].name_note = "like Notes.txt";
+  await window.DotBridgeV2.refresh(true);
+  await page.settle();
+  assert.equal(text(items()[1].querySelector(".warning-file-summary")), "like Notes.txt");
+  // A path with a character that draws nothing shows by its label, also in the folder heading of a long list; the
+  // path stays the key.
+  const odd = ".bridge/In\u200dbox/a.md", label = ".bridge/In<U+200D>box/a.md";
+  files.push({path: odd, label, status: "A"});
+  await window.DotBridgeV2.refresh(true);
+  await page.settle();
+  assert.equal(text(items()[2].querySelector(".warning-file-path")), label);
+  const asked = [];
+  api.get_change = (group, sha, path) => { asked.push(path); return {diff: null, diff_note: "", detail: "", explain_status: "none"}; };
+  items()[2].querySelector(".warning-file-row").click();
+  await page.settle();
+  assert.deepEqual(asked, [odd]);
+  for (let n = 0; n < 8; n += 1) files.push({path: ".bridge/inbox/" + n + ".md", status: "A"});
+  await window.DotBridgeV2.refresh(true);
+  await page.settle();
+  const headings = document.querySelectorAll(".warning-group-path").map(text);
+  assert.ok(headings.includes(".bridge/In<U+200D>box"), headings.join());
+  assert.ok(headings.includes(".bridge/inbox"));
+});
+""")
+        rules = {" ".join(selector.split()): body for selector, body in
+                 re.findall(r"([^{}]+)\{([^{}]*)\}", read("dotbridge.css")) if "is-name" in selector}
+        self.assertEqual(len(rules), 2)
+        self.assertRegex(next(body for selector, body in rules.items() if "summary" not in selector), r"white-space:\s*normal")
+        self.assertRegex(next(body for selector, body in rules.items() if "summary" in selector), r"overflow-wrap:\s*anywhere")
 
     def test_preview_data_has_committers_in_more_than_one_group(self):
         data = read("mock.js")
