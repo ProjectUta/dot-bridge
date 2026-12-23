@@ -3303,16 +3303,18 @@
   // quiet, which goes into a fold at the end ("quiet for a while (n)"), shut unless opened (saved as
   // group_list_quiet_open). The order does not change under the user: while the pointer is on the list, a menu is
   // open, a group is being renamed or the keyboard is in the list, the rows stay where they were drawn and only their
-  // words change; the new order comes when that ends (settleGroupOrder). Joining or leaving a group shows at once.
+  // words change; the new order comes when that ends (settleGroupOrder). So it is while the pointer or the keyboard
+  // is in the list of groups found below (foundGroups), whose rows would move with this one's height. Joining or
+  // leaving a group shows at once, but for one joined from there: it comes once that is left.
   var GROUP_BANDS = ["active", "muted", "quiet"];
   var groupOrderShown = null;   // [{key, band}] as last drawn
   var pointerInGroups = false;
   var quietChoice = null;       // the fold opened or shut on this page (saved); null: as the snapshot says
   var quietPeek = false;        // opened because the keyboard reached it, not saved
 
-  function groupsByKeyboard() {
+  function keyboardIn(boxEl) {
     var el = document.activeElement;
-    if (typeof document.hasFocus !== "function" || !document.hasFocus() || !groupListEl.contains(el)) return false;
+    if (typeof document.hasFocus !== "function" || !document.hasFocus() || !boxEl.contains(el)) return false;
     try {
       return el.matches(":focus-visible");
     } catch (_err) {
@@ -3321,7 +3323,8 @@
   }
 
   function groupOrderHeld() {
-    return pointerInGroups || Boolean(state.renamingGroup) || currentHolds().indexOf("menu") !== -1 || groupsByKeyboard();
+    return pointerInGroups || Boolean(state.renamingGroup) || currentHolds().indexOf("menu") !== -1 ||
+      keyboardIn(groupListEl) || foundGroups.held();
   }
 
   function settleGroupOrder() {
@@ -3437,8 +3440,13 @@
       markGroupListEnds();
       return;
     }
+    if (groupOrderShown && foundGroups.held()) {
+      groups = (groups || []).filter(function (g) {
+        return g && groupOrderShown.some(function (s) { return s.key === g.group; });
+      });
+    }
     if (!groups || !groups.length) {
-      groupOrderShown = null;
+      groupOrderShown = [];
       clearChildren(groupListEl);
       var empty = document.createElement("div");
       empty.className = "nav-empty";
@@ -5252,6 +5260,7 @@
     fetchApiProviders();
     fetchAppUpdateStatus(true);
     fetchProjectInstructionsPreferences();
+    foundGroups.openIgnored();
     if (instant) {
       showFloatingCard(settingsCardEl, true);
     }
@@ -5938,7 +5947,8 @@
     bridgeGroupNameEl.placeholder = state.addFlow.subgroup && validSubgroupName(name) ? name : "";
   }
 
-  function openAddGroupSheet(instant) {
+  // folded: the list of groups found is folded, to have the result of a check in view (showFoundCheck).
+  function openAddGroupSheet(instant, folded) {
     state.addFlow = {
       open: true,
       step: "check",
@@ -5967,6 +5977,7 @@
     setBoxMessage(bridgePreviewErrorEl, "");
     setBoxMessage(bridgePushProgressEl, "");
     renderAddGroupCheckResult(null);
+    foundGroups.openPanel(Boolean(folded));
     showDrawerSheet(addGroupSheetEl, Boolean(instant));
     requestAnimationFrame(function () {
       focusWithoutScroll(addGroupLinkEl);
@@ -5993,16 +6004,60 @@
     window.DotBridgeData.addGroupCheck(link, branchEl.value.trim() || null, cloneEl.value.trim() || null).then(function (res) {
       state.addFlow.busy = false;
       sayText(addGroupCheckBtnEl, "groupadmin.check_btn");
-      state.addFlow.checkResult = res || { ok: false, error: "", fallbackKey: "groupadmin.check_no_response" };
-      // Nothing is filled in for the user: a new check empties the fields, and what was found on this device is
-      // listed under them, shown with the result, so it appears together with the field and nothing moves later.
-      addGroupWorkdirField.set("");
-      bridgeWorkdirField.set("");
-      showAddGroupWorkdirFound(res);
-      if (res && res.branch) branchEl.value = res.branch;
-      renderAddGroupCheckResult(state.addFlow.checkResult);
+      showAddGroupCheck(res);
     });
   }
+
+  function showAddGroupCheck(res) {
+    state.addFlow.checkResult = res || { ok: false, error: "", fallbackKey: "groupadmin.check_no_response" };
+    // Nothing is filled in for the user: a new check empties the fields, and what was found on this device is
+    // listed under them, shown with the result, so it appears together with the field and nothing moves later.
+    addGroupWorkdirField.set("");
+    bridgeWorkdirField.set("");
+    showAddGroupWorkdirFound(res);
+    if (res && res.branch) branchEl.value = res.branch;
+    renderAddGroupCheckResult(state.addFlow.checkResult);
+  }
+
+  // The groups found on this device (discovered.js), under the group list and at the top of the add panel. One that
+  // is not joined with one click is shown as a check of its repository in the panel is, unless the user is doing
+  // something else by now.
+  function foundPanelOpen() {
+    return addGroupSheetEl.classList.contains("is-open") && state.addFlow.step === "check" && !state.addFlow.busy;
+  }
+
+  function showFoundCheck(item, res, inPanel) {
+    if (inPanel ? !foundPanelOpen() : sidebarBusy()) {
+      showToast(T("shell.found_needs_look", { name: window.DotBridgeDiscovered.nameOf(item) }));
+      return false;
+    }
+    if (!inPanel) openAddGroupSheet(false, true);
+    setBoxMessage(addLinkErrorEl, "");
+    addGroupLinkEl.value = state.addFlow.link = item.github;
+    branchEl.value = cloneEl.value = "";
+    showAddGroupCheck(res);
+    return true;
+  }
+
+  var foundGroups = window.DotBridgeDiscovered.create({
+    sidebar: document.getElementById("found-groups"),
+    panel: document.getElementById("add-found-groups"),
+    ignored: document.getElementById("setting-found-ignored"),
+    sheet: addGroupSheetEl,
+    drawRows: drawRows,
+    keepWidth: keepWidth,
+    byKeyboard: keyboardIn,
+    changed: function () { refresh(); },
+    left: function () {
+      if (state.data && !state.renamingGroup) renderGroups(state.data.groups);
+    },
+    fail: function (key, res, inPanel) {
+      var words = function () { return res ? joinError(res, key) : T(key); };
+      if (inPanel && foundPanelOpen()) sayBox(addJoinErrorEl, words);
+      else showToast(words());
+    },
+    look: showFoundCheck
+  });
 
   // The same folders under the field of joining and the one of creating a bridge (a check that finds no bridge).
   function showAddGroupWorkdirFound(res) {
@@ -6050,7 +6105,7 @@
     renderAddGroupSheet();
 
     window.DotBridgeData.addGroup(link, workdir, true, flow.checkResult.branch, flow.checkResult.status,
-      flow.checkResult.path || cloneEl.value.trim() || null).then(function (res) {
+      flow.checkResult.path || cloneEl.value.trim() || null, flow.checkResult.group || null).then(function (res) {
       flow.busy = false;
       setBoxMessage(addJoinProgressEl, "");
       if (!res || res.ok === false) {
@@ -11598,6 +11653,7 @@
         // A full snapshot is already in the new language; after a partial one, fetch everything once more.
         if (groups) refresh(); else fullRefreshDue = false;
       }
+      if (!focusOnly) foundGroups.take(data.discovered);
       if (REMIND_MODES.indexOf(data.reminder_mode) !== -1) {
         state.reminderMode = data.reminder_mode;
       }
@@ -12725,9 +12781,10 @@
   }, { passive: true });
   window.addEventListener("resize", markGroupListEnds);
   groupListEl.addEventListener("mouseenter", function () { pointerInGroups = true; });
-  groupListEl.addEventListener("mouseleave", function () {
+  groupListEl.addEventListener("mouseleave", function (ev) {
     pointerInGroups = false;
-    settleGroupOrder();
+    // Straight into the list of groups found, right below: that one holds the order from now on.
+    if (!document.getElementById("found-groups").contains(ev.relatedTarget)) settleGroupOrder();
   });
   groupListEl.addEventListener("focusout", function () { setTimeout(settleGroupOrder, 0); });
 

@@ -403,6 +403,9 @@ class Api(ClientApi):
     client_preferences = _read(ClientApi.client_preferences)
     client_set_preferences = _persist(ClientApi.client_set_preferences)
     client_add_group_check = _read(ClientApi.client_add_group_check)
+    client_discovered = _read(ClientApi.client_discovered)
+    # Not kept waiting by a join that runs: the settings have a lock of their own.
+    client_discovery_ignore = _read(ClientApi.client_discovery_ignore)
     client_write_request = _write(ClientApi.client_write_request)
     client_add_group = _write(ClientApi.client_add_group)
     client_notices = _read(ClientApi.client_notices)

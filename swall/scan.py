@@ -666,7 +666,7 @@ def _end_record(lock, failures):
 
 def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.explain_change,
          status_analyzer=statuscheck.check_status, launch=launch_ui, sleep=time.sleep, gh_runner=None, config_path=None):
-    from . import bridgeupgrade, groupadmin, notices
+    from . import bridgeupgrade, discovery, groupadmin, notices
     group_config = config_path or locations.config_path(locations.root_of_data(store.data))
     no_ai = backends.selection(config, store.data)[0] == "none"
     budget = config["max_analyses_per_scan"]
@@ -770,6 +770,8 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                         # Nothing new on the remote: what was reviewed meanwhile (a warning acknowledged), or a group
                         # info this version has not read yet.
                         groupinfo.refresh(store, group, repo, git, state=state)
+                        if group not in state.get("repo_groups", {}):   # checked by a version that did not note them
+                            discovery.note(store, group, git, checked_sha(record), state)
                         if not analysis_allowed(repo, record):
                             continue
                         change_budget = _analyze_changes(store, group, record, config, change_budget,
@@ -1061,6 +1063,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                     record["checked_sha"] = pin
                     record["checked_status"] = checked_status
                     groupinfo.refresh(store, group, repo, git)   # GROUP.md at the commit reviewed now
+                    discovery.note(store, group, git, pin, state)   # the repository's other groups, to be joined
                     _resolve_authors(config, repo, store, record, gh_runner, lock.refresh)
                     if not allowed:
                         continue
@@ -1134,6 +1137,11 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                     store.log(f"群组查询失败：{error}", repo["key"])  # i18n: log
                 except TimeoutError as log_error:
                     failures.append(f"{repo['key']}：群组查询失败：{error}；日志写入失败：{log_error}")
+    if not _quitting():
+        try:
+            discovery.daily(config, store, locations.root_of_config(group_config))
+        except (OSError, ValueError):
+            pass   # only a list of what could be joined; the next scan looks again
     return failures
 
 

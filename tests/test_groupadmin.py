@@ -290,7 +290,7 @@ class GroupAdminTests(GroupAdminFixture):
         expected = dict(ok=False, status="no_bridge", key=KEY, github=KEY, branch="main", can_create=True,
                         error="该仓库还没有桥", path=str(admin.clone_path(self.store, KEY)), reuse=False,
                         code="no_bridge", exposure="unknown")
-        self.assertEqual(api.client_add_group_check(KEY), dict(expected, workdir_candidates=[]))
+        self.assertEqual(api.client_add_group_check(KEY), dict(expected, workdir_candidates=[], one_click=False))
         self.assertEqual(api.client_add_group(KEY, confirm=True), expected)
         self.push = False
         self.assertFalse(api.client_add_group_check(KEY)["can_create"])

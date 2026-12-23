@@ -410,8 +410,10 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 预检不替用户选工作目录：结果不带 `workdir`，带了也是 null。状态不是“已添加”时（含下面的 `no_bridge`），结果另带 `workdir_candidates`：在本机找到的该仓库的克隆，最多 5 个，按找到的先后排列，每项为 `{"path": 绝对路径, "source": 来源}`。`source` 是 `default`（默认工作文件夹本身、它下一层的文件夹和它的 `owner/name` 子目录）、`claude`（用户主目录下 `.claude.json` 里 `projects` 的键名，即 Claude Code 打开过的文件夹；只取键名，文件的其他内容不读、不存、不记日志）或 `sibling`（别的群工作目录的同级文件夹）。只看这三处，不往更深找。认定方法：直接读文件夹里 `.git`（目录，或写着 `gitdir:` 的文件；链接工作树按 `commondir` 找共用目录）所指的 Git 配置文件，取 `[remote "origin"]` 的 `url`（不跟 `include`），像加群时解析链接那样得出 `owner/name`，与群的键比较（不分大小写）。找的时候不起 Git 进程，也不联网：跳过链接和连接点（默认工作文件夹本身除外；云盘的文件夹不算链接，照常看）；读之前先看属性，内容不在本机、一读就要从云端取回的文件夹和文件（Windows 的脱机、打开时取回、读取时取回属性，macOS 的 dataless）跳过；Windows 上共享文件夹和网络驱动器里 Claude Code 打开过的文件夹不看；macOS 上桌面、文稿、下载、资源库等受系统保护的文件夹和其他卷，只在默认工作文件夹或某个群的工作目录也在里面时才看，Claude Code 打开过的文件夹路径上有链接时不看。关联时一定被拒的不列：用户主目录、磁盘根目录、与 Dot Bridge 的安装目录（其中的 `work` 文件夹除外）或数据目录重叠的、与这次加入要用的克隆目录 `path` 重叠的、与别的群的目录重叠的。检查的条目（目录项、项目名、文件夹；项目名与它的文件夹只记一次，从最后一个往前看）约 4000 个、耗时约 1 秒封顶，到了就只列已找到的。页面把它们列在工作目录栏下，点“用这个”只把路径填进栏，不加群。确认时将用户最终选择传给 `client_add_group`，传 null 表示不关联。根据 GitHub 返回的仓库键、推送权限、桥版本和成员名单做只读预检。成功时 `status` 为“将加入”“只读加入”或“已添加”。只读时 `reason` 说明原因。缺少 `.bridge/PROTOCOL.md` 时返回下例，`code` 与 `status` 都是 `no_bridge`，仅当 `can_create == true` 时显示建桥入口。
 
 ```json
-{"args":["example-org/team-chat"],"result":{"ok":false,"status":"no_bridge","code":"no_bridge","path":"/demo/clone","reuse":false,"key":"example-org/team-chat","branch":"main","can_create":true,"error":"该仓库还没有桥","exposure":"private","workdir_candidates":[{"path":"D:\\Projects\\team-chat","source":"default"}]}}
+{"args":["example-org/team-chat"],"result":{"ok":false,"status":"no_bridge","code":"no_bridge","path":"/demo/clone","reuse":false,"key":"example-org/team-chat","branch":"main","can_create":true,"error":"该仓库还没有桥","exposure":"private","workdir_candidates":[{"path":"D:\\Projects\\team-chat","source":"default"}],"one_click":false}}
 ```
+
+预检只要没有出错，结果都带布尔值 `one_click`：有写权限、有桥、本版支持它的协议、仓库确知是私有，四条都成立时才为 true（`code` 为 `groups` 时说的是默认群）。在本机发现的群据此决定点一下就加入，还是先给用户看检查结果（见 `client_discovered`）。
 
 预检、加入（含 `no_bridge` 和已添加）的结果都带 `exposure`，是同一次向 GitHub 查询得出的仓库可见性：`public`（公开仓库，信件、成员名单和状态全世界都能看到）、`internal`（企业内所有成员都能读）、`private` 或 `unknown`（GitHub 的回应里没有 `visibility` 也没有 `private`，或者值不认识）。判定只在 `swall/repoinfo.py` 的 `repo_exposure` 一处：有 `visibility` 时只看它，没有时 `private` 为 false 算公开、为 true 算私有。页面在结果头部为 `public` 和 `internal` 各写一行，`unknown` 不写、不拦。命令行 `add-group` 的 JSON 这时另带 `exposure_note`，是同一句话。预检不写任何文件；已添加的群，每次查询的结果按仓库记在本机 `state.json` 的 `repo_info`，加入或建桥成功时记下当时的结果作为基准。
 
@@ -465,6 +467,29 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 ```json
 {"args":["example-org/team-chat"],"result":{"ok":true,"group":"example-org/team-chat","candidates":[{"path":"E:\\Archive\\team-chat","source":"claude"}],"session_hooks":true,"running_hooks":false}}
+```
+
+### `client_discovered(refresh=false)`
+
+在本机发现、还没加入的群（`swall/discovery.py`），侧边栏群列表与“＋ 添加”之间那一行、“添加”面板最上面用的是同一张表，`drawer_data` 的 `discovered` 与它相同（没有 `ok`）。两个来源：
+
+- 本机文件夹里的克隆：找法同 `client_add_group_check` 的 `workdir_candidates`，只是不限仓库，也不看默认工作文件夹的 `owner/name` 子目录。origin 在 GitHub 上、`.bridge/PROTOCOL.md` 是普通文件的列为默认群，`.bridge/groups/` 下名字合规且有 `PROTOCOL.md` 的各列一个；有 `.bridge/DEVICES` 的仓库整个跳过。只看名字，读的文件只有 Git 配置和 `.git/HEAD`（取分支名），不打开信件、状态文件和 `GROUP.md`，不起进程，不联网。每天第一次扫描时找一次，`refresh` 为 true 时（“添加”面板打开时）马上再找一次，至多约一秒。结果记在 `state.json` 的 `discovered`；这一次没找完时（到了时间或条目上限，或者另一次查找正在读 `.claude.json`），上次找到的都留着，只更新和添上这次找到的。
+- 已加入的群所在仓库里的其他群：每次扫描完一个群，从刚检查过的提交列出，记在 `state.json` 的 `repo_groups`。
+
+每次返回前都去掉已加入的和用户忽略的，所以退出一个群、撤销忽略以后它又会列出。`items` 最多 20 项，还有别的时 `more` 为 true。每项为 `{key, github, subgroup, branch, folder}`：`subgroup` 为 null 表示默认群；`folder` 是找到它的文件夹，为 null 表示来自已加入的仓库；`branch` 是那份克隆当前所在的分支（读不到时为 null）或已加入的群所用的分支。`ignored` 是用户忽略的群，按名字排，每项为 `{key, github, subgroup}`，设置里据此撤销。这些都只是提示：加入照旧走 `client_add_group_check` 和 `client_add_group`，从 GitHub 拉取，首次审核整个群目录，审完前不分析、不发信。
+
+页面点“加入”时先预检，只看结果的 `one_click`：为 true 直接加入，不选工作目录；否则打开“添加”面板，停在检查结果。来自文件夹的先按仓库的默认分支查，那里没有这个群时才按 `branch` 查（与默认分支相同就不再查）。
+
+```json
+{"args":[true],"result":{"ok":true,"items":[{"key":"example-org/team-chat/side-proj","github":"example-org/team-chat","subgroup":"side-proj","branch":"main","folder":null},{"key":"example-org/library","github":"example-org/library","subgroup":null,"branch":"main","folder":"D:\\Projects\\library"}],"more":false,"ignored":[{"key":"example-org/old-notes","github":"example-org/old-notes","subgroup":null}]}}
+```
+
+### `client_discovery_ignore(item, on=true)`
+
+`item` 是 `client_discovered` 里一项的 `key`。`on` 为 true 时以后不再列出它，为 false 时撤销。只改本机设置 `discovery_ignored`，不占写锁；用链接照样能加入，加入后这条忽略随之去掉。
+
+```json
+{"args":["example-org/library",true],"result":{"ok":true,"item":"example-org/library","ignored":true}}
 ```
 
 ### `client_leave_group_preview(key)`
@@ -571,6 +596,8 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 `label` 是群的显示名，只在 `groups.group_label` 一处算：本机改过的名字（`set_group_label`）优先，其次是本群已审的 `GROUP.md` 里的名字，都没有时是仓库名。`group_name` 是不算本机改名的那个名字（`GROUP.md` 的或仓库名），本机改过时另带 `renamed: true`。本群已审的 `GROUP.md` 合规时带 `info`：`{name, purpose, project}`，`purpose` 是线上值“开发”“闲聊”“其他”之一（显示时经 `DotBridgeI18n.wire("group_purpose", …)`），`project` 可为空串，只用来显示；没审过或不合规时没有 `info`。
 
 每个群含布尔字段 `awaiting_write`（只读且已发送加入请求），以及 `exposure`（本机最近一次查到的仓库可见性，取值同 `client_add_group_check`，还没查过时为 `unknown`，不联网；`public` 时群名那一行末尾一直带“公开”标签）。关联了工作目录的群另带 `workdir`（本机的绝对路径，见 `client_link_workdir`），没关联时没有这个字段。待审信件也带有发信人的 `departed`。
+
+`discovered` 是在本机发现、还没加入的群，见 `client_discovered`。
 
 `hotkey` 是设置里的全局快捷键（空串表示关闭）。`hotkey_ready` 表示它此刻能用：由 Windows 的托盘注册，程序运行时都能用，与登录时启不启动无关；托盘不在（它崩了）时、这个组合键被别的程序占着没注册上时（托盘写进 tray.json 后可见页面随即收到刷新通知）、以及 macOS 上为 false，页面底栏这时不显示快捷键提示，边缘呼出条的提示只写点击。
 

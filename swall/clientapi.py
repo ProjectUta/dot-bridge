@@ -12,7 +12,7 @@ import sys
 import time
 
 from . import apibackends, credstore, device_mail, devices, updates
-from . import device_files, device_project, groupinfo, hooks, locations, projects
+from . import device_files, device_project, discovery, groupinfo, hooks, locations, projects
 from .setupapi import SETUP_STEPS, SetupApi
 from .bridgeroot import bridge_root, paths
 from .groups import analysis_allowed, group_github, group_key, group_label, require_writable
@@ -45,7 +45,8 @@ CLIENT_METHODS = SETUP_METHODS + ("open_setup_wizard", "client_setup_health", "c
                   "client_add_group_check", "client_add_group", "client_write_request", "client_leave_group_preview", "client_leave_group_confirm",
                   "client_notices", "client_notice_history", "client_mark_notices_read", "client_mark_notices_unread",
                   "client_pending_invites",
-                  "client_groups", "client_letters", "client_body", "client_search_messages", "client_status", "client_theme",
+                  "client_groups", "client_discovered", "client_discovery_ignore",
+                  "client_letters", "client_body", "client_search_messages", "client_status", "client_theme",
                   "set_theme", "set_tray_enabled", "client_uninstall", "set_close_action", "set_hotkey", "set_remarks",
                   "set_reminder_mode", "set_group_label", "client_unlink_workdir",
                   "client_choose_workdir", "client_workdir_candidates", "client_scan_now",
@@ -630,6 +631,7 @@ class ClientApi(SetupApi):
         hotkey = prefs.value(settings, "hotkey")
         return dict(ok=True, groups=groups, pending=warnings + pending, starred=starred,
                     group_list_quiet_open=prefs.value(settings, "group_list_quiet_open"),
+                    discovered=discovery.view(self._config, state, settings),
                     reminder_mode=backends.reminder_setting(settings)[0],
                     hotkey=hotkey, hotkey_ready=self._hotkey_ready(hotkey),
                     status=self.client_status(), theme=self.client_theme(), language=i18n.effective(settings),
@@ -669,13 +671,14 @@ class ClientApi(SetupApi):
         workdir_candidates lists the clones of the repository found on this computer (workdirs.candidates), not the
         clone folder the join would use (result["path"], clone_dir or Dot Bridge's own). group: another group of
         the repository (its folder name); without it, a repository with more than one group answers with the list
-        of them (code "groups", groupadmin.add_group)."""
+        of them (code "groups", groupadmin.add_group). one_click: a group found on this device may be joined without
+        showing this result first (discovery.one_click)."""
         from .groupadmin import add_group
         result = add_group(self._group_config_path(), self._store, link, branch=branch, dry_run=True,
                            clone_dir=clone_dir, lang=self._lang(), group=group)
         if result.get("github") and result.get("code") not in ("already_added", "groups"):
             result["workdir_candidates"] = self._workdir_candidates(result["github"], clone=result.get("path"))
-        return result
+        return dict(result, one_click=discovery.one_click(result))
 
     def _workdir_candidates(self, github, current=None, clone=None):
         """The groups as the sidebar shows them (_reload_groups follows each change the window makes)."""
@@ -708,6 +711,27 @@ class ClientApi(SetupApi):
         if result["ok"]:
             self._reload_groups()
         return result
+
+    def client_discovered(self, refresh=False):
+        """The groups found on this device that are not added, as drawer_data has them (discovery.view). refresh:
+        looks in the folders of this device first (about a second at most)."""
+        if type(refresh) is not bool:
+            raise ValueError(i18n.t("arg_invalid", self._lang()))
+        if refresh:
+            try:
+                discovery.look(self._config, self._store, locations.root_of_config(self._group_config_path()))
+            except OSError:
+                pass   # state.json is held elsewhere: what was found before is still an answer
+        return dict(ok=True, **discovery.view(self._config, self._store.read(), self._read_settings()))
+
+    def client_discovery_ignore(self, item, on=True):
+        """item: the key of a found group (owner/name, or owner/name/<folder name>), no longer listed, or listed
+        again with on=False. Nothing but this device's settings changes."""
+        if not isinstance(item, str) or type(on) is not bool:
+            raise ValueError(i18n.t("arg_invalid", self._lang()))
+        key = discovery.ignore(self._store.data, item, on)
+        self._refresh(drawer_only=True, groups=[], kinds=["discovered"])
+        return dict(ok=True, item=key, ignored=on)
 
     def client_leave_group_preview(self, key):
         from .groupadmin import leave_group

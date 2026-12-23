@@ -25,6 +25,7 @@
   <script src="handoff_dialog.js" defer></script>
   <script src="group_tags.js" defer></script>
   <script src="workdir_field.js" defer></script>
+  <script src="discovered.js" defer></script>
   <script src="drawer.js" defer></script>
 </head>
 <body>
@@ -78,7 +79,14 @@
           <span data-i18n="shell.groups_title">项目和群组</span>
         </div>
         <div class="nav-list" id="group-nav-list"></div>
-        <!-- What is found on this computer goes here later: under the list, outside its scrolling, above the add button. -->
+        <!-- Under the list, outside its scrolling, above the add button (discovered.js). -->
+        <div class="found-groups is-hidden-el" id="found-groups">
+          <button class="nav-item found-groups-toggle" id="found-groups-toggle" type="button" aria-expanded="false" aria-controls="found-groups-list">
+            <span class="nav-item-label" id="found-groups-label" data-i18n-js></span>
+            <span class="group-quiet-chevron" aria-hidden="true">›</span>
+          </button>
+          <div class="found-groups-list is-hidden-el" id="found-groups-list"></div>
+        </div>
         <button class="nav-add-btn" id="open-add-group-btn" type="button">
           <span class="nav-add-plus" aria-hidden="true">+</span>
           <span data-i18n="shell.add_group_btn">添加</span>
@@ -175,6 +183,13 @@
       <div class="sheet-body" id="add-group-body">
         <!-- 第一步：输入链接并检查 -->
         <div class="sheet-step" id="add-step-check">
+          <div class="found-groups is-hidden-el" id="add-found-groups">
+            <button class="nav-item found-groups-toggle" id="add-found-groups-toggle" type="button" aria-expanded="true" aria-controls="add-found-groups-list">
+              <span class="nav-item-label" id="add-found-groups-label" data-i18n-js></span>
+              <span class="group-quiet-chevron" aria-hidden="true">›</span>
+            </button>
+            <div class="found-groups-list" id="add-found-groups-list"></div>
+          </div>
           <div class="sheet-field">
             <label class="setting-label" for="add-group-link" data-i18n="groupadmin.link_label">GitHub 链接或 owner/repo</label>
             <div class="sheet-input-row">
@@ -610,6 +625,10 @@
             <ul class="setting-proj-rules-files" id="setting-proj-rules-files"></ul>
           </div>
           <div class="setting-sub setting-proj-rules-empty is-hidden-el" id="setting-proj-rules-empty"></div>
+        </div>
+        <div class="setting-field is-hidden-el" id="setting-found-ignored" role="group" aria-labelledby="setting-found-ignored-label">
+          <span class="setting-label" id="setting-found-ignored-label" data-i18n="shell.settings_found_ignored_label">忽略的群（在本机发现的）</span>
+          <div class="found-groups-list" id="setting-found-ignored-list"></div>
         </div>
         <div class="setting-update-box" id="setting-update-box">
           <div class="setting-update-head">

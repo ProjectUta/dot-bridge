@@ -195,6 +195,21 @@ def group_roots(git, sha):
     return _subgroups(git, sha, bridge)[0].union(default)
 
 
+def folder_roots(folder, kind, names):
+    """The roots of the groups in a work tree on this disk (folder), as group_roots tells them at a commit, from the
+    names there alone: nothing is opened. kind(path): "file" or "folder" for a plain one, None when there is nothing,
+    anything else for what is neither (a link); names(path): the names of the plain folders right in a folder. Only
+    a hint (swall.discovery): joining asks the remote again."""
+    bridge = folder / DEFAULT_ROOT
+    if kind(bridge) != "folder" or kind(bridge / "DEVICES") is not None:
+        return []
+    roots = [DEFAULT_ROOT] if kind(folder / paths(DEFAULT_ROOT).protocol) == "file" else []
+    if kind(folder / GROUPS) == "folder":
+        roots += [root for root in (f"{GROUPS}/{name}" for name in names(folder / GROUPS) if NAME.fullmatch(name))
+                  if kind(folder / paths(root).protocol) == "file"]
+    return roots
+
+
 def tree_alarms(git, sha):
     """{path: (mode, object ID)} at sha of the names that warn and never pass as letters, listing a few directories
     level by level.
