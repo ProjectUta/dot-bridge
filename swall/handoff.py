@@ -435,10 +435,12 @@ def targets(config, data, *, available=None, settings=None, lang=None, devices=F
     """The one view of where a handoff can go, for every page and dialog (TargetView).
 
     options: the AI tools detected on this device, then "file" and "clipboard". default: the saved choice when this
-    device still has it. default_missing: a saved choice this device no longer has; it is never replaced by another
-    one, the dialog then preselects nothing and says so. suggested: preselected when nothing is saved, after the
-    analysis backend. The Antigravity app's option has "project" when config.json names one: a group letter opens
-    there, not in a working folder, and the dialog says so (device messages never pass it: devices). cards: a device
+    device still has it; a letter or a device message goes straight there at one press. None: each press opens the
+    dialog ("Ask each time"). default_missing: a saved choice this device no longer has; it is never replaced by
+    another one, the dialog then preselects nothing and says so. suggested: only what the dialog preselects when
+    nothing is saved, after the analysis backend; nothing goes there unasked. The Antigravity app's option has
+    "project" when config.json names one: a group letter opens there, not in a working folder, and the dialog says so
+    (device messages never pass it: devices). cards: a device
     card's dialog also lists each API that is set up, last, as kind "api": it is sent the handoff file (to "host") and
     answers with advice; it opens nothing and checks nothing out. It is never saved or suggested as a default. modes:
     "new" and, for RUNNING, "running" (a session already open in the working folder; never for device messages)."""
@@ -468,7 +470,7 @@ def targets(config, data, *, available=None, settings=None, lang=None, devices=F
 
 
 def save_default(config, data, target, *, available=None):
-    """The only writer of the saved target. None removes it: the dialog goes back to suggesting one."""
+    """The only writer of the saved target. None removes it ("Ask each time"): the dialog asks again, suggesting one."""
     if target is not None:
         if available is None:
             available = available_targets(config)

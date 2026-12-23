@@ -2295,8 +2295,9 @@
       lastSidebarSig: "",
       scrollToLatest: false,
       undoTicker: null,
-      // Messages marked as read here while their conversation is shown: id -> {handoff: the words their handoff
-      // button had then, or null}. Their button row stays as it was until another conversation is shown.
+      // Messages marked as read (or handed off, which may do that) here while their conversation is shown: id ->
+      // {handoff: whether they had a handoff button}. Their button row stays as it was until another conversation
+      // is shown.
       markedHere: new Map()
     };
 
@@ -2425,6 +2426,7 @@
       // A late response must not revive a dialog, even after switching back to this peer.
       st.actionSerial += 1;
       st.refreshSerial += 1;
+      window.DotBridgeHandoff.leave();
       closeProjectMenu();
       closeFileMenu();
       hideDropOverlay();
@@ -3218,6 +3220,7 @@
       var feed = host.chatFeedEl;
       var savedScroll = feed.scrollTop;
       var wasAtBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 40;
+      var refocusHandoff = window.DotBridgeHandoff.keepFocus();
       clearChildren(feed);
 
       if (statusKind !== "active") {
@@ -3260,6 +3263,7 @@
       } else {
         feed.scrollTop = savedScroll;
       }
+      refocusHandoff();
       if (typeof host.onUpdateJumpLatest === "function") host.onUpdateJumpLatest();
     }
 
@@ -4043,7 +4047,7 @@
     function undoButton(msg) {
       var btn = el("button", "btn-soft");
       btn.setAttribute("data-device-undo-until", String(msg.undo_until));
-      keepWidth(btn, [DotBridgeI18n.T("chat.read_undo", { n: 10 })]);
+      keepWidth(btn, readSlotLabels());
       btn.textContent = DotBridgeI18n.T("chat.read_undo", { n: undoLeft(msg) });
       btn.addEventListener("click", function (ev) {
         ev.stopPropagation();
@@ -4073,12 +4077,19 @@
       return cancel;
     }
 
+    // One width for that button, its countdown and the grey button after it, as on a letter (chat.js): next to the
+    // handoff's button in a narrow window the countdown would go to a line of its own, and all below move down.
+    function readSlotLabels() {
+      return [t("mark_read_btn"), DotBridgeI18n.T("chat.read_undo", { n: 10 })];
+    }
+
     // What stands where "Mark as read" is on a message from the peer: that button while no receipt is queued; the
     // receipt's countdown, Cancel or Discard while one is. Else (read, or its receipt about to go out) nothing, or,
     // marked as read here (st.markedHere), that button grey in its place.
     function readSlot(msg) {
       if (!msg.read && !msg.receipt) {
         var readBtn = el("button", "btn-soft", t("mark_read_btn"));
+        keepWidth(readBtn, readSlotLabels());
         readBtn.addEventListener("click", function (ev) {
           ev.stopPropagation();
           if (!readBtn.disabled) promptMarkRead(msg, readBtn);
@@ -4088,6 +4099,7 @@
       var action = msg.read ? null : undoOn(msg) ? undoButton(msg) : receiptAction(msg);
       if (action || !st.markedHere.has(msg.id)) return action;
       var done = el("button", "btn-soft", t("mark_read_btn"));
+      keepWidth(done, readSlotLabels());
       done.disabled = true;
       return done;
     }
@@ -4267,18 +4279,17 @@
         var hasActs = false;
 
         // Marked as read here, its row stays as it was until another conversation is shown: a handoff it no longer
-        // offers (it is marked as read) grey in its place, and the countdown where "Mark as read" was pressed.
-        // Nothing below moves, and it is taken back where it was done.
+        // offers (it is marked as read) grey in its place, and the countdown where "Mark as read" is. Nothing below
+        // moves, and it is taken back where it was done. Handed off before, it can go again, read or not.
         var kept = st.markedHere.get(msg.id);
         if (msg.handoff_ready || (kept && kept.handoff)) {
-          var softHandoff = el("button", "btn-soft",
-            t(!msg.handoff_ready ? kept.handoff : msg.read ? "handoff_again" : "handoff_btn"));
-          softHandoff.disabled = !msg.handoff_ready;
-          softHandoff.addEventListener("click", function (ev) {
-            ev.stopPropagation();
-            if (!softHandoff.disabled) openHandoffModal(msg, softHandoff);
-          });
-          acts.appendChild(softHandoff);
+          acts.appendChild(window.DotBridgeHandoff.splitButton({
+            key: "device/" + msg.id,
+            again: Boolean(msg.handoff_ready && (msg.read || msg.receipt)),
+            disabled: !msg.handoff_ready,
+            onGo: function (choose) { handOffMessage(msg, choose); },
+            onError: function (text) { toast(text); }
+          }));
           hasActs = true;
         }
 
@@ -4322,7 +4333,7 @@
       var ticket = ++st.actionSerial;
       var values = { id: msg.id };
       // What its row has now, kept once it is marked as read (buildMessageCard).
-      var kept = { handoff: !msg.card && msg.handoff_ready ? "handoff_btn" : null };
+      var kept = { handoff: Boolean(!msg.card && msg.handoff_ready) };
       btn.disabled = true;
       window.DotBridgeData.devicesPreview("read", values).then(function (preview) {
         btn.disabled = false;
@@ -5234,28 +5245,70 @@
       if (textarea) textarea.focus();
     }
 
-    function openHandoffModal(msg, btn) {
-      if (msg.from !== st.activePeerId || modalHost.isOpen()) return;
-      var ticket = ++st.actionSerial;
+    // Hands a message off by the rule of a letter's button (DotBridgeHandoff.open): straight to the default the button
+    // names while its folder is there, otherwise, when that fails (with the reason) and with choose, in the dialog.
+    // On its way to the default it goes on whatever is done here meanwhile (another conversation, another message's
+    // button); only a dialog that just asks is not opened any more then (ticket).
+    function handOffMessage(msg, choose) {
       var Handoff = window.DotBridgeHandoff;
-      btn.disabled = true;
+      var said = choose ? null : Handoff.defaultTarget();
+      var key = "device/" + msg.id;
+      if (msg.from !== st.activePeerId || modalHost.isOpen() || !Handoff.begin(key, said)) return;
+      var ticket = ++st.actionSerial;
+      var visit = Handoff.visit();
+
+      function handedOff(label, res) {
+        // Got by an AI it is marked as read: the row stays as it is, with the countdown in it.
+        st.markedHere.set(msg.id, { handoff: true });
+        toast(Handoff.outcomeText(Object.assign({ target: { label: label } }, res)), 4000);
+        refresh();
+      }
+
+      function refusal(res) {
+        return res && res.outcome ? Handoff.outcomeText(res) : ((res && res.error) || t("op_failed"));
+      }
+
       fetchHandoffTargets().then(function (view) {
-        if (ticket !== st.actionSerial) {
-          btn.disabled = false;
+        if (!said && ticket !== st.actionSerial) {
+          Handoff.end(key);
           return;
         }
-        // Handed off before: the target it reached last, when this device still has it (as on a letter's card).
-        var again = Handoff.lastTarget(msg.handoffs);
+        // The default first; without one, handed off before: the target it reached last, when this device still has
+        // it (as on a letter's card).
+        var again = said && view && view.default ? null : Handoff.lastTarget(msg.handoffs);
         var chosen = again && ((view && view.options) || []).some(function (o) { return o.id === again; })
           ? again : initialTarget(view);
         // Nothing chosen yet (the saved target has gone): the preview is made for "file", which is always there,
         // and the picker shows no choice until one is made.
         var currentValues = { id: msg.id, target: chosen || "file" };
-        return window.DotBridgeData.devicesPreview("handoff", currentValues).then(function (firstPreview) {
-          btn.disabled = false;
-          if (ticket !== st.actionSerial) return;
-          if (!firstPreview || firstPreview.ok === false) {
-            toast((firstPreview && firstPreview.error) || t("op_failed"));
+        return window.DotBridgeData.devicesPreview("handoff", currentValues).then(function (preview) {
+          if (!preview || preview.ok === false) return { preview: preview, error: said ? refusal(preview) : "" };
+          var target = Handoff.straightTo(said, preview.targets || view, [preview]);
+          if (!target || target.id !== currentValues.target) return { preview: preview };
+          return window.DotBridgeData.devicesConfirm("handoff", currentValues, preview.preview_hash, true).catch(function () {
+            return null;
+          }).then(function (res) {
+            if (visit !== Handoff.visit()) {   // another conversation, or closed: only what is shown is refreshed
+              refresh();
+              return null;
+            }
+            if (res && res.ok) {
+              handedOff(target.label, res);
+              return null;
+            }
+            // Nothing was opened anywhere else, and its review was used up: a new one, for the dialog.
+            refresh();
+            return window.DotBridgeData.devicesPreview("handoff", currentValues).then(function (next) {
+              return { preview: next, error: refusal(res) };
+            });
+          });
+        }).then(function (went) {
+          Handoff.end(key);
+          Handoff.useTargets(view);
+          if (!went || visit !== Handoff.visit() || (!went.error && ticket !== st.actionSerial)) return;
+          var firstPreview = went.preview;
+          if (!firstPreview || firstPreview.ok === false || modalHost.isOpen()) {
+            toast(went.error || (firstPreview && firstPreview.error) || t("op_failed"));
             return;
           }
           var activePreview = firstPreview;
@@ -5389,13 +5442,12 @@
                 picker.select.disabled = false;
                 if (res && res.ok) {
                   api.close();
-                  toast(Handoff.outcomeText(Object.assign({ target: { label: option.label } }, res)), 4000);
-                  refresh();
+                  handedOff(option.label, res);
                   return;
                 }
                 // Nothing was opened anywhere else. Its review was used up: a new one for another try.
                 api.setBusy(false, t("handoff_confirm_btn"));
-                showError(res && res.outcome ? Handoff.outcomeText(res) : ((res && res.error) || t("op_failed")));
+                showError(refusal(res));
                 refresh();
                 repreview(currentValues.target);
               }).catch(function () {
@@ -5407,10 +5459,11 @@
             }
           });
           paintPreview(activePreview);
+          showError(went.error);
         });
       }).catch(function () {
-        btn.disabled = false;
-        if (ticket === st.actionSerial) toast(t("op_failed"));
+        Handoff.end(key);
+        if (said ? visit === Handoff.visit() : ticket === st.actionSerial) toast(t("op_failed"));
       });
     }
 

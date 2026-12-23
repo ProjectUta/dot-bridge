@@ -220,18 +220,62 @@ async function settled(expression, what, timeout = 10000) {
   throw new Error("still moving: " + what + " (last: " + last + ")");
 }
 
+// The places of the card's buttons, both parts of the handoff's one: whatever they say, they stay there.
+const places = name => evaluate(`JSON.stringify(${actionButtons(name)}.map(__h.rect))`);
+
+// The toast of the previous step may still be up: only this step's counts.
+async function clearToast() {
+  await evaluate(`(() => { const t = document.getElementById("toast"); t.classList.remove("is-show"); t.textContent = ""; })()`);
+}
+
+const shownToast = () => until(`(() => { const t = document.getElementById("toast");
+  return t && t.classList.contains("is-show") && t.textContent; })()`, "the result toast");
+
+const shownRecord = (name, said) => until(`(() => { const c = __h.card(${JSON.stringify(name)}); const r = c && c.querySelector(".msg-handoff-text");
+  return r && r.textContent.startsWith(${JSON.stringify(said)}) && r.textContent; })()`, "the card's handoff record: " + said);
+
+// An item of the small button's menu, by its words.
+async function pickFromMenu(name, words) {
+  await until(`(() => { const b = __h.card(${JSON.stringify(name)}).querySelector(".handoff-split-more"); return b && !b.disabled; })()`,
+              "the menu's button on " + name);
+  await evaluate(`__h.card(${JSON.stringify(name)}).querySelector(".handoff-split-more").click()`);
+  const item = `[...document.querySelectorAll(".handoff-menu .context-menu-item")]
+    .find(b => b.querySelector(".context-menu-label").textContent === ${JSON.stringify(words)})`;
+  await until(`Boolean(${item})`, words + " in the menu");
+  check(await evaluate(`document.querySelector(".handoff-menu").contains(document.activeElement)`),
+        "the menu has the focus as it opens, so the keyboard reaches it");
+  await shot(name.replace(/\W/g, "_") + "-menu");
+  await evaluate(`${item}.click()`);
+}
+
+// One press with a default: there, without the dialog.
+async function goStraight(name, label) {
+  const before = await places(name);
+  await clearToast();
+  await clickAction(name, "转到 " + label);
+  const toast = await shownToast();
+  check(!(await evaluate("Boolean(__h.modal())")), "no dialog on the way to the default");
+  const record = await shownRecord(name, "已转给 " + label);
+  await sleep(300);
+  const after = await places(name);
+  check(after === before, "no button of the card moved", { before, after });
+  await shot(name.replace(/\W/g, "_") + "-3-straight");
+  log("handed off to the default", { name, toast, record });
+  return { toast, record };
+}
+
+// button null: from the menu, "Somewhere else this time…" (there is a default).
 async function handOff(name, target, label, { link = false, expectLast = null, button = "转到 AI…",
                                                record: said = "已转给 " + label } = {}) {
-  const card = JSON.stringify(name);
-  const before = await evaluate(`(() => { const c = __h.card(${card}); const b = [...c.querySelectorAll(".msg-actions button")];
-    return b.map(x => [x.textContent.trim(), __h.rect(x)]); })()`);
-  await evaluate(`[...__h.card(${card}).querySelectorAll(".msg-actions button")].find(b => b.textContent.trim() === ${JSON.stringify(button)}).click()`);
+  const before = await places(name);
+  if (button) await clickAction(name, button);
+  else await pickFromMenu(name, "这次选别的去处…");
   await until("Boolean(__h.modal())", "the handoff dialog");
   const dialog = await evaluate(`(() => { const m = __h.modal(); const s = m.querySelector("select");
     return {options: [...s.options].map(o => [o.value, o.textContent]), value: s.value,
             folder: m.querySelector(".handoff-folder-row").textContent, confirm: m.querySelector(".device-modal-confirm").disabled}; })()`);
   if (expectLast !== null) check(dialog.value === expectLast, "the last target is chosen again", dialog.value);
-  const confirmAt = await evaluate(`__h.rect(__h.modal().querySelector(".device-modal-confirm"))`);
+  const confirmAt = JSON.parse(await settled(`JSON.stringify(__h.rect(__h.modal().querySelector(".device-modal-confirm")))`, "the opening dialog"));
   await evaluate(`(() => { const s = __h.modal().querySelector("select"); s.value = ${JSON.stringify(target)};
     s.dispatchEvent(new Event("change", {bubbles: true})); })()`);
   check(JSON.stringify(await evaluate(`__h.rect(__h.modal().querySelector(".device-modal-confirm"))`)) === JSON.stringify(confirmAt),
@@ -247,19 +291,14 @@ async function handOff(name, target, label, { link = false, expectLast = null, b
   }
   await until(`!__h.modal().querySelector(".device-modal-confirm").disabled`, "the confirm button");
   await shot(name.replace(/\W/g, "_") + "-2-" + target);
-  // The toast of the previous step may still be up: only this step's counts.
-  await evaluate(`(() => { const t = document.getElementById("toast"); t.classList.remove("is-show"); t.textContent = ""; })()`);
+  await clearToast();
   await evaluate(`__h.modal().querySelector(".device-modal-confirm").click()`);
   await until("!__h.modal()", "the dialog to close");
-  const toast = await until(`(() => { const t = document.getElementById("toast"); return t && t.classList.contains("is-show") && t.textContent; })()`,
-                            "the result toast");
-  const record = await until(`(() => { const c = __h.card(${card}); const r = c && c.querySelector(".msg-handoff-text");
-    return r && r.textContent.startsWith(${JSON.stringify(said)}) && r.textContent; })()`,
-    "the card's handoff record for " + label);
+  const toast = await shownToast();
+  const record = await shownRecord(name, said);
   await sleep(300);
-  const after = await evaluate(`(() => { const c = __h.card(${card}); const b = [...c.querySelectorAll(".msg-actions button")];
-    return b.map(x => [x.textContent.trim(), __h.rect(x)]); })()`);
-  check(JSON.stringify(after) === JSON.stringify(before), "no button of the card moved", { before, after });
+  const after = await places(name);
+  check(after === before, "no button of the card moved", { before, after });
   await shot(name.replace(/\W/g, "_") + "-3-after-" + target);
   log("handed off", { name, target, options: dialog.options, toast, record });
   return { dialog, toast, record };
@@ -284,29 +323,34 @@ async function main() {
         "the dialog lists what this device has, then the file and the clipboard", ids);
   check(one.toast.includes("已在 Codex 里填好"), "the toast says it was only filled in", one.toast);
   check(one.record.startsWith("已转给 Codex"), "the card says where it went", one.record);
+  // The AI has got it, so it is read: taken back, it waits again, with its record.
+  await takeBack(first, "read-by-handoff-1");
 
-  const again = await handOff(first, "claude-cli", "Claude Code CLI", { expectLast: "codex" });
-  check(again.record.startsWith("已转给 Claude Code CLI"), "handed off again, elsewhere", again.record);
+  // A default from the button's menu, saved without a word; then one press goes there.
+  await pickFromMenu(first, "Claude Code CLI");
+  const again = await goStraight(first, "Claude Code CLI");
   check(again.toast.includes("已在新终端里启动"), "the CLI started", again.toast);
+  await takeBack(first, "read-by-handoff-2");
 
   await evaluate(`[...__h.card(${JSON.stringify(first)}).querySelectorAll(".msg-handoff-note")][0].click()`);
   await sleep(500);
   log("opened the handoff file");
 
   await openLetter(second);
-  const file = await handOff(second, "file", "只打开交接单所在文件夹", { record: "已打开交接单所在文件夹" });
+  const file = await handOff(second, "file", "只打开交接单所在文件夹", { button: null, record: "已打开交接单所在文件夹" });
   check(file.toast.includes("已打开交接单所在文件夹"), "only the folder was opened", file.toast);
-  check(await evaluate(`__h.card(${JSON.stringify(second)}).querySelector(".msg-actions") !== null`), "the letter keeps its buttons");
+  const waits = `(() => { const b = ${actionButtons(second)}[0]; return b.textContent.trim() === "标为已读" && !b.disabled; })()`;
+  check(await evaluate(waits), "opening the folder is no read: the letter still waits");
   await handToSession(second);
 
-  // A letter read before (an older version marked it read when it handed it off): no "Hand off to AI…", but
-  // "Hand off again…" from its record, and the record line says what was done.
+  // A letter read before (an older version marked it read when it handed it off): its button says it goes again,
+  // from its record, and the record line says what was done.
   await openLetter(third);
-  const buttons = await evaluate(`[...__h.card(${JSON.stringify(third)}).querySelectorAll(".msg-actions button")].map(b => b.textContent.trim())`);
-  check(buttons.includes("再转…") && !buttons.includes("转到 AI…"), "a read letter goes again from its record", buttons);
+  const buttons = await evaluate(`${actionButtons(third)}.map(b => b.textContent.trim())`);
+  check(buttons.includes("再次转到 Claude Code CLI") && !buttons.some(b => b.startsWith("转到 ")), "a read letter goes again from its record", buttons);
   check((await evaluate(`__h.card(${JSON.stringify(third)}).querySelector(".msg-handoff-text").textContent`)).startsWith("旧版已转给 Codex"),
         "the older version's record is on the card");
-  const copied = await handOff(third, "clipboard", "复制交接提示", { button: "再转…", record: "已复制交接提示", expectLast: "codex" });
+  const copied = await handOff(third, "clipboard", "复制交接提示", { button: null, record: "已复制交接提示", expectLast: "codex" });
   check(copied.toast.includes("交接提示已复制"), "the prompt was copied", copied.toast);
 
   await markReadAndUndo(first);
@@ -323,9 +367,9 @@ async function main() {
 async function handToSession(name) {
   const card = JSON.stringify(name);
   const modal = "__h.modal()";
-  await clickAction(name, "转到 AI…");
+  await pickFromMenu(name, "这次选别的去处…");
   await until("Boolean(__h.modal())", "the handoff dialog");
-  const confirmAt = await evaluate(`__h.rect(${modal}.querySelector(".device-modal-confirm"))`);
+  const confirmAt = JSON.parse(await settled(`JSON.stringify(__h.rect(${modal}.querySelector(".device-modal-confirm")))`, "the opening dialog"));
   await evaluate(`(() => { const s = ${modal}.querySelector("select"); s.value = "claude-cli";
     s.dispatchEvent(new Event("change", {bubbles: true})); })()`);
   const mode = `${modal}.querySelector(".handoff-mode-row select")`;
@@ -347,11 +391,10 @@ async function handToSession(name) {
   await evaluate(`(() => { const s = ${modal}.querySelector(".handoff-session-row select"); s.value = ${JSON.stringify(sessions[1][0])};
     s.dispatchEvent(new Event("change", {bubbles: true})); })()`);
   await shot(name.replace(/\W/g, "_") + "-5-running-session");
-  await evaluate(`(() => { const t = document.getElementById("toast"); t.classList.remove("is-show"); t.textContent = ""; })()`);
+  await clearToast();
   await evaluate(`${modal}.querySelector(".device-modal-confirm").click()`);
   await until("!__h.modal()", "the dialog to close");
-  const toast = await until(`(() => { const t = document.getElementById("toast"); return t && t.classList.contains("is-show") && t.textContent; })()`,
-                            "the result toast");
+  const toast = await shownToast();
   check(toast.includes("已交给正在运行的会话"), "the toast says it waits for the session", toast);
   const record = `(() => { const r = __h.card(${card}) && __h.card(${card}).querySelector(".msg-handoff-text"); return r ? r.textContent : ""; })()`;
   await until(`${record}.startsWith("已交给正在运行的会话，等它下一次发话")`, "the card waiting for the session");
@@ -386,8 +429,14 @@ async function markReadAndUndo(name) {
   check(hint && hint.includes("归档"), "the last reader is told beforehand that it is archived", hint);
   await clickAction(name, "标为已读");
   await pushed();
-  // Where it was pressed (after the text, kept at the feed's edge), and only there: the title row already says
-  // what it will once the window is over.
+  const undo = await takeBack(name, "remedy-1-undo");
+  log("read, then undone", { name, undo });
+}
+
+// Marked as read, by its button or because an AI got it: Undo counts down where Mark as read is (after the text,
+// kept at the feed's edge), and only there: the title row already says what it will once the window is over. Taken
+// back, the letter waits again.
+async function takeBack(name, picture) {
   const slot = `__h.card(${JSON.stringify(name)}).querySelector(".msg-actions [data-undo-until]")`;
   const undo = await until(`(() => { const b = ${slot}; return b && b.textContent; })()`, "Undo where Mark as read was");
   check(/^已读 · 撤销（\d+ 秒）$/.test(undo), "Undo counts down", undo);
@@ -396,21 +445,19 @@ async function markReadAndUndo(name) {
   const inTitle = `__h.card(${JSON.stringify(name)}).querySelector(".msg-meta [data-undo-until]")`;
   check(title.includes("已读 · 同步中") && !(await evaluate(`Boolean(${inTitle})`)),
         "the title row says Syncing, with no second countdown", title);
-  await shot("remedy-1-undo");
+  await shot(picture);
   await evaluate(`${slot}.click()`);
   await until(`!__h.card(${JSON.stringify(name)}).querySelector("[data-undo-until]") && ${meta(name)}.includes("待审")`,
               "the letter waiting again");
   check(await evaluate(`${actionButtons(name)}[0].textContent.trim() === "标为已读"`), "Mark as read back in its place");
-  log("read, then undone", { name, undo });
+  return undo;
 }
 
-// Marked as read and pushed (the driver lets the undo window pass), unread here: a full scan keeps it, and read
-// here again it pushes nothing.
+// Read since the session picked it up, and pushed (the driver lets the undo window pass), unread here: a full scan
+// keeps it, and read here again it pushes nothing.
 async function pushUnreadHereAndReadAgain(name) {
   await openLetter(name);
-  await clickAction(name, "标为已读");
-  await pushed();
-  await until(`Boolean(__h.card(${JSON.stringify(name)}).querySelector("[data-undo-until]"))`, "Undo before the push");
+  await until(`${meta(name)}.includes("已读 · 同步中")`, "read, its receipt waiting");
   const delivered = await api("test_push");
   check(delivered.ok && delivered.changed && !delivered.outbox.length, "the receipt went out once its window was over", delivered);
   await reload();

@@ -2450,6 +2450,15 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
   line-height: var(--df-size-18);
   color: var(--ink-muted);
 }
+/* In a narrow window the last handoff, its file and the link to the earlier ones take two lines: both are kept, so that
+   going again moves nothing below. */
+@media (max-width: 560px) {
+  .ai-digest > .msg-record-status + .msg-handoff,
+  .ai-digest > .msg-actions + .msg-handoff:not(.msg-record-status) {
+    min-height: calc(2 * var(--df-size-18) + var(--df-sp-2));
+    align-content: flex-start;
+  }
+}
 /* The record's status: one line (a long error is cut short, whole in its title), its links whole after it. */
 .msg-record-status { flex-wrap: nowrap; }
 .msg-record-text {
@@ -2499,6 +2508,51 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
 .btn-soft:disabled:active {
   transform: none;
 }
+
+/* The handoff button in two parts (handoff_dialog.js splitButton): one pill, the main part goes where it says, the
+   small one opens its menu. Pressed, neither shrinks: they would come apart. */
+.handoff-split {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: var(--df-rad-px-9);
+  background: var(--surface-solid);
+  box-shadow: var(--shadow-card);
+}
+.handoff-split-main {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: var(--df-rad-px-9) 0 0 var(--df-rad-px-9);
+  background: transparent;
+  box-shadow: none;
+}
+.handoff-split-main:active { transform: none; }
+.handoff-split-main:disabled:hover { background: transparent; }
+.handoff-split-more {
+  flex-shrink: 0;
+  padding: 0 var(--df-sp-4);
+  border-left: var(--df-bw-1) solid var(--hairline);
+  border-radius: 0 var(--df-rad-px-9) var(--df-rad-px-9) 0;
+  color: var(--ink-secondary);
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.handoff-split-more:hover,
+.handoff-split-more.is-expanded { background: var(--surface-hover); color: var(--ink); }
+.handoff-split-more:disabled {
+  opacity: 0.55;
+  background: transparent;
+  color: var(--ink-secondary);
+  cursor: default;
+}
+.handoff-split-caret {
+  display: inline-block;
+  font-size: var(--df-fs-px-10);
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.handoff-split-more.is-expanded .handoff-split-caret { transform: rotate(180deg); }
+.handoff-split-main[aria-busy="true"] { cursor: progress; }
 
 .msg-full-body {
   margin-top: var(--df-sp-4);
@@ -3480,6 +3534,23 @@ html[data-theme="dark"] .setting-select.remark-group-select:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* The list of the default handoff target (handoff_dialog.js toggleMenu), the same on the chat card and the sidebar. A
+   target's name is whole, on two lines when it is long; a small window scrolls the list. Its first item gets the focus
+   as it opens: it is visible at once (.context-menu fades visibility in, and what is hidden takes no focus). */
+.handoff-menu {
+  max-height: calc(100vh - var(--df-size-16));
+  overflow-y: auto;
+  transition: opacity 0.14s ease, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.handoff-menu-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--df-sp-1);
+}
+.handoff-menu .context-menu-label {
+  white-space: normal;
 }
 
 .toast.is-anchored {

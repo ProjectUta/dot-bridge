@@ -151,6 +151,11 @@
             </div>
           </div>
 
+          <!-- 与设置里的“转交默认转到”、信件按钮旁的 ▾ 是同一个设置、同一份列表（handoff_dialog.js） -->
+          <button class="nav-item" id="handoff-default-btn" type="button" aria-haspopup="menu" aria-expanded="false" disabled>
+            <span class="nav-item-label" id="handoff-default-label" data-i18n-js>转交默认：每次询问</span>
+            <span class="nav-item-meta remind-chevron" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg></span>
+          </button>
           <button class="nav-item" id="open-remarks-btn" type="button">
             <span class="nav-item-label" data-i18n="shell.remarks_title">群友备注</span>
           </button>
@@ -570,7 +575,7 @@
           </div>
         </div>
         <div class="setting-field">
-          <label class="setting-label" for="setting-handoff" data-i18n="shell.settings_handoff_label">转交时先选好</label>
+          <label class="setting-label" for="setting-handoff" data-i18n="shell.settings_handoff_label">转交默认转到</label>
           <select class="remark-input setting-select" id="setting-handoff"></select>
         </div>
         <div class="setting-field">

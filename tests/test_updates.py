@@ -348,7 +348,8 @@ global.document = {getElementById: get, createElement: element, documentElement:
 global.requestAnimationFrame = () => {};
 global.window = {addEventListener() {}, DotBridgeData: {
   language: "en", createRefresher: fn => fn, startCard() {}, applyInitialChrome() {}, getQueryParam() {},
-  bindWindowDrag() {}, onReady() {}, onConnectFailed() {}, placeToast() {}, startLanguage: () => "en"
+  bindWindowDrag() {}, onReady() {}, onConnectFailed() {}, placeToast() {}, startLanguage: () => "en",
+  getState: async () => null
 }};
 """
         subprocess.run(["node", "-e", i18n_prelude() + dom + script], cwd=Path(updates.__file__).parent / "web/v2",
@@ -362,7 +363,8 @@ Object.assign(window.DotBridgeData, {
   updateStatus: async () => ({ok: true, available: "0.10.3", notes, can_install: true}),
   updatePreview: () => new Promise(resolve => { finish = resolve; })
 });
-require("./workdir_field.js");   // as drawer.html, before drawer.js
+require("./handoff_dialog.js");   // as drawer.html, before drawer.js
+require("./workdir_field.js");
 require("./discovered.js");
 require("./drawer.js");
 const body = get("app-update-modal-body");
@@ -399,7 +401,8 @@ Object.assign(api, {
   drawer: async () => ({groups: Object.keys(statuses).map(group => ({group})), pending: [], starred: []}),
   upgradeBridgeStatus: async group => statuses[group]
 });
-require("./workdir_field.js");   // as drawer.html, before drawer.js
+require("./handoff_dialog.js");   // as drawer.html, before drawer.js
+require("./workdir_field.js");
 require("./discovered.js");
 require("./drawer.js");
 const banner = get("upgrade-banner-slot");

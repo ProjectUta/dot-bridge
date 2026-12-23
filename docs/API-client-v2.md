@@ -1459,7 +1459,10 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 `get_settings`、`client_preferences`、`get_state`、`handoff_preview`、`set_handoff_default` 和设备转交预览都用同一个结构 `handoff_targets`（预览里叫 `targets`），由 `swall/handoff.py` 的 `targets()` 一处给出：
 
 - `options` 先列本机检测到的 AI（桌面应用按 URL 协议登记，CLI 按能否找到可执行文件），再固定列出 `file`（只打开交接单所在文件夹，那是 Dot Bridge 自己的文件夹）和 `clipboard`（复制交接提示，由用户粘贴到正在用的会话）。`kind` 为 `app`、`cli`、`file`、`clipboard`。`folder` 说明这个去处会不会切到工作目录：`yes`、`no`（Antigravity 桌面版的链接没有文件夹参数，所以不要工作目录，没有关联也能转）、`unverified`（Claude 桌面版的 `folder` 参数没有公开文档）。config.json 设了 `antigravity_project` 时，Antigravity 桌面版那一项另有 `project`（群信会在这个项目里打开，对话框照写；设备消息不用它，它的预览里没有）。`modes` 本版只有 `new`、`folder`、`clipboard`。`logged_in` 本版为 null（未检测）。只有设备交接卡片的对话框（`client_device_card_continue_options`）另把已配置的 API 列在最后：`kind` 为 `api`、`modes` 为 `advice`、`host` 是交接单会发去的主机；它只请 API 给建议，不检出、不打开，永远不是 `default` 或 `suggested`。
-- `default` 是保存的默认去处，本机还有时才给。`default_missing` 是保存了、本机却已经没有的那个，`default_missing_label` 是它的名字；这时不会换成别的去处，对话框不预选并说明。没有保存时对话框预选 `suggested`（按分析后端推荐）。
+- `default` 是保存的默认去处，本机还有时才给。有它时，一封群信或一条设备消息的转交按钮写明去处，点一下就直接转过去（`handoff_preview` 后马上 `handoff_confirm`，设备消息同理），不弹对话框；为 null 时每次弹对话框（界面写“每次询问”）。
+- 有 `default` 也照样弹对话框、预选它、确认一次的：按钮写的去处在这期间换了、它要工作目录而群没关联（`workspace_state` 不是 `linked`）、信在 `blocked` 里、一次转几封信、直接转没成功（对话框一打开就写明原因）、用户点了“这次选别的去处…”（这时信转过就预选上次的去处）。设备交接卡片的“接着做…”总是弹对话框。
+- `default_missing` 是保存了、本机却已经没有的那个，`default_missing_label` 是它的名字；这时不会换成别的去处，对话框不预选并说明。
+- `suggested`（按分析后端推荐）只用来在没有保存去处时预选对话框里的一项，不会不问就转过去。
 - 保存只经 `set_handoff_default`。旧版存成 null 的“未设置”在迁移时删掉这个键。
 
 ### `handoff_preview(refs)`
@@ -1907,7 +1910,7 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 
 ### `set_handoff_default(id)`
 
-写锁。唯一保存默认去处的接口：传 `handoff_targets.options` 里的 `id`（含 `file`、`clipboard`），对话框以后先选好它；传 null 删掉保存的值，回到推荐。返回新的 `targets`。安装引导也用它。
+写锁。唯一保存默认去处的接口：传 `handoff_targets.options` 里的 `id`（含 `file`、`clipboard`），以后点一下就直接转到它（见“转交去处（TargetView）”）；传 null 删掉保存的值，改为每次询问。返回新的 `targets`。转交按钮旁的“▾”、侧边栏“个性化”里的“转交默认”、“更多设置”和安装引导都用它；存好后照例刷新两个窗口，别处显示的随之改变。
 
 ```json
 {
@@ -2184,7 +2187,7 @@ Windows 便携版确认后复验缓存清单的原始字节和预览，下载代
 
 macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac.sh --install-dir <当前目录> --language <zh|en|ja>`，沿用原设置。启动后仅退出本次托盘。安装器换好文件后重新启动 Dot Bridge，辅助进程随后打开侧边栏。安装失败时辅助进程只把托盘重新启动。使用者在这期间退出了 Dot Bridge 的，不再启动。辅助进程并负责清理临时文件。
 
-本地浏览器预览（`?preview=1`）可追加 `&update=available`、`&update=error`、`&update=none`。默认无更新。
+本地浏览器预览（`?preview=1`）可追加 `&update=available`、`&update=error`、`&update=none`。默认无更新。转交可追加 `&handoff=ask`（每次询问）、`cli`（默认去处是 CLI）、`gone`（默认去处本机已没有）、`none`（本机没有 AI）、`unlinked`（没关联工作目录）、`fail`（打开失败）。
 
 ## 我的设备
 

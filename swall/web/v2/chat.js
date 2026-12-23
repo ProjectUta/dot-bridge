@@ -190,6 +190,10 @@
   }
 
   function patchElement(was, node) {
+    if (node.dotBridgeSplit) {   // the handoff's button draws itself
+      window.DotBridgeHandoff.takeOver(was, node);
+      return;
+    }
     ["class", "title", "aria-expanded", "aria-controls", "aria-selected"].forEach(function (name) {
       var value = node.getAttribute(name);
       if (value === was.getAttribute(name)) return;
@@ -712,12 +716,18 @@
     return null;
   }
 
-  // The one handoff dialog (handoff_dialog.js) for this letter; the last target it reached is preselected again.
-  function openHandoffDialog(msg, btn) {
-    btn.disabled = true;
+  function handoffKey(msg) {
+    return (msg.group || state.groupId || "") + "/" + msg.filename;
+  }
+
+  // Hands this letter off (handoff_dialog.js): straight to the default the button names, or in the dialog (always with
+  // choose), where without a default the last target it reached is preselected again.
+  function handOff(msg, choose) {
     var ref = { group: msg.group || state.groupId, filename: msg.filename, blob: msg.blob || null };
     window.DotBridgeHandoff.open({
+      key: handoffKey(msg),
       refs: [ref],
+      choose: choose,
       lastTarget: window.DotBridgeHandoff.lastTarget(msg.handoffs),
       onDone: function (res) {
         refreshLocal();
@@ -725,7 +735,6 @@
       },
       onSettled: refreshLocal
     }).then(function (res) {
-      btn.disabled = false;
       if (res && res.ok === false) showToast(res.error || T("chat.handoff_failed"));
     });
   }
@@ -2195,23 +2204,20 @@
 
     var handoffs = Array.isArray(msg.handoffs) ? msg.handoffs : [];
     var lastHandoff = handoffs.length ? handoffs[handoffs.length - 1] : null;
-    // Handing off is not reading: a waiting letter keeps its button, and one that is no longer waiting can go
-    // again from its record (its handoff file, made again from the reviewed copy when it has gone).
+    // A waiting letter has the button, and so has one that is no longer waiting (an AI got it and it is read, or it
+    // was read afterwards): it can go again from its record (its handoff file, made again from the reviewed copy
+    // when it has gone). One button of one width whatever it says (splitButton): nothing next to it moves.
+    function handoffButton(opts) {
+      return part(window.DotBridgeHandoff.splitButton(Object.assign({
+        key: handoffKey(msg),
+        onGo: function (choose) { handOff(msg, choose); },
+        onError: function (text) { showToast(text); }
+      }, opts)), "handoff-split");
+    }
     if ((msg.pending && msg.queue_key) || (lastHandoff && !msg.format_error)) {
-      var aiBtn = document.createElement("button");
-      aiBtn.className = "btn-soft";
-      aiBtn.type = "button";
-      aiBtn.disabled = msg.pending ? Boolean(msg.format_error
-        || (msg.handoff_ready === undefined ? !msg.risk_level : msg.handoff_ready !== true)) : false;
-      // Read while it is open, the button keeps its words (and its width): nothing next to it moves.
-      var aiLabel = aiBtn.disabled ? "chat.handoff_wait"
-        : (msg.pending || offered.handoff === "chat.handoff_btn" ? "chat.handoff_btn" : "chat.handoff_again");
-      aiBtn.textContent = T(aiLabel);
-      aiBtn.addEventListener("click", function (ev) {
-        ev.stopPropagation();
-        openHandoffDialog(msg, aiBtn);
-      });
-      offer("handoff", aiBtn, aiLabel);
+      var aiWaits = Boolean(msg.pending && (msg.format_error
+        || (msg.handoff_ready === undefined ? !msg.risk_level : msg.handoff_ready !== true)));
+      offer("handoff", handoffButton({ waiting: aiWaits, again: !msg.pending }), aiWaits ? "waiting" : "ready");
     }
 
     if (msg.pending && msg.queue_key) {
@@ -2307,7 +2313,9 @@
     }
     ["read", "handoff", "ignore", "external", "reply", "unread", "unignore"].forEach(function (name) {
       var btn = now[name];
-      if (!btn && offered[name]) {
+      if (!btn && offered[name] && name === "handoff") {
+        btn = handoffButton({ waiting: offered.handoff === "waiting", disabled: true });
+      } else if (!btn && offered[name]) {
         btn = document.createElement("button");
         btn.className = "btn-soft";
         btn.type = "button";
@@ -2761,6 +2769,7 @@
     var focusedReplyFor = null;
     var focusedReplySel = null;
     var activeEl = document.activeElement;
+    var refocusHandoff = window.DotBridgeHandoff.keepFocus();
     var focusedWarnKey = (activeEl && chatFeedEl.contains(activeEl))
       ? activeEl.getAttribute("data-warn-focus")
       : null;
@@ -3099,10 +3108,18 @@
         inside.push(prev);
       }
 
-      if (m.analysis_notice) {
+      var noticeText = m.analysis_notice;
+      if (digest) {
+        // Read (an AI got it, or its button was pressed), the letter has none any more. The open one keeps it until it
+        // is closed, as it keeps its buttons: they would move up.
+        var drawn = state.actionsOffered;
+        if (noticeText || m.pending) drawn.notice = { text: noticeText, lang: DotBridgeI18n.lang() };
+        else if (drawn.notice && drawn.notice.lang === DotBridgeI18n.lang()) noticeText = drawn.notice.text;
+      }
+      if (noticeText) {
         var notice = document.createElement("div");
         notice.className = "msg-format-error";
-        notice.textContent = m.analysis_notice;
+        notice.textContent = noticeText;
         inside.push(notice);
       }
       if (m.format_error) {
@@ -3237,6 +3254,7 @@
     if (focusedWarnKey) {
       focusWarnControl(focusedWarnKey);
     }
+    refocusHandoff();
     updateJumpLatestVisibility();
     scheduleJumpLatestUpdate();
   }
@@ -3688,6 +3706,7 @@
   function leaveGroup() {
     // Device chats share the composer. Leave the group's confirmation behind.
     state.groupVisit++;
+    window.DotBridgeHandoff.leave();
     state.bodyLoading = {};
     if (state.groupId) composerDrafts.set(state.groupId, composerInputEl.value);
     setToDropdownOpen(false);
@@ -3789,6 +3808,7 @@
           if (pref && typeof pref.language === "string" && pref.language) {
             DotBridgeI18n.setLang(pref.language);
           }
+          if (pref) window.DotBridgeHandoff.useTargets(pref.handoff_targets);
           var qTheme = window.DotBridgeData.getQueryParam("theme");
           if (qTheme === "dark" || qTheme === "light") {
             applyTheme(qTheme);
@@ -3885,6 +3905,9 @@
           // the language in use, so it never moves it back.
           DotBridgeI18n.setLang(reviewState.language);
         }
+        // The default handoff target, changed in either window: the open letter's button says it (not from a cached
+        // state, which may be older than what is saved).
+        if (!cached && reviewState) window.DotBridgeHandoff.useTargets(reviewState.handoff_targets);
 
         var prevGroup = state.groupId;
         var nextGroup = chatData.group || groupId;
@@ -4508,6 +4531,7 @@
     focus: focusMessage,
     // The window was closed: an open confirmation is a no. What has been confirmed goes on.
     dismiss: function () {
+      window.DotBridgeHandoff.leave();
       if (findDialog.open) findDialog.close();
       if (devicesChat && devicesChat.isModalOpen()) devicesChat.closeModal();
     },

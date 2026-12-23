@@ -8,17 +8,17 @@ the terminal launcher, the clipboard and the system folder picker are recorders.
 HANDOFF_CHECK_OUT (default build/handoff-check).
 
 The journey: Hand off to AI… on a waiting letter of a group without a working folder; an AI target cannot go until a
-folder is linked from the dialog; linked, it opens there; the card shows where the letter went and keeps it waiting;
-handed off again to another target; a handoff that only opens the handoff folder; the same letter handed to the
-Claude Code session running in the working folder (the dialog's tick writes the folder's hooks for running sessions,
-with the reminder that was off; the session
-recorded there is chosen; the driver then lets that session take a prompt: test_prompt), and the card says a session
-picked it up; a letter read before (an older
-version marked it read when it handed it off) goes again from its record with "Hand off again…". No receipt is
-queued by any of it. Then the ways back: marked as read, it shows Undo with a countdown, and undone it waits again with
-nothing pushed; marked as read and pushed (the driver lets the undo window pass: test_push), unread here, it stays
-through a full scan (test_scan), and read here again nothing more is pushed; ignored, Stop ignoring brings it back;
-marked as new from its record, it stays new while the card stays open and after it is closed.
+folder is linked from the dialog; linked, it opens there; the card shows where the letter went and that it is read,
+and undone it waits again; a default chosen from the button's menu, then one press hands it off there, without the
+dialog; from "Somewhere else this time…", a handoff that only opens the handoff folder (no read); the same letter
+handed to the Claude Code session running in the working folder (the dialog's tick writes the folder's hooks for
+running sessions, with the reminder that was off; the session recorded there is chosen; the driver then lets that
+session take a prompt: test_prompt), and the card says a session picked it up; a letter read before (an older
+version marked it read when it handed it off) goes again from its record. Then the ways back: marked as read, it shows
+Undo with a countdown, and undone it waits again with nothing pushed; read since a session picked it up and pushed (the
+driver lets the undo window pass: test_push), unread here, it stays through a full scan (test_scan), and read here again
+nothing more is pushed; ignored, Stop ignoring brings it back; marked as new from its record, it stays new while the
+card stays open and after it is closed.
 """
 import io
 import json
@@ -268,7 +268,7 @@ class HandoffJourney(RepositoryFixture):
         self.assertEqual(files[1], own)
         for _, cwd in self.launched:
             self.assertFalse(Path(cwd).is_relative_to(self.store.data.resolve()))
-        # Not a read: nothing queued by the handoffs, every attempt recorded. FIRST was marked as read and undone,
+        # Every attempt recorded. FIRST was read (twice handed to an AI, once by its button) and undone each time,
         # then ignored and back: it waits. SECOND was pushed once, unread here, then read here again.
         second = self.store.key(GROUP, SECOND, parse_letter(SECOND, self.reader.blob(self.sha, f"{INBOX}/{SECOND}")
                                                             .decode(), self.reader.roster(self.sha)).fingerprint)

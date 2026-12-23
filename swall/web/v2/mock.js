@@ -1723,6 +1723,17 @@
     });
   }
 
+  // ?handoff= in the browser preview, where a handoff goes by default: "ask" (nothing saved), "cli" (Claude Code CLI),
+  // "gone" (saved, no longer on this device), "none" (no AI tool on this device, nothing saved), "unlinked" ("cli",
+  // no group has a working folder) and "fail" ("cli", and no AI can be opened). Without it, what the page saved.
+  var HANDOFF_PREVIEW = { ask: null, none: null, cli: "claude-cli", unlinked: "claude-cli", fail: "claude-cli", gone: "agy-cli" };
+  var handoffPreset = nativeCard ? null : getQueryParam("handoff");
+  if (handoffPreset in HANDOFF_PREVIEW) {
+    mockState.handoff_default = HANDOFF_PREVIEW[handoffPreset];
+    if (handoffPreset === "none") mockState.handoff_options = [];
+    if (handoffPreset === "unlinked") mockState.groups.forEach(function (g) { g.workdir = null; });
+  }
+
   if (setupMock && setupMock.preset === "skip") {
     Object.values(mockState.messagesByGroup).forEach(function (messages) {
       messages.forEach(function (m) {
@@ -2257,7 +2268,15 @@
     if (!folder && option.folder !== "no") {
       return { outcome: "failed", code: "no_workspace", error: previewText("preview.handoff_no_workspace") };
     }
+    if (handoffPreset === "fail") {
+      return { outcome: "failed", code: "open_failed", error: previewText("preview.handoff_open_failed") };
+    }
     return { outcome: option.kind === "cli" ? "started" : "prefilled" };
+  }
+
+  // Whether an AI has got what was handed off: then it is marked as read (not for the folder or a copied prompt).
+  function mockAiGotIt(outcome) {
+    return outcome === "started" || outcome === "prefilled";
   }
 
   function runMockBatch(keys, action) {
@@ -2475,6 +2494,15 @@
       }).sort(function (a, b) { return (b.last_at || "").localeCompare(a.last_at || "") || a.name.localeCompare(b.name); })};
   }
 
+  // As the backend: the receipt waits its undo window (cancelOutbox until then), then it is read; it goes again only
+  // when it was handed off before (a card always can).
+  function queueReceipt(item) {
+    deviceHandoffBefore[item.id] = item.handoff_ready;
+    Object.assign(item, { receipt: "pending", outbox_id: "device-read-" + item.id.slice(0, 16),
+      undo_until: Date.now() / 1000 + 10, attempts: 0,
+      handoff_ready: Boolean(item.handoff_ready && (item.card || (item.handoffs || []).length)) });
+  }
+
   function deviceWrite(start, action, values, hash, confirmed, confirm) {
     var method = "client_devices_" + (start ? "start_" : "") + (confirm ? "confirm" : "preview");
     if (isPywebviewPresent()) return callApi(method, confirm ? [action, values, hash, confirmed] : [action, values]);
@@ -2533,22 +2561,22 @@
     if (action === "approve" && request) deviceMembers.push(request);
     if (["approve", "reject"].includes(action))
       deviceRequests = deviceRequests.filter(function (m) { return m !== request; });
-    if (action === "read" && item) {
-      deviceHandoffBefore[item.id] = item.handoff_ready;
-      // As the backend: the receipt waits its undo window (cancelOutbox until then), then it is read; it goes
-      // again only when it was handed off before (a card always can).
-      Object.assign(item, { receipt: "pending", outbox_id: "device-read-" + item.id.slice(0, 16),
-        undo_until: Date.now() / 1000 + 10, attempts: 0,
-        handoff_ready: Boolean(item.handoff_ready && (item.card || (item.handoffs || []).length)) });
-    }
+    if (action === "read" && item) queueReceipt(item);
     if (action === "send") deviceLetters.push(Object.assign({}, envelope, {id: hash, seq: deviceLetters.length + 1,
       from: laptop.id, at: new Date().toISOString(), delivery: "pending", read: false}));
     if (action === "handoff") {
       var chosen = mockDrawerTargets().options.find(function (o) { return o.id === values.target; });
       var handed = chosen ? mockHandoffOutcome(chosen, mockDeviceFolder)
         : { outcome: "failed", code: "target_missing", error: previewText("preview.handoff_target_unavailable") };
+      if (item && chosen) {
+        item.handoffs = (item.handoffs || []).concat([{ id: "rec-" + (++mockHandoffCounter), at: Date.now() / 1000,
+          target: chosen.id, label: chosen.label, mode: chosen.modes[0], outcome: handed.outcome,
+          code: handed.code || null, note: handed.outcome !== "failed" }]);
+      }
+      var receipted = Boolean(item && mockAiGotIt(handed.outcome) && !item.read && !item.receipt);
+      if (receipted) queueReceipt(item);
       return Promise.resolve(Object.assign({ok: handed.outcome !== "failed", queued: false, groups: [],
-        launched: handed.outcome === "prefilled" || handed.outcome === "started"}, handed));
+        launched: mockAiGotIt(handed.outcome), read: receipted}, handed));
     }
     if (["read", "send"].includes(action))
       return Promise.resolve({ok: true, queued: true, launched: false});
@@ -3696,8 +3724,8 @@
       });
     },
 
-    // The handoff dialog: what would go and where it can go (handoff_preview), then the chosen target
-    // (handoff_confirm). A handoff is not a read: the letters stay as they are and get a record.
+    // A handoff: what would go and where it can go (handoff_preview), then the target (handoff_confirm). The letters get
+    // a record; those an AI got are marked as read, the others stay as they are.
     handoffPreview: function (refs) {
       if (isPywebviewPresent()) return callApi("handoff_preview", [refs]);
       if (!Array.isArray(refs) || !refs.length) {
@@ -3795,7 +3823,17 @@
           result.code = results[0].code;
           result.error = results[0].error;
         }
-        return result;
+        return Promise.all(results.map(function (row) {
+          if (!mockAiGotIt(row.outcome)) return { ok: false };
+          return DotBridgeData.clientMarkRead(row.group, row.filename);
+        })).then(function (reads) {
+          result.tasks = [];
+          reads.forEach(function (read, i) {
+            results[i].read = read.ok;
+            result.tasks = result.tasks.concat(read.tasks || []);
+          });
+          return result;
+        });
       });
     },
 
@@ -3804,7 +3842,7 @@
       return Promise.resolve({ ok: true });
     },
 
-    // The only writer of the preselected target; null: none saved, the dialog suggests one.
+    // The only writer of the default target; null: none saved, each handoff asks.
     setHandoffDefault: function (id) {
       if (isPywebviewPresent()) return callApi("set_handoff_default", [id]);
       var view = mockDrawerTargets();
@@ -5468,7 +5506,9 @@
           { id: "en", label: "English" },
           { id: "ja", label: "日本語" }  // i18n: lang-name
         ],
-        handoff_targets: mockTargetView(setupMock.handoff_options, setupMock.handoff_target, setupMock.backend),
+        // With ?handoff= the pages it is for (the sidebar, the chat and a device's messages) agree on it.
+        handoff_targets: handoffPreset in HANDOFF_PREVIEW ? mockDrawerTargets()
+          : mockTargetView(setupMock.handoff_options, setupMock.handoff_target, setupMock.backend),
         default_workdir: setupMock.default_workdir, code: "ok",
         project_instructions: setupMock.project_instructions === true,
         global_instructions: setupMock.global_instructions === true,

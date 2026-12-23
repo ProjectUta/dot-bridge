@@ -423,7 +423,7 @@ assert.ok(!visibleTexts("").some(text => /saved|saving|recommended/i.test(text))
         node(self, self.WIZARD + r"""
 const words = () => [$("pref-handoff-label").textContent, $("pref-handoff-hint").textContent,
                      [...$("pref-handoff-list").children].map(el => el.textContent.trim())];
-assert.deepEqual(words(), ["Preselected handoff target", "Each handoff still asks where it goes; this only preselects one.",
+assert.deepEqual(words(), ["Hand off by default to", "Each handoff still asks where it goes; this only preselects one.",
   ["Codex CLI", "Claude Code CLI", "Just open the handoff folder", "Copy the handoff prompt", "Suggested (Codex CLI)"]]);
 assert.equal($("pref-handoff-label").textContent, DotBridgeI18n.T("shell.settings_handoff_label"));
 // Saved, then gone from this device: said so, chosen and greyed, not taken for the suggestion.
@@ -1154,7 +1154,7 @@ for (const [lang, handoff, read, undo, syncing] of [
   await page.ready;
   await page.settle();
   const card = () => document.querySelector(".device-msg-card");
-  const row = () => card().querySelectorAll(".msg-actions button").map(b => [b.textContent, b.disabled]);
+  const row = () => card().querySelectorAll(".msg-actions .btn-soft").map(b => [b.textContent, b.disabled]);
   const parts = () => [...card().children].map(el => el.className);
   const shape = parts();
   assert.deepEqual(row(), [[handoff, false], [read, false]], lang);
@@ -1166,7 +1166,7 @@ for (const [lang, handoff, read, undo, syncing] of [
   };
   await mark();
   assert.deepEqual(row(), [[handoff, true], [undo, false]], lang);
-  const slot = card().querySelectorAll(".msg-actions button")[1];
+  const slot = card().querySelectorAll(".msg-actions .btn-soft")[1];
   assert.ok(slot.hasAttribute("data-device-undo-until"), lang);
   // Only there: the title row already says what it will once the window is over (one countdown on the screen).
   assert.equal(card().querySelectorAll("[data-device-undo-until]").length, 1, lang);
