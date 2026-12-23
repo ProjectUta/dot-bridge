@@ -3161,6 +3161,9 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
   background-color: var(--surface-card);
   color: var(--ink);
 }
+.setting-select option:disabled {
+  color: var(--ink-muted);
+}
 .remark-head--group .remark-title {
   flex-shrink: 0;
   white-space: nowrap;
