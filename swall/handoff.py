@@ -806,22 +806,27 @@ def _session_ended(data, key):
     return not os.path.exists(path) or _session_runs(data, key) is False
 
 
+# What a session is told, by where the handoff file it is given comes from: its line for one in the file and for several
+# (what the user did, and whether to wait for them), and what wakes it.
+TOLD = {"clicked": ("handoff_inbox_line", "handoff_inbox_many", "handoff_wake_line"),
+        "device": ("handoff_inbox_device", "handoff_inbox_device", "handoff_wake_line")}
+
+
 def queue_for_session(store, folder, note, *, session=None, lang="zh", origin="clicked", count=1):
     """Leave a handoff file for a session running in folder: the next prompt there (in that session only, given its
     key) takes it in, with the line saying which file to read (and where the file is in the data folder, for the hook
     to name it there should a portable install folder move meanwhile). It wakes nobody (push_to_session does). origin:
-    what the line says of where it comes from: "clicked", letters of the group (count of them in the file) the user
-    just handed off, or "device", a message from another device of theirs. Returns the delivery's name (records keep
-    it)."""
-    tag = uuid.uuid4().hex[:8]
-    key = "handoff_inbox_device" if origin == "device" else "handoff_inbox_line" if count == 1 else "handoff_inbox_many"
-    line = t(key, lang, path=Path(note), id=tag, n=count)
+    what the line says of where it comes from (TOLD): "clicked", letters of the group (count of them in the file) the
+    user just handed off, or "device", a message from another device of theirs. Returns the delivery's name (records
+    keep it)."""
+    one, many, wake = TOLD[origin]
+    line = t(one if count == 1 else many, lang, path=Path(note), n=count)
     try:
         inside = Path(note).resolve().relative_to(Path(store.data).resolve()).as_posix()
     except (OSError, ValueError):
         inside = None
-    return session_inbox.deliver(store.data, folder, line, session=session, tag=tag, note=str(note),
-                                 note_in_data=inside, wake=t("handoff_wake_line", lang))
+    return session_inbox.deliver(store.data, folder, line, session=session, note=str(note), note_in_data=inside,
+                                 wake=t(wake, lang))
 
 
 def push_to_session(store, folder, note, *, session=None, lang="zh", origin="clicked", count=1):

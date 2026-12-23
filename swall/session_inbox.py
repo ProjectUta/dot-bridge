@@ -127,15 +127,12 @@ def read(path):
     return value if isinstance(value, dict) else None
 
 
-def deliver(data, folder, line, *, session=None, tag=None, **fields):
+def deliver(data, folder, line, *, session=None, **fields):
     """Leave a delivery for the next prompt in folder (session: a session key, only that session takes it). line: what
-    the hook prints; tag: 8 hex digits that end the name (the ID the line may give). Returns its name."""
+    the hook prints. Returns its name."""
     if session is not None and not SESSION.fullmatch(session):
         raise ValueError(session)
-    tag = tag or os.urandom(4).hex()
-    if not re.fullmatch(r"[0-9a-f]{8}", tag):
-        raise ValueError(tag)
-    name = f"{folder_key(folder)}-{session or 'any'}-{int(time.time() * 1000):013d}-{tag}.json"
+    name = f"{folder_key(folder)}-{session or 'any'}-{int(time.time() * 1000):013d}-{os.urandom(4).hex()}.json"
     write(os.path.join(inbox_dir(data), name), dict(fields, folder=os.fspath(folder), session=session, line=line,
                                                     at=time.time(), name=name))
     return name
