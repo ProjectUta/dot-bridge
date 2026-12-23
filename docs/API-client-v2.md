@@ -126,15 +126,15 @@
 }
 ```
 
-返回的 `project_instructions` 为工作目录里的交接说明（`CLAUDE.local.md`）开关，`global_instructions` 为全局 AI 说明开关，两者都只在用户打开后为 true。`global_instructions_preview` 是打开全局说明时会写什么、写到哪：`files`（各工具现有的全局说明文件）、`missing`（未安装而跳过的工具）、`body`（要写的那一段，没有群也没有别的设备时为空）和 `confirm`（打开时要带回的确认值）。`project_instructions_status` 是本地化说明，说明写入位置、未安装的工具、Git 已跟踪而没写的文件夹和更新失败情况。`project_instructions_files` 是当前含本安装的说明段、Git 排除文件里本安装加的行或本安装 Claude 会话钩子的文件绝对路径数组，去重排序，无写入时为 `[]`。这些全部经 `swall/hooks.py` 一处写、一张登记表（`data/hook_folders.json`）记、按同一套规则撤。
+返回的 `project_instructions` 为工作目录里的交接说明（`CLAUDE.local.md`）开关，`global_instructions` 为全局 AI 说明开关，两者默认都是 true。没存过 `global_instructions` 时跟随存着的 `project_instructions`（只有一个开关的旧版存的“关”对两处都算）。`global_instructions_preview` 是打开全局说明时会写什么、写到哪：`files`（各工具的全局说明文件）、`in_git`（在 Git 仓库里又没被忽略、或那个仓库 Dot Bridge 的 Git 读不了，因此跳过的文件）、`linked`（本身是链接、因此跳过的文件）、`missing`（未安装而跳过的工具）、`body`（要写的那一段，没有群也没有别的设备时为空）和 `confirm`（打开时要带回的确认值）。`project_instructions_status` 是本地化说明，说明写入位置、未安装的工具，以及没写或没更新的文件和原因：Git 已跟踪、Git 没忽略、文件是链接、标记里的内容被改过、是另一个安装写的、更新失败（含 Dot Bridge 的 Git 读不了所在的仓库）。`project_instructions_files` 是当前含本安装的说明段、Git 排除文件里本安装加的行或本安装 Claude 会话钩子的文件绝对路径数组，去重排序，无写入时为 `[]`。这些全部经 `swall/hooks.py` 一处写、一张登记表（`data/hook_folders.json`）记、按同一套规则撤。
 
 ### `client_set_preferences(values)`
 
 写锁。传入一个非空对象，可单独或一起修改下列字段。全部通过校验后一次保存，其他字段保持原值。
 
 - `language` 允许 zh、en、ja，保存后立即生效：窗口标题换成新语言，托盘收到通知后重画提示。
-- `project_instructions` 仅接受布尔值，默认关。打开时在各关联工作目录和「接着做」的文件夹写 `CLAUDE.local.md` 里的交接说明段（先写进该仓库自己的 Git 排除文件；Git 已跟踪它时不写，状态里说明），之后关联的文件夹也写；关闭时只删这一段，用户自己的内容不动。会话钩子不归它管，是各群“工作目录…”卡片上的勾选（见 `client_link_workdir`）。
-- `global_instructions` 仅接受布尔值，默认关。打开时必须同时带 `global_confirm`（`client_preferences` 的 `global_instructions_preview.confirm`），即窗口已经给用户看过写什么、写到哪；内容已变时返回 `code: "preview_changed"`，什么都不写。打开后只写当时给看的那些文件（Claude Code 全局 `CLAUDE.md`、Codex CLI 全局 `AGENTS.md`、Antigravity 全局 `GEMINI.md` 中存在的），以后才装的工具要重新打开才写。关闭时只删这一段。启动、升级、换语言、设备名单变化只更新已写的段，不新写。
+- `project_instructions` 仅接受布尔值，默认开。打开时在各关联工作目录和「接着做」的文件夹写 `CLAUDE.local.md` 里的交接说明段（先写进该仓库自己的 Git 排除文件；Git 已跟踪它或忽略不了它时不写，状态里说明），之后关联的文件夹也写；关闭时只删这一段，用户自己的内容不动，标记里的内容被改过时留着。只改它时，还没存过的 `global_instructions` 按原来的值一并存下，不跟着变。会话钩子不归它管，是各群“工作目录…”卡片上的勾选（见 `client_link_workdir`）。
+- `global_instructions` 仅接受布尔值，默认开。从关到开时必须同时带 `global_confirm`（`client_preferences` 的 `global_instructions_preview.confirm`），即窗口已经给用户看过写什么、写到哪；内容已变时返回 `code: "preview_changed"`，什么都不写。开着时写进已装工具的全局说明文件（Claude Code 的 `CLAUDE.md`、Codex CLI 的 `AGENTS.md`、Antigravity 的 `GEMINI.md`），以后才装的工具在下次启动或内容变化时补写；没有群也没有别的设备时不写。用户没存过这个值而第一次自动写时，通知信箱里加一条 `instructions`（哪些文件、在哪里关），只此一次。关闭时只删这一段，标记里的内容被改过时留着。用户手工删掉的段落在启动、升级、换语言、换后端、设备名单变化时都不写回，关掉再打开才写。
 - `group_list_quiet_open` 仅接受布尔值，默认 false：侧边栏群列表末尾“较久没有动静”是否展开，随 `drawer_data` 返回。
 - `default_workdir` 未设置时为安装目录下的 `work`，显式传 null 清除建议。接受现有目录或父目录存在的新目录的绝对路径。保存不会创建目录。添加群组和群的“工作目录…”卡片在本机找工作目录时看它本身、它下一层的文件夹和它的 `owner/name` 子目录，找到的只列出来让用户选，不自动填（见 `client_add_group_check`）。读取和保存偏好成功返回 `code: "ok"`，目录不合法返回 `workdir_invalid`，其余未分类失败为 `preferences_failed`。
 
@@ -528,7 +528,7 @@ Dot Bridge 自己写的通知另带下列字段，存的是怎么写这句话，
 
 这样的通知存进 `data/state.json` 的 `title` 和 `text` 是中文原文，供旧版本读取。没有这些键的旧通知按原文对照固定句式翻译，对不上的照原样返回。
 
-`at` 为 Unix 秒，公告的 `sender` 为 GitHub login，正文按纯文本显示。类型为 `invite_accepted`、`invite_declined`、`member_joined`、`member_left`、`member_muted`、`member_unmuted`、`write_granted`、`joined_group`、`announcement`、`delivery_failed`、`handoff`（转交后 24 小时还没标为已读，或没有会话领取）、`update`（客户端或桥更新）、`repo_public`（已添加的群所在的仓库从私有或企业内可见变成了公开：哪一次查询先看到就由它记一条，同一次变化只记一次；第一次查到的结果只作基准，公开变回私有不记）。`repo_public` 不受免打扰和静音影响，照常进气泡。本人已静音的群，其余通知（`delivery_failed` 除外）记为已读，不进气泡，也不算进 `unread`。投递失败标题为“已读未同步”或“信件未发出”，text 含文件名和原因。管理员可在通知面板[预览并发送公告](multigroup.md#管理员公告)，也可使用 CLI `main.py announce <群组键> --file <UTF-8 文件> [--confirm <预览哈希>]`。
+`at` 为 Unix 秒，公告的 `sender` 为 GitHub login，正文按纯文本显示。类型为 `invite_accepted`、`invite_declined`、`member_joined`、`member_left`、`member_muted`、`member_unmuted`、`write_granted`、`joined_group`、`announcement`、`delivery_failed`、`handoff`（转交后 24 小时还没标为已读，或没有会话领取）、`update`（客户端或桥更新）、`instructions`（第一次在全局 AI 说明文件里写了说明：哪些文件、在哪里关）、`repo_public`（已添加的群所在的仓库从私有或企业内可见变成了公开：哪一次查询先看到就由它记一条，同一次变化只记一次；第一次查到的结果只作基准，公开变回私有不记）。`repo_public` 不受免打扰和静音影响，照常进气泡。本人已静音的群，其余通知（`delivery_failed` 除外）记为已读，不进气泡，也不算进 `unread`。投递失败标题为“已读未同步”或“信件未发出”，text 含文件名和原因。管理员可在通知面板[预览并发送公告](multigroup.md#管理员公告)，也可使用 CLI `main.py announce <群组键> --file <UTF-8 文件> [--confirm <预览哈希>]`。
 
 ### `client_notice_history(offset=0, limit=50)`
 

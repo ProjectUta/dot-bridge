@@ -330,6 +330,12 @@ MESSAGES = {
         "[{group}] Skipped without a notice, as it cannot be pushed to: {detail}",
         "[{group}] プッシュできないため、通知せずにスキップしました：{detail}",
     ),
+    # Leaving every group skips one whose member list does not have the user ({detail} says so): nothing to leave.
+    "grp_bye_not_listed": (
+        "[{group}] 不用退出，跳过、不通知：{detail}",
+        "[{group}] Skipped without a notice, as there is nothing to leave: {detail}",
+        "[{group}] 退出する必要がないため、通知せずにスキップしました：{detail}",
+    ),
     "grp_bye_error": ("安全墙：{detail}", "Safety wall: {detail}", "安全ウォール：{detail}"),
     "grp_bye_dry_failed": (
         "干跑未完成，具体内容请在审核窗口查看。",
@@ -451,10 +457,6 @@ DIAGNOSTICS = {
     '该文件夹的 .gitignore 让 Git 不忽略 Dot Bridge 要写的文件，Dot Bridge 不往里写，免得本机路径和账号被提交进群仓库': (
         "This folder's .gitignore keeps Git from ignoring the files Dot Bridge would write, so Dot Bridge does not write them: this device's paths and your account would be committed to the group's repository.",
         'このフォルダーの .gitignore により、Dot Bridge が書き込むファイルが Git の対象外になりません。この端末のパスとアカウントがグループのリポジトリにコミットされてしまうため、書き込みません。',
-    ),
-    'Git 已跟踪该文件夹的 CLAUDE.local.md，Dot Bridge 不往里写交接说明，免得本机路径被提交进群仓库。请先让 Git 不再跟踪它（git rm --cached），或关掉“工作目录里的 AI 交接说明”': (
-        "Git tracks CLAUDE.local.md in this folder, so Dot Bridge does not write its handoff instructions into it: this device's paths would be committed to the group's repository. Have Git stop tracking it (git rm --cached), or turn off AI handoff instructions in working folders.",
-        'このフォルダーの CLAUDE.local.md は Git で管理されているため、Dot Bridge は引き継ぎの説明を書き込みません。この端末のパスがグループのリポジトリにコミットされてしまいます。Git の管理から外す（git rm --cached）か、「作業フォルダーの AI 引き継ぎ説明」をオフにしてください。',
     ),
     "会话钩子选项必须是布尔值": ("The session hook option must be true or false.",
                           "セッションフックのオプションは true か false で指定してください。"),

@@ -3,8 +3,8 @@ real Git repositories: linking, upgrading, switching the analysis backend, turni
 off, unlinking, linking again (a linked worktree, a submodule), leaving, every kind of uninstall, and an install
 folder deleted by hand. After each step: nothing shows in `git status`, the exclude files hold only the lines still
 needed, and what the user wrote (their settings, a command they added to the hook, their backup, their exclude
-lines, their text in the global files) is as they left it; nothing is written that the user did not turn on, and an
-uninstall never stops for the user's own files.
+lines, their text in the global files) is as they left it; no hook is written that the user did not tick, nothing
+that is turned off, and an uninstall never stops for the user's own files.
 """
 from contextlib import redirect_stdout
 from io import StringIO
@@ -79,12 +79,13 @@ class FlowTests(HookFixture):
         return top, sub
 
     def test_link_upgrade_switch_global_unlink_relink_leave_and_uninstall(self):
-        write_json(self.store.data / "settings.json", dict(ai_backend="claude", ai_config_backend=None))
+        write_json(self.store.data / "settings.json", dict(ai_backend="claude", ai_config_backend=None,
+                                                           project_instructions=False, global_instructions=False))
         self.add()
         api = self.api()
 
         # Linking (Claude is the analysis backend: the hook by default): the user's settings keep what they had,
-        # Git shows nothing; CLAUDE.local.md and the global file are not written (not turned on).
+        # Git shows nothing; CLAUDE.local.md and the global file are not written (turned off).
         self.assertIs(api.client_link_workdir(KEY, str(self.work_dir))["session_hooks"], True)
         merged = read_json(self.settings_file)
         self.assertEqual((merged["permissions"], merged["env"]), (USER["permissions"], {"BRIDGE_ME": "bob"}))
@@ -206,9 +207,9 @@ class FlowTests(HookFixture):
                                   capture_output=True)
             self.assertEqual(done.returncode, 0, done.stderr)
 
-    def test_a_section_that_cannot_be_taken_out_is_said_with_its_own_file(self):
-        # An end mark deleted by hand: uninstalling stops and names the file it is in, not always CLAUDE.local.md.
-        # Positive control: with the mark back, the same uninstall takes it out.
+    def test_a_section_changed_by_hand_is_kept_and_said_with_its_own_file(self):
+        # An end mark deleted by hand, or a word of the section changed: uninstalling leaves it, names the file it is
+        # in (not always CLAUDE.local.md) and goes on. Positive control: as written, the same uninstall takes it out.
         write_json(self.store.data / "settings.json", dict(ai_backend="claude", ai_config_backend=None))
         codex = hooks.targets()["Codex CLI"]
         codex.parent.mkdir()
@@ -216,15 +217,18 @@ class FlowTests(HookFixture):
         api = self.api()
         self.turn_global(api, True)
         written = codex.read_bytes()
-        codex.write_bytes(written.replace(hooks.END.encode(), b""))
-        with self.assertRaises(RuntimeError) as failed:
-            self.uninstall("portable")
-        self.assertEqual(codex.name, "AGENTS.md")
-        self.assertIn(str(codex), str(failed.exception))
-        self.assertIn("AGENTS.md)", str(failed.exception).replace("）", ")"))
-        self.assertNotIn(hooks.RULES, str(failed.exception))
-        self.assertIn(hooks.BEGIN.encode(), codex.read_bytes())
-        codex.write_bytes(written)
+        for changed in (written.replace(hooks.END.encode(), b""), written.replace(b"DEVICE", b"laptop")):
+            codex.write_bytes(changed)
+            said = [line for line in self.uninstall("portable") if codex.name in line]
+            self.assertEqual(codex.name, "AGENTS.md")
+            self.assertEqual(len(said), 1, said)
+            self.assertIn(str(codex), said[0])
+            self.assertNotIn(hooks.RULES, said[0])
+            self.assertEqual(codex.read_bytes(), changed)
+            self.turn_global(api, False)
+            codex.unlink()
+            self.turn_global(api, True)
+            self.assertEqual(codex.read_bytes(), written)
         self.uninstall("portable")
         self.assertFalse(codex.exists())
 
@@ -249,9 +253,10 @@ class FlowTests(HookFixture):
         self.assertEqual(self.status(self.work_dir), shown)   # both the user's: as git status showed them before
 
     def test_turning_the_global_files_on_needs_what_was_shown(self):
-        # Nothing reaches a global file without the user: not starting, not linking, not a request that was not
-        # shown what it writes.
-        write_json(self.store.data / "settings.json", dict(ai_backend="claude", ai_config_backend=None))
+        # Once turned off, nothing reaches a global file without the user: not starting, not linking, not a request
+        # that was not shown what it writes.
+        write_json(self.store.data / "settings.json", dict(ai_backend="claude", ai_config_backend=None,
+                                                           global_instructions=False))
         self.add(workdir=self.work_dir)
         api = self.api()
         self.assertTrue(hooks.startup(self.root, read_json(self.config)))
@@ -259,12 +264,13 @@ class FlowTests(HookFixture):
         self.assertFalse(api.client_set_preferences(dict(global_instructions=True, global_confirm="0" * 16))["ok"])
         self.assertFalse(api.client_set_preferences(dict(global_instructions=True))["ok"])
         self.assertEqual(self.global_file.read_bytes(), b"# my own rules\r\n")
-        self.assertFalse(read_json(self.store.data / "settings.json").get("global_instructions"))
+        self.assertIs(read_json(self.store.data / "settings.json")["global_instructions"], False)
 
     def test_what_was_shown_includes_which_files(self):
         # A tool installed after the window showed what turning it on writes: what was confirmed no longer fits, and
         # nothing is written until it has been shown again with that tool's file.
-        write_json(self.store.data / "settings.json", dict(ai_backend="claude", ai_config_backend=None))
+        write_json(self.store.data / "settings.json", dict(ai_backend="claude", ai_config_backend=None,
+                                                           global_instructions=False))
         self.add(workdir=self.work_dir)
         api = self.api()
         shown = api.client_preferences()["global_instructions_preview"]

@@ -3223,6 +3223,11 @@ class _Wizard(Api):
             "completed_at": datetime.now().astimezone().isoformat(),
             "version": health.install_code(root) or "dev",
         })
+        # Its first page has the switches of the AI instructions: kept as they were left there, the user knows them
+        # (hooks.tell).
+        for key in ("project_instructions", "global_instructions"):
+            with suppress(OSError, ValueError):
+                prefs.setdefault(self._store.data, key, prefs.value(prefs.load(self._store.data), key))
         return {"ok": True, "code": "ok", "project_folders": self.client_group_project_folders()}
 
     @_read

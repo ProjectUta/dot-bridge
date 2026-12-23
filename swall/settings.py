@@ -38,6 +38,7 @@ class Key(NamedTuple):
     default: Any             # what a reader takes when the key is missing or its value is not valid
     valid: Callable = None   # more than the type, when needed
     legacy: bool = False     # still read, no longer written
+    follows: str = None      # the key whose value it takes while it has none of its own saved
 
 
 def _backend(value):
@@ -64,9 +65,11 @@ SCHEMA = {
     "default_workdir": Key((str, type(None)), None),
     "device_save_dir": Key(str, None),         # None: device_files.receive_folder
     "device_handoff_folder": Key(str, None),   # where AI sessions for device messages work (handoff.workspace_view)
-    # Both off unless the user turned them on (hooks.setting).
-    "project_instructions": Key(bool, False),
-    "global_instructions": Key(bool, False),
+    # The AI instructions this installation writes (swall.hooks): both on unless the user turned them off. One version
+    # had a single switch for both, project_instructions: where that was turned off, the global one is off too, until
+    # it has a value of its own (_write_locked gives it one as soon as the other is changed here).
+    "project_instructions": Key(bool, True),
+    "global_instructions": Key(bool, True, follows="project_instructions"),
     "theme": Key(str, "system", THEMES.__contains__),
     "close_action": Key(str, None, CLOSE_ACTIONS.__contains__),
     # Any string the user saved is shown as it is; the tray registers the default when it cannot parse it.
@@ -101,13 +104,20 @@ def default(key):
 
 
 def value(settings, key):
-    """What a reader takes for key: the saved value when it has the key's type and is valid, else the default.
-    settings is the file as read; anything that is not a dict (None, unreadable) has every key at its default."""
+    """What a reader takes for key: the saved value when it has the key's type and is valid, else that of the key it
+    follows, else the default. settings is the file as read; anything that is not a dict (None, unreadable) has every
+    key at its default."""
     spec = SCHEMA[key]
     saved = settings.get(key) if isinstance(settings, dict) else None
     if isinstance(saved, spec.types) and (spec.valid is None or spec.valid(saved)):
         return saved
-    return default(key)
+    return value(settings, spec.follows) if spec.follows else default(key)
+
+
+def saved(settings, key):
+    """Whether the file as read has a value of its own for key: whoever saved it has answered it, whatever the default
+    says (value covers a missing one)."""
+    return isinstance(settings, dict) and key in settings
 
 
 def work_folder(root):
@@ -181,6 +191,9 @@ def _write_locked(data, values):
         settings = read(data)
     except FileNotFoundError:
         settings = {}
+    # Changing a key changes no other: one that follows it and was never saved keeps the value it had.
+    values = {**{key: value(settings, key) for key, spec in SCHEMA.items()
+                 if spec.follows in values and key not in settings}, **values}
     settings.update(values)
     write_json(locations.settings_file(data), settings)
 

@@ -12225,25 +12225,14 @@
   }
 
   function showGlobalRules(shown) {
-    if (!shown || typeof shown.confirm !== "string") {
+    if (!window.DotBridgeRulesDialog.lines(shown)) {
       showToast(PR("toggle_fail"));
       return;
     }
     openDrawerDialog({
       title: PR("global_title"),
       confirmLabel: PR("global_confirm"),
-      build: function (body) {
-        var files = (Array.isArray(shown.files) ? shown.files : []).filter(function (p) { return typeof p === "string"; });
-        [PR("global_intro"), files.join("\n"),
-          Array.isArray(shown.missing) && shown.missing.length ? PR("global_missing", { tools: shown.missing.join(", ") }) : "",
-          typeof shown.body === "string" && shown.body ? shown.body : PR("global_none")].forEach(function (line) {
-          if (!line) return;
-          var p = document.createElement("p");
-          p.className = "device-dialog-hint";
-          p.textContent = line;
-          body.appendChild(p);
-        });
-      },
+      build: function (body) { window.DotBridgeRulesDialog.fill(body, shown); },
       onConfirm: function (dialog) { saveGlobalRules(true, shown.confirm, dialog); }
     });
   }

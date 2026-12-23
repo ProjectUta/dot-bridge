@@ -1305,7 +1305,10 @@ const assert = require("node:assert/strict");
     assert.ok(data.project_instructions_status.includes("CLAUDE.local.md"));
     assert.ok(data.project_instructions_status.includes("Codex"));
     assert.ok(data.project_instructions_status.includes("Antigravity"));
-    // Both off until the user turns them on; the global files only with what the window showed.
+    // Both on until the user turns them off; turning the global files on again needs what the window showed.
+    assert.equal((await api.preferences()).project_instructions, true);
+    assert.equal((await api.preferences()).global_instructions, true);
+    assert.equal((await api.setPreferences({project_instructions: false, global_instructions: false})).ok, true);
     assert.equal((await api.preferences()).project_instructions, false);
     assert.equal((await api.setPreferences({project_instructions: true})).ok, true);
     assert.equal((await api.preferences()).project_instructions, true);
@@ -3234,7 +3237,7 @@ const assert = require("node:assert/strict");
                                     r"|setAttribute\(\s*[\"']style")
 
     def test_setup_says_what_could_not_be_saved_beside_each_preference(self):
-        # 第 1 步每一项都是选了就存，没有保存按钮，存好了也不说（选中的就在眼前）；存不了的原因写在各自的卡片里，不在三张卡之后。
+        # 第 1 步每一项都是选了就存，没有保存按钮，存好了也不说（选中的就在眼前）；存不了的原因写在各自的卡片里，不在几张卡之后。
         class Tree(HTMLParser):
             VOID = {"meta", "link", "input", "br", "img", "hr"}
 
@@ -3258,13 +3261,14 @@ const assert = require("node:assert/strict");
         tree = Tree()
         tree.feed((WEB / "v2/setup.html").read_text("utf-8"))
         self.assertEqual(tree.stack, [])
-        self.assertEqual(tree.children["pane-prefs"], ["setup-card", "setup-card", "setup-card"])
+        self.assertEqual(tree.children["pane-prefs"], ["setup-card", "setup-card", "setup-card", "pref-rules-card"])
         self.assertNotIn("pref-save-btn", tree.parents)
 
         def card(element_id):
             return next(i for i, node in enumerate(tree.parents[element_id]) if node.get("class") == "setup-card")
 
-        for item, control in (("handoff", "pref-handoff-list"), ("workdir", "pref-workdir-input")):
+        for item, control in (("handoff", "pref-handoff-list"), ("workdir", "pref-workdir-input"),
+                              ("rules", "pref-proj-rules-btn"), ("rules", "pref-global-rules-btn")):
             at = card(control)
             self.assertIs(tree.parents[f"pref-{item}-error"][at], tree.parents[control][at], item)
             self.assertNotIn(f"pref-{item}-badge", tree.parents)
