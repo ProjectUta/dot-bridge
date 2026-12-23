@@ -4066,9 +4066,12 @@
     // omitted, the folder linked now keeps what it has and another one gets the reminder (Claude is the sample
     // analysis backend). runningHooks: the tick of the hooks for running sessions (the handoff dialog's, the
     // card's second one): true turns the reminder on as well, false takes only them out.
-    linkWorkdir: function (group, folder, confirmed, sessionHooks, runningHooks) {
+    linkWorkdir: function (group, folder, confirmed, sessionHooks, runningHooks, legacyHooks) {
       if (confirmed !== undefined && confirmed !== true) return Promise.resolve({ok: false, code: "confirm_required"});
       if (isPywebviewPresent()) {
+        if (legacyHooks === true) {
+          return callApi("client_link_workdir", [group, folder, true, sessionHooks, runningHooks, true]);
+        }
         if (typeof runningHooks === "boolean") {
           return callApi("client_link_workdir", [group, folder, true,
             typeof sessionHooks === "boolean" ? sessionHooks : null, runningHooks]);

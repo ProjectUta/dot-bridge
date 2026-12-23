@@ -2,9 +2,10 @@
 from contextlib import contextmanager
 import os
 from pathlib import Path
-import shutil
 import tempfile
 import uuid
+
+from .remove_portable import rmtree
 
 
 def create(path):
@@ -57,4 +58,4 @@ def staging(root, prefix):
     try:
         yield path
     finally:
-        shutil.rmtree(path)
+        rmtree(path)

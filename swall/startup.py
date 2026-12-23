@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 
 from . import locations
+from .remove_portable import unlink
 
 
 def special(kind):
@@ -76,7 +77,7 @@ def change(root, enabled):
     if enabled:
         receipt.write_bytes(hashlib.sha256(path.read_bytes()).hexdigest().encode())
     else:
-        receipt.unlink(missing_ok=True)
+        unlink(receipt, missing_ok=True)
     return existed
 
 

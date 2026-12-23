@@ -8,7 +8,7 @@ import re
 import sys
 
 from . import credstore, ghauth, i18n, locations, registration, startup
-from .remove_portable import RECEIPT, package_names
+from .remove_portable import RECEIPT, package_names, unlink
 from .state import _mutex, read_json, write_json
 
 # Match the old installer's ownership checks without loading installer scripts.
@@ -130,7 +130,7 @@ def prune(root):
             if not any(path.iterdir()):
                 path.rmdir()
         else:
-            path.unlink()
+            unlink(path)
             removed += 1
 
     for path in root.iterdir():
@@ -239,7 +239,7 @@ def upgrade(root):
                 pending += ["tasks", "links", "hooks", "keys", "github"]
             report = dict(pending=pending, enabled=enabled, legacy=legacy, shown=False, results={})
             write_json(_report(root), report)
-            marker.unlink(missing_ok=True)
+            unlink(marker, missing_ok=True)
 
         operations = dict(tasks=lambda: startup.powershell(_WINDOWS, DB_ROOT=root),
                           apps=lambda: registration.register(root),

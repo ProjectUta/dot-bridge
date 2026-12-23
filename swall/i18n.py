@@ -80,13 +80,17 @@ _MESSAGES = {
     "remove_again": ("处理好上面的问题后再卸载一次，会接着做完", "Fix the problem above and uninstall again to finish",
                      "上の問題を解決してからもう一度アンインストールすると、続きから完了します"),
     # A step that fails once the program has been closed: what to do, that it is closed and how to open it again (its
-    # shortcuts may be gone: {path} is the program itself), or that a part of it is deleted already.
+    # shortcuts may be gone: {path} is the program itself), or that a part of it is deleted already, and while its
+    # uninstaller still works (remove_portable.left; {path}), how to go on.
     "remove_cleanup": ("请检查权限并手动处理", "Check permissions and resolve manually", "権限を確認し手動で処理してください"),
     "remove_closed": ("Dot Bridge 已关闭。要再打开，请双击 {path}", "Dot Bridge is closed. To open it again, double-click {path}",
                       "Dot Bridge は終了しています。もう一度開くには {path} をダブルクリックしてください"),
     "remove_partly": ("Dot Bridge 已关闭，程序已删掉一部分。要再用，请重新安装",
                       "Dot Bridge is closed and partly deleted. To use it again, install it again",
                       "Dot Bridge は終了し、プログラムの一部は削除済みです。もう一度使うには再インストールしてください"),
+    "remove_again_here": ("要接着卸载，处理好上面的问题后双击 {path}",
+                          "To finish uninstalling, fix the problem above, then double-click {path}",
+                          "アンインストールを続けるには、上の問題を解決してから {path} をダブルクリックしてください"),
     # What became of each group, said at the end (maintenance.group_lines); {detail}: why it was not left.
     # remove_member: to one who is only reinstalling, and left none.
     "remove_left": ("已退出群 {group}", "Left group {group}", "グループ {group} から退出しました"),
@@ -585,6 +589,12 @@ _MESSAGES = {
         "Local checks will continue without AI analysis or result cards. Confirm to skip AI analysis.",
         "ローカルチェックは続きますが、AI 分析と結果の表示は行いません。スキップする場合は確認してください。",
     ),
+    "workdir_registry": ("无法读取提醒记录。请检查 hook_folders.json。",
+                         "Cannot read the reminder records. Check hook_folders.json.",
+                         "リマインダーの記録を読み取れません。hook_folders.json を確認してください。"),
+    "workdir_hooks_failed": ("无法更改会话提醒。请检查文件夹的写入权限。",
+                             "Could not change the session reminder. Check folder write permissions.",
+                             "セッションのリマインダーを変更できません。フォルダーの書き込み権限を確認してください。"),
     "workdir_invalid": ("请选择现有文件夹的绝对路径。", "Choose an absolute path to an existing folder.",
                         "既存のフォルダーの絶対パスを指定してください。"),
     "target_unavailable": ("请选择本机检测到的交接去处。", "Choose a handoff target detected on this device.",

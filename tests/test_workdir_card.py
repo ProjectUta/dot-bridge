@@ -712,6 +712,39 @@ run(async () => {
 });
 """
 
+LEGACY = HEAD + r"""
+const calls = [];
+let answer = {ok: false, error: "Could not change the session reminder."};
+const page = openPage("drawer.html", {search: "", api: {
+  client_handshake: () => ({ok: true, language: "en"}),
+  get_settings: () => ({ok: true, language: "en", theme: "light", options: [], backend: null}),
+  drawer_data: () => ({ok: true, groups: [{group: "o/g", label: "G", me: "ann", members: ["ann"],
+                                            legacy_hook_folder: "/old/g"}], pending: []}),
+  client_workdir_candidates: () => ({ok: true, candidates: [], session_hooks: false}),
+  client_link_workdir: (...args) => { calls.push(args); return answer; }
+}});
+run(async () => {
+  await page.ready;
+  await openFromMenu(page, "G", "Working folder…");
+  const tick = byId("workdir-hooks");
+  assert.deepEqual([card().now, card().unlink, tick.checked], ["/old/g", false, false]);
+  tick.checked = true;
+  page.fire(tick, "change");
+  await page.settle();
+  assert.deepEqual(calls.pop(), ["o/g", "/old/g", true, true, null, true]);
+  assert.deepEqual([tick.checked, card().error], [false, answer.error]);
+  for (const want of [true, false]) {
+    answer = {ok: true, workdir: null, session_hooks: want};
+    tick.checked = want;
+    page.fire(tick, "change");
+    await page.settle();
+    assert.deepEqual(calls.pop(), ["o/g", "/old/g", true, want, null, true]);
+    assert.deepEqual([tick.checked, card().error, card().now], [want, null, "/old/g"]);
+  }
+  console.log("ok");
+});
+"""
+
 RUNNING = HEAD + r"""
 // B5b: the tick of the hooks for running sessions. Only the handoff dialog's tick writes them; the card has the
 // same tick only while the linked folder has them, to turn them off (and on again at once, for that folder, while
@@ -834,6 +867,9 @@ class WorkdirCardTests(unittest.TestCase):
 
     def test_link_change_unlink_and_pick_with_the_backend(self):
         self.node(BACKEND)
+
+    def test_legacy_reminder_changes_the_displayed_folder_immediately(self):
+        self.assertEqual(self.node(LEGACY), "ok")
 
     def test_the_reminder_tick_says_and_changes_what_the_folder_has(self):
         self.assertEqual(self.node(HOOKS), "ok")

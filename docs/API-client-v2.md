@@ -380,7 +380,7 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 ### `client_group_project_folders()`
 
-抽屉和引导共用 `DotBridgeData.groupProjectFolders()`，每个群返回一行。只展示关联的 `workdir`（用户的工作克隆）。加入群组结果顶层的 `path` 是 Dot Bridge 收发用的独立克隆，不能作为工作目录。加入、建桥确认及命令行 `link-workdir` 的成功结果用 `project_folder` 返回同一结构（不带 `session_hooks`）。这里每行另带 `session_hooks`：引导关联该群文件夹时“在这个文件夹的 Claude Code 会话开头提醒信件”那个勾的初始值，与 `client_workdir_candidates` 的同名字段相同（已关联时是该文件夹里现在有没有，未关联时是分析后端是不是 Claude）。
+抽屉和引导共用 `DotBridgeData.groupProjectFolders()`，每个群返回一行。只展示关联的 `workdir`（用户的工作克隆）。加入群组结果顶层的 `path` 是 Dot Bridge 收发用的独立克隆，不能作为工作目录。加入、建桥确认及命令行 `link-workdir` 的成功结果用 `project_folder` 返回同一结构（不带 `session_hooks`）。这里每行另带 `session_hooks`：引导关联该群文件夹时“在这个文件夹的 Claude Code 会话开头提醒信件”那个勾的初始值，与 `client_workdir_candidates` 的同名字段相同（已关联时是该文件夹里现在有没有，未关联时是分析后端是不是 Claude）；早期整仓群没关联文件夹，这里仍按未关联算，那个接口给的是群自己的克隆里现在有没有（见 `client_link_workdir`）。
 
 ```json
 {"args":[],"result":[
@@ -436,11 +436,17 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 {"args":["example-org/team-chat","  讨论组  "],"result":{"ok":true,"group":"example-org/team-chat","label":"讨论组"}}
 ```
 
-### `client_link_workdir(group, folder, confirmed=true, session_hooks=null, running_hooks=null)`
+### `client_link_workdir(group, folder, confirmed=true, session_hooks=null, running_hooks=null, legacy_hooks=false)`
 
 抽屉和引导复用此接口。两参数调用保持原有行为。显式传第三个参数时只接受布尔值 true，否则返回 `confirm_required`。关联和解除关联分别返回 `code=linked`、`code=unlinked`，保留 `group` 和 `workdir`，另带 `project_folder`。群行文件夹按钮打开的卡片要选文件夹时转到“工作目录…”卡片；引导先展示群名、路径、与“工作目录…”卡片相同的信件提醒勾（初始值取 `client_group_project_folders` 该行的 `session_hooks`，确认时作为 `session_hooks` 传入）和“工作目录里的 AI 交接说明”是否打开（它只管 `CLAUDE.local.md`），用户确认后再关联。转交对话框里关联文件夹时同样给这个勾（初始值取 `handoff_preview` 该群的 `session_hooks`），选择文件夹后作为 `session_hooks` 传入。
 
 写锁。把本机的一个文件夹关联为该群的工作目录，已关联别的文件夹时改成这个：先照 `client_unlink_workdir` 撤掉旧文件夹里的项，再关联新的。只读群也能用，它只改本机的配置和该文件夹里的设置，不碰仓库。`folder` 须是绝对路径。默认群的是该群仓库在本机的克隆根目录（`origin` 指向同一个 `owner/name`）；仓库里另外的群（键有三段）可以是任意文件夹，别的项目的、不是 Git 仓库的都行，但它自己不是 Git 工作树、下一层里却有 Git 项目时不收（`workdir_too_broad`）。都不能是用户主目录或磁盘根目录，不能与 Dot Bridge 的安装目录、数据目录（含各群的 Dot Bridge 克隆）或别的群的目录重叠，与加群时选工作目录的规则相同。例外是同一个仓库的几个群可以关联同一个文件夹（`locations.linked_groups`；旧的整仓群自己的克隆也算），本人在这些群里的成员名须相同（不分大小写）：另一个仓库的群已经在用时返回 `workdir_repo_conflict`，成员名不同时返回 `workdir_me_conflict`，仍不能一个套着另一个。一个文件夹有几个群时，信件提醒、`BRIDGE_ME` 和带进交接单的钩子是这个文件夹的，不是某个群的：不传勾选时保持文件夹现有的样子，勾掉对几个群都生效，返回的 `session_hooks`、`running_hooks` 照文件夹里实际有的给。`session_hooks` 是卡片上“在这个文件夹的 Claude Code 会话开头提醒信件”的勾选：`true` 时按 [SPEC-auto-setup](specs/SPEC-auto-setup.md) §2 往该文件夹的 `.claude/settings.local.json` 合并 `env.BRIDGE_ME` 和会话开头的 session-report 钩子（原文件先备份为 `settings.local.json.bak`，已有这个名字的文件时不覆盖；写之前先把这两个文件写进该仓库自己的 Git 排除文件，Git 已跟踪它们时返回 `workdir_tracked`）；对现在关联的文件夹传 `false` 撤掉它们，照 `client_unlink_workdir` 的规则（借用的文件夹关联以后不再合规则的，例如里面放进了 Git 项目，也能这样关掉；关掉 `running_hooks` 同样）；不传时现在关联的文件夹保持原样，别的文件夹在分析后端是 Claude 时写。`running_hooks` 是“在这个文件夹的会话里带进交接单”的勾选，只有转交对话框选“交给正在运行的会话”时给它写入（工作目录卡片在文件夹已有这些钩子时给同一个勾，用来关掉）：`true` 时另外合并三条钩子（SessionStart 的 session-start、UserPromptSubmit 的 handoff-inbox、SessionEnd 的 session-end），信件提醒没开的一并打开；`false` 时只从现在关联的这个文件夹撤掉这三条，信件提醒和 `BRIDGE_ME` 不动；省略或 `null`：维持原样，别的文件夹不写。不能同时传 `session_hooks: false` 和 `running_hooks: true`。升级、重装、启动和切换分析后端从不新加这三条，已经有的照旧重写。钩子的写法跟着 Claude Code 会用的 shell：Windows 上找得到 Git Bash（与 Claude Code 的找法相同：`CLAUDE_CODE_GIT_BASH_PATH`，再看 Git for Windows 的默认位置和 PATH 上第一个 git 所在安装的 `bin\bash.exe`；MinGit 没有）时写 sh 写法、不写 `shell` 字段，找不到时写 PowerShell 写法并写明 `"shell": "powershell"`；安装、升级、切换分析后端和程序启动时重新判断，只重写本安装自己的条目。`running_hooks` 传了 `true` 而设置已被 Git 跟踪时同样返回 `workdir_tracked`。返回的 `session_hooks` 是文件夹里现在有没有信件提醒，`running_hooks` 是有没有带进交接单的钩子。这个文件夹不再带进交接单时（换了文件夹、关掉提醒或这三条、解除关联），那里还没被会话领取的投递当场撤回（见 `handoff_confirm` 的 `running`）。命令行 `main.py link-workdir <键> <目录> [--session-hooks on|off]` 走同一段逻辑。成功后窗口照常刷新，`drawer_data` 里该群的 `workdir` 随之变化。失败时配置和设置文件都不变，按原因带 `code`（见[失败代码](#失败代码)）。
+
+早期的整仓群（配置里没有 `workdir` 键，`scope` 不是 `bridge`）的钩子就在群自己的克隆里。配置里有 GitHub 仓库名可以核对时，`drawer_data` 的群行用 `legacy_hook_folder` 给出这个文件夹，工作目录卡片显示它，两个勾的初始值照文件里实际有的给，“解除关联”不能点。改勾时传 `legacy_hooks: true` 和要改的那个勾（两个都不传时按参数无效拒绝）：只改这个文件夹里的钩子和它的记录，不写 `workdir`，返回的 `workdir` 仍是 null。后端在锁内核对 `folder` 就是该群现在的 `path`，不是时返回 `workdir_overlap`；不带这个参数时照旧不能关联群自己的克隆。`workdir` 为 null 的群不算早期的群。
+
+带了任一个勾而 `data/hook_folders.json` 读不懂，或者设置文件、它所在的文件夹没有写入权限时，返回 `workdir_settings`，什么都不改。
+
+每个新装的版本第一次启动时（`data/hook_version.json` 记着上次的版本），记录里信件提醒开着、文件夹里的钩子却不在了的（设置文件丢了、被换回旧的），补回信件提醒，早期整仓群的克隆也一样；补了和没补成都记进日志（`hook_restored`、`hook_restore_failed`）。勾掉的、用户在钩子命令后追加过自己命令的不补，带进交接单的三条不新加，`CLAUDE.local.md` 里用户手工删掉的段不写回。同一版本的后几次启动、扫描和切换后端都不补。
 
 ```json
 {"args":["example-org/team-chat","D:\\Projects\\team-chat",true,true],"result":{"ok":true,"group":"example-org/team-chat","workdir":"D:\\Projects\\team-chat","session_hooks":true,"running_hooks":false}}
@@ -596,7 +602,7 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 `label` 是群的显示名，只在 `groups.group_label` 一处算：本机改过的名字（`set_group_label`）优先，其次是本群已审的 `GROUP.md` 里的名字，都没有时是仓库名（同一仓库里别的群是“仓库名 · 文件夹名”）。`group_name` 是不算本机改名的那个名字，本机改过时另带 `renamed: true`。本群已审的 `GROUP.md` 合规时带 `info`：`{name, purpose, project}`，`purpose` 是线上值“开发”“闲聊”“其他”之一（显示时经 `DotBridgeI18n.wire("group_purpose", …)`），`project` 可为空串，只用来显示；没审过或不合规时没有 `info`。
 
-每个群含布尔字段 `awaiting_write`（只读且已发送加入请求），以及 `exposure`（本机最近一次查到的仓库可见性，取值同 `client_add_group_check`，还没查过时为 `unknown`，不联网；`public` 时群名那一行末尾一直带“公开”标签）。关联了工作目录的群另带 `workdir`（本机的绝对路径，见 `client_link_workdir`），没关联时没有这个字段。待审信件也带有发信人的 `departed`。
+每个群含布尔字段 `awaiting_write`（只读且已发送加入请求），以及 `exposure`（本机最近一次查到的仓库可见性，取值同 `client_add_group_check`，还没查过时为 `unknown`，不联网；`public` 时群名那一行末尾一直带“公开”标签）。关联了工作目录的群另带 `workdir`（本机的绝对路径，见 `client_link_workdir`），没关联时没有这个字段；早期整仓群改带 `legacy_hook_folder`（钩子所在的群自己的克隆，见同一节）。待审信件也带有发信人的 `departed`。
 
 `discovered` 是在本机发现、还没加入的群，见 `client_discovered`。
 
@@ -2156,7 +2162,7 @@ main.py send-status ID [--json]
 | `workdir_too_broad` | 同上 | 仓库里默认群以外的群：文件夹自己不是 Git 工作树，下一层里却有 Git 项目，写在这里的说明会被它们的会话读到 |
 | `workdir_repo_conflict` | 同上 | 文件夹已关联另一个仓库的群 |
 | `workdir_me_conflict` | 同上 | 文件夹已关联同一仓库的群，本人在那个群里用的是另一个成员名 |
-| `workdir_settings` | 同上，以及 `client_unlink_workdir` | 关联时：文件夹的 `.claude/settings.local.json`（或它所在的目录）是链接或读不懂，不能自动合并。更改或解除时：旧文件夹的设置里还有本安装的钩子，但它（或它所在的目录、它的备份）是链接或读不懂，不能自动撤掉。文件原样留着，改好后再试 |
+| `workdir_settings` | 同上，以及 `client_unlink_workdir` | 关联时：文件夹的 `.claude/settings.local.json`（或它所在的目录）是链接或读不懂，不能自动合并。带了勾时另有：没有写入权限，或者 `data/hook_folders.json` 读不懂。更改或解除时：旧文件夹的设置里还有本安装的钩子，但它（或它所在的目录、它的备份）是链接或读不懂，不能自动撤掉。文件原样留着，改好后再试 |
 | `workdir_tracked` | `client_link_workdir`（`session_hooks` 或 `running_hooks` 为 `true`） | 文件夹的 `.claude/settings.local.json` 或它的备份已被 Git 跟踪，或该仓库的 `.gitignore` 让 Git 不忽略它们：写进去的本机路径和账号会被提交进群仓库，所以不写。让 Git 不再跟踪它（`git rm --cached`），或不勾信件提醒再关联 |
 
 `workdir_invalid`、`workdir_mismatch`、`workdir_overlap`、`workdir_too_broad`、`workdir_repo_conflict`、`workdir_me_conflict` 说的是选的文件夹本身不合适：规则与每条原因的说法都在 `groupadmin.check_workdir`、`WORKDIR_REFUSED` 一处，页面的工作目录栏（`workdir_field.js`，加入、建桥、“工作目录…”卡片和安装引导共用）见到它们就把栏标出来，改了才去掉。`workdir_settings`、`workdir_tracked` 是往文件夹里写设置的问题，只说原因。

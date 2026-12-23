@@ -301,12 +301,13 @@ class ClientApi(SetupApi):
 
     def client_group_project_folders(self):
         """Each group's working folder; session_hooks: the reminder tick as linking from the setup wizard offers it,
-        as the working folder card opens with it (hooks.view)."""
+        as the working folder card opens with it, but for an old whole-repository group's own clone, which is not
+        linked (hooks.view)."""
         from .groupadmin import project_folder
         root = locations.root_of_config(self._group_config_path())
         state = self._store.read()
         return [dict(project_folder(repo, groupinfo.of(state, key)),
-                     session_hooks=hooks.view(root, repo, self._config, self._store.data))
+                     session_hooks=hooks.view(root, repo, self._config, self._store.data, link=True))
                 for key, repo in self._repos.items()]
 
     def client_open_project_folder(self, group):
@@ -560,6 +561,10 @@ class ClientApi(SetupApi):
                     from .groupadmin import _configured
                     workdir = str(_configured(workdir))
                 summary["workdir"] = workdir
+            elif hooks.legacy_hook_target(repo):
+                # Older whole-repository groups used their own clone for hooks. It is not a linked project folder.
+                # validate_config has already resolved path. Avoid touching a network drive on every refresh.
+                summary["legacy_hook_folder"] = repo["path"]
             request = state.get("join_requests", {}).get(group, {})
             summary["awaiting_write"] = bool(repo.get("readonly") and request.get("sent"))
             groups.append(summary)
@@ -878,17 +883,20 @@ class ClientApi(SetupApi):
         self._reload_groups()
         return result
 
-    def client_link_workdir(self, group, folder, confirmed=True, session_hooks=None, running_hooks=None):
+    def client_link_workdir(self, group, folder, confirmed=True, session_hooks=None, running_hooks=None,
+                            legacy_hooks=False):
         """Links (or changes) a group's working folder; a read-only group too: only this device's files change.
         session_hooks: the working folder card's tick, whether the folder gets the letter reminder and BRIDGE_ME
         (linking the folder linked now again with false takes them out, the hooks for running sessions with them);
         running_hooks: the handoff dialog's tick (and the card's second one), whether it gets the hooks for running
-        sessions (true turns the reminder on too, false leaves it); omitted, as groupadmin.link_workdir decides."""
+        sessions (true turns the reminder on too, false leaves it); omitted, as groupadmin.link_workdir decides.
+        legacy_hooks: only the ticks of an old whole-repository group's own clone (drawer_data: legacy_hook_folder)."""
         from .groupadmin import link_workdir, not_a_folder
         lang = self._lang()
         if not isinstance(group, str) or group not in self._repos:
             raise ValueError(i18n.t("missing_repo", lang))
-        if (session_hooks is not None and type(session_hooks) is not bool
+        if (type(legacy_hooks) is not bool or legacy_hooks and session_hooks is None and running_hooks is None
+                or session_hooks is not None and type(session_hooks) is not bool
                 or running_hooks is not None and type(running_hooks) is not bool
                 or session_hooks is False and running_hooks):
             raise ValueError(i18n.t("arg_invalid", lang))
@@ -898,8 +906,13 @@ class ClientApi(SetupApi):
         # The command line takes a relative path too; the rest is groupadmin.check_workdir's.
         if not folder.isprintable() or not Path(folder).expanduser().is_absolute():
             raise not_a_folder(lang)
-        result = link_workdir(self._group_config_path(), self._store, group, folder, session_hooks=session_hooks,
-                              running_hooks=running_hooks)
+        try:
+            result = link_workdir(self._group_config_path(), self._store, group, folder, session_hooks=session_hooks,
+                                  running_hooks=running_hooks, legacy_hooks=legacy_hooks)
+        except PermissionError:
+            if session_hooks is None and running_hooks is None:
+                raise
+            return dict(ok=False, code="workdir_settings", error=i18n.t("workdir_hooks_failed", lang))
         self._reload_groups()
         return dict(result, group=result["key"], code="linked")
 

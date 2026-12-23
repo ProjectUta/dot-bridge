@@ -4,11 +4,85 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 
 PROTECTED = {"data", "config.json", "文件", "项目", "tools", "tmp", "cache", ".git", ".bridge"}  # i18n: wire
 RECEIPT = "swall/update_snapshot.json"
+
+
+def _retry_unlink(path, error):
+    """Git objects on Windows are read-only. Never chmod a link or a shared file."""
+    if os.name != "nt" or not isinstance(error, PermissionError):
+        raise error
+    info = os.lstat(path)
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+            or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            or not info.st_file_attributes & stat.FILE_ATTRIBUTE_READONLY
+            or Path(path).resolve(strict=True) != Path(path).absolute()):
+        raise error
+    os.chmod(path, stat.S_IWRITE)
+    os.unlink(path)
+
+
+def _retry_rmdir(path, error):
+    """An empty folder can be read-only too, and Windows then refuses to delete it. Never chmod a link or junction."""
+    if os.name != "nt" or not isinstance(error, PermissionError):
+        raise error
+    info = os.lstat(path)
+    if (not stat.S_ISDIR(info.st_mode) or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            or not info.st_file_attributes & stat.FILE_ATTRIBUTE_READONLY
+            or Path(path).resolve(strict=True) != Path(path).absolute()):
+        raise error
+    os.chmod(path, stat.S_IWRITE)
+    os.rmdir(path)
+
+
+def _redirected(path):
+    # shutil skips links inside the tree, but would walk through a junction
+    # in the path leading to it.
+    return os.name == "nt" and path.resolve() != path.absolute()
+
+
+def unlink(path, *, missing_ok=False):
+    if _redirected(path.parent):
+        raise OSError(path)
+    try:
+        path.unlink(missing_ok=missing_ok)
+    except PermissionError as error:
+        _retry_unlink(path, error)
+
+
+def rmdir(path):
+    try:
+        path.rmdir()
+    except PermissionError as error:
+        _retry_rmdir(path, error)
+
+
+def rmtree(path, *, ignore_errors=False):
+    if _redirected(path):
+        if ignore_errors:
+            return
+        raise OSError(path)
+
+    def onexc(func, name, error):
+        try:
+            if func is os.unlink:
+                _retry_unlink(name, error)
+            elif func is os.rmdir:
+                _retry_rmdir(name, error)
+            else:
+                raise error
+        except OSError:
+            if not ignore_errors:
+                raise
+
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=onexc)
+    else:
+        shutil.rmtree(path, onerror=lambda func, name, exc: onexc(func, name, exc[1]))
 
 
 def package_names(files):
@@ -35,28 +109,38 @@ def remove(root, names):
                     or path.resolve() != path or not path.is_relative_to(root)):
                 raise ValueError(path)
             if path.is_dir():
-                shutil.rmtree(path)
+                rmtree(path)
             else:
-                path.unlink(missing_ok=True)
+                unlink(path, missing_ok=True)
             if os.path.lexists(path):
                 raise OSError(path)
         except (OSError, ValueError) as e:
-            failures.append(str(e))
+            # The plan puts mutable trees first. Keep the launcher, runtime,
+            # configuration and receipt for another uninstall if one is busy,
+            # and the settings, which say what that one keeps.
+            return [str(e)]
     parents = {parent for n in names for parent in Path(n).parents if parent.parts}
     for parent in sorted(parents, key=lambda p: -len(p.parts)):
         path = root / parent
         if not parent.anchor and ".." not in parent.parts and path.resolve() == path:
             try:
-                path.rmdir()
+                rmdir(path)
             except OSError as error:
                 if path.exists() and not any(path.iterdir()):
                     failures.append(str(error))
     try:
         if not any(root.iterdir()):
-            root.rmdir()
+            rmdir(root)
     except OSError as e:
         failures.append(str(e))
     return failures
+
+
+def left(root, job):
+    """After the deleting stopped: a part is gone, and how to go on while all that Uninstall.exe runs is still there
+    (its entry in the Windows apps is not: maintenance.clean_entries)."""
+    whole = all((root / name).exists() for name in ("Uninstall.exe", "runtime", "main.py", "config.json", RECEIPT))
+    return [job["partly"], *([job["again"]] if whole else [])]
 
 
 def retire(work, manual):
@@ -75,6 +159,8 @@ def main():
     job = json.loads((work / "job.json").read_bytes())
     root = Path(job["root"])
     lines = job["lines"]
+    if "stage" not in job:
+        failure = job["label"] + " — " + job["manual"] + " "
     deleting = False
     try:
         import _winapi
@@ -98,19 +184,19 @@ def main():
         if "stage" in job:
             import runpy
             replace = runpy.run_path(str(work / "replace_portable.py"), init_globals={
-                "package_names": package_names, "RECEIPT": RECEIPT,
+                "package_names": package_names, "RECEIPT": RECEIPT, "rmtree": rmtree,
             })
             replace["apply"](root, Path(job["stage"]))
             lines.append(job["success"])
             return
         deleting = True
         errors = remove(root, job["names"])
-        lines.extend([*(job["manual"] + " " + e for e in errors), job["partly"]] if errors else ["✓ " + str(root)])
+        lines.extend([*(failure + e for e in errors), *left(root, job)] if errors else ["✓ " + str(root)])
     except Exception as error:
         if "stage" in job:
             lines.extend([job["failure"], str(job["stage"])])
         else:
-            lines.extend([job["manual"] + " " + str(error), *([job["partly"]] if deleting else job["closed"])])
+            lines.extend([failure + str(error), *(left(root, job) if deleting else job["closed"])])
     finally:
         if lines:
             ctypes.windll.user32.MessageBoxW(None, "\n".join(lines), "Dot Bridge", 0)
