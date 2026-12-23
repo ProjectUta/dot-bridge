@@ -304,7 +304,7 @@ def _verify(git, record, limit, root):
     """root: the group's (bridgeroot.bridge_root)."""
     own = paths(root)
     branch, pin = record["branch"], record["pinned"]
-    name, oid, me = record["filename"], record["blob_id"], record["me"]
+    name, oid = record["filename"], record["blob_id"]
     git.check_delivery_refs(branch)
     git.fetch(branch)
     tip = git.pin(branch)
@@ -321,18 +321,12 @@ def _verify(git, record, limit, root):
         return 0
     if remote[1] != original[1] or remote[1] > limit:
         return 2
+    # Receipts checked since, this member's or another recipient's: the letter is the one reviewed. None unchecked.
     blobs = git.blobs([oid, remote[2]], max_letter_bytes=limit)
     raw = blobs[remote[2]]
     if not same_except_ticks(blobs[oid], raw):
         return 2
-    letter = parse_letter(name, raw.decode("utf-8"), git.roster(pin, root))
-    if isinstance(letter, FormatError) or not letter.receipts.get(me):
-        return 2
-    rows = raw.split(b"\n")
-    index = letter.receipt_lines[me]
-    rows[index] = rows[index].replace(b"- [x] ", b"- [ ] ", 1)
-    restored = git.run("hash-object", "--no-filters", "--stdin", input=b"\n".join(rows)).stdout.strip()
-    return 1 if restored == oid.encode("ascii") else 2
+    return 2 if isinstance(parse_letter(name, raw.decode("utf-8"), git.roster(pin, root)), FormatError) else 1
 
 
 def review_command(store, config_loader, token, *, fast_forward=False, yes=False):
@@ -783,31 +777,70 @@ def queue_for_session(store, folder, note, *, session=None, lang="zh"):
                                  note_in_data=inside)
 
 
-def withdraw(data, state, keys, now=None):
+def _requeue_others(store, state, name, others, now):
+    """One letter of a merged handoff file was taken back with the delivery (name): the others ({key: record}) wait
+    for a session again, in the same folder and for the same session, with a file of their own handoff files; never
+    the merged one that went back. Their records only name the new delivery: nothing changed for the user. Where that
+    cannot be (a handoff file gone, no room), they say so (withdrawn_other) and wait to go again, with one notice;
+    they are put back (state.put_back): the user knows of them, so they do not come up as new."""
+    from . import notices
+    path = Path(session_inbox.expired_dir(store.data)) / f"{name[:-5]}.withdrawn.json"
+    folder = (session_inbox.read(path) or {}).get("folder")
+    folder_key, session = session_inbox.NAME.fullmatch(name).group(1, 2)
+    group = json.loads(next(iter(others)))[0]
+    lang = i18n.current(store.data)
+    try:
+        if not isinstance(folder, str) or session_inbox.folder_key(folder) != folder_key:
+            raise ValueError(name)
+        notes = {}
+        for key in others:
+            _, filename, fingerprint = json.loads(key)
+            note = store.handoff_path(dict(repo=group, filename=filename, fingerprint=fingerprint))
+            notes[key] = _check_path(note, store.data).read_text(encoding="utf-8")
+        if len(notes) > 1:
+            note = write_merged_handoff(store, group, notes, lang)
+        delivery = queue_for_session(store, folder, note, session=None if session == "any" else session, lang=lang)
+    except (OSError, ValueError):
+        text_key = "notice_handoff_batch_withdrawn"
+        params = dict(filename=", ".join(json.loads(key)[1] for key in others))
+        notices.add(store, state, dict(key=group), "handoff", t(text_key, "zh", **params),
+                    title=t("notice_title_handoff_unclaimed", "zh"), title_key="notice_title_handoff_unclaimed",
+                    text_key=text_key, params=params)
+        for key, record in others.items():
+            record.update(outcome="unclaimed", code="withdrawn_other", unclaimed_at=now)
+            put_back(state, key)
+        return
+    for record in others.values():
+        record.update(delivery=delivery, note=note_name(store, note))
+
+
+def withdraw(store, state, keys, now=None):
     """Take back what still waits for a running session for these letters (keys of handoffs), in state (the caller
-    writes it): each went elsewhere, or is no longer waiting (read, replied to, ignored), and no session is to take
-    it in after that. A delivery leaves the inbox in one rename against a session's claim (session_inbox.withdraw):
-    one a session took first stays claimed (settle_sessions says so). A delivery for several letters (their merged
-    handoff file) goes as a whole: the others' records say so (withdrawn_other), and they wait to go again. Such a
-    record is unclaimed, with no notice: it is the user's own doing. The others are put back (state.put_back): the
-    user handed them off and knows of them, so they make the tray blink no more than they did, nor come up as new.
-    Returns whether a record changed."""
+    writes it): each went elsewhere, or is no longer waiting (read, replied to, ignored, changed by its sender, muted),
+    and no session is to take it in after that. A delivery leaves the inbox in one rename against a session's claim
+    (session_inbox.withdraw): one a session took first stays claimed (settle_sessions says so). Its record is
+    unclaimed, with no notice. A delivery for several letters (their merged handoff file) goes as a whole, and the
+    others are left for the session anew (_requeue_others): give all the letters that go at once. Returns whether a
+    record changed."""
     rows = state.get("handoffs")
     if not isinstance(rows, dict):
         return False
     names = {r["delivery"] for key in keys for r in (rows.get(key) if isinstance(rows.get(key), list) else ())
              if isinstance(r, dict) and r.get("outcome") == "queued_for_session"
              and session_inbox.NAME.fullmatch(str(r.get("delivery")))}
-    gone = {name for name in sorted(names) if session_inbox.withdraw(data, name)}
+    gone = {name: {} for name in sorted(names) if session_inbox.withdraw(store.data, name)}
     now = time.time() if now is None else now
     for key, records in rows.items() if gone else ():
         for record in records if isinstance(records, list) else ():
             if (isinstance(record, dict) and record.get("outcome") == "queued_for_session"
                     and record.get("delivery") in gone):
-                record.update(outcome="unclaimed", code="withdrawn" if key in keys else "withdrawn_other",
-                              unclaimed_at=now)
-                if key not in keys:
-                    put_back(state, key)
+                if key in keys:
+                    record.update(outcome="unclaimed", code="withdrawn", unclaimed_at=now)
+                else:
+                    gone[record["delivery"]][key] = record
+    for name, others in gone.items():
+        if others:
+            _requeue_others(store, state, name, others, now)
     return bool(gone)
 
 
@@ -816,10 +849,10 @@ def withdraw_folder(store, folder, now=None, *, group=None):
     (unlinked, changed, its hooks turned off, the group left or removed; uninstalling does the same: install_snapshot):
     no session there takes it in after that, nor later should the hooks come back. Its records are unclaimed, code
     withdrawn_folder, with no notice (the user's own doing): the letters wait to go again, the card says why, and
-    they are put back (state.put_back), as the others of a handoff file withdraw takes back: the user handed them off
-    and knows of them, so they make the tray blink no more than they did, nor come up as new. Never raises (a record
-    not written now is settled by settle_sessions, as the uninstaller's are). group: only this group no longer works
-    there, others do, so only what waits with its handoff files (Store.handoff_dir). Returns how many it took back."""
+    they are put back (state.put_back): the user handed them off and knows of them, so they make the tray blink no
+    more than they did, nor come up as new. Never raises (a record not written now is settled by settle_sessions, as
+    the uninstaller's are). group: only this group no longer works there, others do, so only what waits with its
+    handoff files (Store.handoff_dir). Returns how many it took back."""
     try:
         notes = None if group is None else f"{HANDOFF}/{store.handoff_dir(group).name}"
         gone = session_inbox.withdraw_folder(store.data, folder, notes=notes)
@@ -1013,7 +1046,7 @@ def add_records(store, entries, *, seen=()):
     what still waited for one with it is taken back first (withdraw; a failed try leaves it waiting). The records come
     first: marking as read what an AI has got is the caller's next step, and may fail without losing them."""
     with store.edit() as state:
-        withdraw(store.data, state, {key for key, record in entries if handed(record)})
+        withdraw(store, state, {key for key, record in entries if handed(record)})
         records = state.setdefault("handoffs", {})
         for key, record in entries:
             rows = records.setdefault(key, [])
@@ -1025,11 +1058,13 @@ def add_records(store, entries, *, seen=()):
 
 
 def record_view(store, record, lang):
+    """A record as the cards show it. One a test version wrote may have no id (nor mode): its handoff file cannot be
+    opened from the card then (webui.client_open_handoff_note finds it by id)."""
     target = record.get("target") if known(record.get("target")) else None   # None: not known (older versions)
-    return dict(id=record["id"], at=record.get("at"), target=target, label=target_label(target, lang),
+    return dict(id=record.get("id"), at=record.get("at"), target=target, label=target_label(target, lang),
                 mode=record.get("mode"), outcome=record.get("outcome"), code=record.get("code"),
                 claimed_at=record.get("claimed_at"),
-                note=bool(record.get("note")) and _exists(note_path(store, record["note"])))
+                note=bool(record.get("id") and record.get("note")) and _exists(note_path(store, record["note"])))
 
 
 def _exists(path):

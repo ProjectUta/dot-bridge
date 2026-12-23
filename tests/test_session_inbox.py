@@ -24,13 +24,14 @@ import unittest
 from unittest.mock import Mock, patch
 
 import install_snapshot as installer
-from swall import handoff, hooks, outbox, session_inbox, webui
+from swall import handoff, hooks, outbox, scan as scanning, session_inbox, webui
+from swall.analyze import SCHEMA_VERSION
 from swall.state import Store, handed_keys, pending_keys
 from swall.state import read_json, write_json
 from tests.test_groupadmin import KEY, LETTER
 from tests.test_handoff_redo import _Flow
 from tests.test_hooks import HookFixture
-from tests.test_outbox import A, B, GROUP
+from tests.test_outbox import A, B, GROUP, INBOX
 
 ROOT = Path(__file__).resolve().parents[1]
 OLD_ENTRY = '''import argparse
@@ -672,23 +673,170 @@ class WithdrawTests(_On):
         self.assertEqual(self.prompt("later-session"), "")
         self.assertEqual((self.outcomes(A), self.outcomes(B)), ([("unclaimed", "withdrawn")], [("unclaimed", "withdrawn")]))
 
-    def test_one_handoff_file_for_two_letters_goes_back_whole(self):
+    def note(self, name):
+        """The letter's own handoff file."""
+        return self.store.handoff_path(next(i for i in self.store.pending() if i["filename"] == name))
+
+    def test_one_leaves_a_handoff_file_for_two_and_the_other_goes_to_a_session_all_the_same(self):
         keys = [self.key, self.queue(B)]
         self.running(A, B)   # one merged handoff file, one delivery
-        self.assertEqual(len({r["delivery"] for n in (A, B) for r in self.records(n)}), 1)
+        first, = {r["delivery"] for n in (A, B) for r in self.records(n)}
+        self.assertTrue(self.api.mark_read_many([keys[0]])["ok"])
+        self.assertEqual((self.outcomes(A), self.outcomes(B)),
+                         ([("unclaimed", "withdrawn")], [("queued_for_session", None)]))
+        record, = self.records(B)
+        self.assertNotEqual(record["delivery"], first)
+        self.assertEqual((self.files(session_inbox.inbox_dir), self.files(session_inbox.expired_dir)),
+                         ([record["delivery"]], [first[:-5] + ".withdrawn.json"]))
+        # Nothing changed for the user: still handed off, no notice, nothing put back.
+        state = self.store.read()
+        self.assertIn(keys[1], handed_keys(state))
+        self.assertEqual((state.get("known", {}), self.handoff_notices()), ({}, []))
+        # A session is given its own handoff file, once, without the letter that left.
+        own = self.note(B)
+        said = self.prompt("later-session")
+        self.assertIn(str(own), said)
+        self.assertNotIn(A, own.read_text("utf-8"))
+        self.assertEqual(self.prompt("another-session"), "")
+        self.assertTrue(handoff.settle_sessions(self.store, self.config))
+        self.assertEqual(self.outcomes(B), [("claimed", None)])
+
+    def test_two_left_of_three_share_a_new_handoff_file_for_the_chosen_session(self):
+        third = "20261210-1002-plums.md"
+        self.push_letter(third)
+        self.sha = self.follow()
+        for name in (B, third):
+            self.queue(name)
+        session_inbox.register(self.store.data, self.work, "chosen-session")
+        self.running(A, B, third, session=session_inbox.session_key("chosen-session"))
+        self.api.ignore(self.key)
+        self.assertEqual(self.outcomes(A), [("unclaimed", "withdrawn")])
+        (one,), (two,) = self.records(B), self.records(third)
+        self.assertEqual((one["outcome"], one["delivery"], one["note"]), (two["outcome"], two["delivery"], two["note"]))
+        self.assertEqual(self.prompt("other-session"), "")
+        note = handoff.note_path(self.store, one["note"])
+        self.assertIn(str(note), self.prompt("chosen-session"))
+        text = note.read_text("utf-8")
+        self.assertEqual([name in text for name in (A, B, third)], [False, True, True])
+
+    def test_all_that_leave_at_once_are_left_for_no_session(self):
+        keys = [self.key, self.queue(B)]
+        self.running(A, B)
+        self.assertTrue(self.api.mark_read_many(keys)["ok"])
+        self.assertEqual((self.outcomes(A), self.outcomes(B)), ([("unclaimed", "withdrawn")], [("unclaimed", "withdrawn")]))
+        # Only the one delivery there ever was: the other was not left anew in between.
+        self.assertEqual((self.files(session_inbox.inbox_dir), len(self.files(session_inbox.expired_dir))), ([], 1))
+
+    def test_the_other_waits_to_go_again_where_its_handoff_file_has_gone(self):
+        keys = [self.key, self.queue(B)]
+        self.running(A, B)
+        self.note(B).unlink()
         self.assertTrue(self.api.mark_read_many([keys[0]])["ok"])
         self.assertEqual(self.prompt("later-session"), "")
         self.assertEqual((self.outcomes(A), self.outcomes(B)),
                          ([("unclaimed", "withdrawn")], [("unclaimed", "withdrawn_other")]))
-        # The other letter waits to go again, with no notice; the user handed it off: it does not blink (put back).
+        # One notice says so; the user handed it off, so it does not blink (put back).
         state = self.store.read()
         self.assertNotIn(keys[1], handed_keys(state))
         self.assertEqual(set(state["known"]), {keys[1]})
         self.assertEqual(pending_keys(dict(state, tray_letters=keys)), set())
-        self.assertEqual(self.handoff_notices(), [])
+        notice, = self.handoff_notices()
+        self.assertEqual((notice["text_key"], notice["params"]), ("notice_handoff_batch_withdrawn", {"filename": B}))
         # Handed off again, it is known no more: should that one go unclaimed, it blinks, as any would.
         self.running(B)
         self.assertEqual(self.store.read()["known"], {})
+
+    def test_what_makes_the_handoff_file_go_takes_the_delivery_back_first(self):
+        # A session must never be sent to a handoff file that is gone: the letter changed by its sender, or its
+        # analysis redone by a newer version of Dot Bridge. The control: a scan with nothing new leaves it waiting.
+        self.config.update(max_analyses_per_scan=0)
+
+        def scan():
+            with patch("swall.updates.check"), patch("swall.invites.follow_up"):
+                self.assertEqual(scanning.scan(self.config, self.store, launch=Mock(),
+                                               gh_runner=Mock(side_effect=OSError)), [])
+
+        scan()
+        scanning.ack(self.store, GROUP, self.sha)
+        self.queue(B)
+        scan()
+        for change in (None, "analysis", "letter"):
+            with self.subTest(change=change):
+                self.running(A, B)
+                notes = [self.note(A), self.note(B)]
+                if change == "analysis":
+                    for item in self.store.pending():
+                        self.store.put(dict(item, analysis_version=SCHEMA_VERSION - 1))
+                elif change == "letter":
+                    path = self.peer.repo / INBOX / A
+                    path.write_bytes(path.read_bytes().replace(b"Fruit", b"Changed"))
+                    self.peer.run("commit", "-am", "changed content")
+                    self.peer.run("push", "origin", "main")
+                scan()
+                waiting = self.files(session_inbox.inbox_dir)
+                last = [self.records(name)[-1] for name in (A, B)]
+                if change is None:
+                    self.assertEqual([r["outcome"] for r in last], ["queued_for_session"] * 2)
+                    self.assertEqual([len(waiting), notes[0].exists()], [1, True])
+                elif change == "analysis":
+                    self.assertEqual([(r["outcome"], r["code"]) for r in last], [("unclaimed", "withdrawn")] * 2)
+                    self.assertEqual((waiting, [n.exists() for n in notes]), ([], [False, False]))
+                    self.assertEqual(self.prompt("later-session"), "")
+                else:
+                    self.assertEqual([(r["outcome"], r.get("code")) for r in last],
+                                     [("unclaimed", "withdrawn"), ("queued_for_session", None)])
+                    self.assertEqual((waiting, notes[0].exists()), ([last[1]["delivery"]], False))
+                    self.assertIn(str(notes[1]), self.prompt("last-session"))   # the other one's own
+
+    def taken_between_two_changes(self):
+        """The sender changed both letters of one handoff file, and a scan puts the new versions in one by one: with A's
+        in, B waits on its own again, and a session takes it before B's is in. Returns (B as it was, its file, a
+        function that puts B's new version in)."""
+        self.queue(B)
+        self.running(A, B)
+        old = {item["filename"]: item for item in self.store.pending()}
+        notes = {name: self.note(name) for name in old}
+
+        def change(name):
+            self.store.put(dict(old[name], fingerprint="0" * 64))
+
+        change(A)
+        self.assertFalse(notes[A].exists())   # control: no session has this one, and it goes
+        self.assertIn(str(notes[B]), self.prompt("fast-session"))
+        return old[B], notes[B], lambda: change(B)
+
+    def test_the_handoff_file_a_session_has_just_taken_stays_for_it(self):
+        _, note, change = self.taken_between_two_changes()
+        change()
+        self.assertTrue(note.exists())
+        self.assertTrue(handoff.settle_sessions(self.store, self.config))
+        self.assertEqual(self.outcomes(B), [("claimed", None)])
+
+    def test_nor_does_it_go_once_the_window_has_noted_the_claim(self):
+        item, note, change = self.taken_between_two_changes()
+        self.assertTrue(handoff.settle_sessions(self.store, self.config))   # the window does so at once
+        change()
+        self.assertTrue(note.exists())
+        # Control: taken a while ago, it was read long since, and goes with its version as any does.
+        with self.store.edit() as state:
+            state["handoffs"][self.store.item_key(item)][-1]["claimed_at"] -= 3600
+        self.store.drop_handoff(item)
+        self.assertFalse(note.exists())
+
+    def test_a_letter_a_scan_takes_out_of_the_queue_takes_its_delivery_along(self):
+        # Store.remove_stale: gone from the inbox, or its group muted on another device (drop_quiet mutes it here).
+        self.queue(B)
+        self.running(A, B)
+        items = {item["filename"]: item for item in self.store.pending()}
+        notes = {name: self.note(name) for name in items}
+        self.store.remove_stale(items[A])
+        record, = self.records(B)
+        self.assertEqual((self.outcomes(A), record["outcome"]), ([("unclaimed", "withdrawn")], "queued_for_session"))
+        self.assertEqual(self.files(session_inbox.inbox_dir), [record["delivery"]])   # control: the other one waits on
+        self.assertEqual([notes[name].exists() for name in (A, B)], [False, True])
+        self.store.remove_stale(items[B])
+        self.assertEqual((self.outcomes(B), self.files(session_inbox.inbox_dir)), ([("unclaimed", "withdrawn")], []))
+        self.assertEqual((notes[B].exists(), self.prompt("later-session")), (False, ""))
 
     def test_a_session_that_took_it_first_keeps_it(self):
         self.running()

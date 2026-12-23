@@ -512,6 +512,11 @@ _MESSAGES = {
         "設定が未完了です。Dot Bridge の設定からセットアップウィザードを開いてください（main.py setup）。",
     ),
     "no_ai": ("不使用 AI 分析", "No AI analysis", "AI 分析なし"),
+    "handoff_archived": (
+        "这封信已归档，之前没有从本机转交过，不能转交。请在聊天记录里阅读原信。",
+        "This letter is archived and was never handed off from this device, so it cannot be handed off now. Read it in the chat history.",
+        "この手紙はアーカイブ済みで、この端末から引き継いだことがないため、引き継ぎできません。原文はチャット履歴で確認してください。",
+    ),
     "handoff_blocked": ("只读群或尚未完成首次审核的群不能交接。", "Handoff requires a writable group and initial review.",
                         "読み取り専用または初回確認前のグループでは引き継ぎできません。"),
     "no_ai_notice": (
@@ -541,9 +546,9 @@ _MESSAGES = {
         "確認後に確認済みコミットまで早送り",
     ),
     "verify": (
-        "处理交接前，请用 Dot Bridge 核对原信。只有匹配或仅本人回执变化时才能继续，否则请回到 Dot Bridge 重新审核。",
-        "Verify the letter with Dot Bridge before proceeding. Continue only for a match or a change to your receipt alone. Otherwise return to Dot Bridge for a new review.",
-        "引き継ぎ前に Dot Bridge で原文を照合してください。一致または本人の既読欄のみの変更なら続行できます。それ以外は Dot Bridge に戻って再確認してください。",
+        "处理交接前，请用 Dot Bridge 核对原信。只有匹配或仅回执变化时才能继续，否则请回到 Dot Bridge 重新审核。",
+        "Verify the letter with Dot Bridge before proceeding. Continue only for a match or a change to read receipts alone. Otherwise return to Dot Bridge for a new review.",
+        "引き継ぎ前に Dot Bridge で原文を照合してください。一致または既読欄のみの変更なら続行できます。それ以外は Dot Bridge に戻って再確認してください。",
     ),
     "ff_step": (
         "用户确认本次审核后，才可快进到交接单中的提交。",
@@ -561,9 +566,9 @@ _MESSAGES = {
         "一致。リモートブランチに確認済みコミットがあり、原文も一致します。",
     ),
     "verify_receipt": (
-        "仅回执变化。只有你的已读回执被勾选。",
-        "Receipt only. Only your read receipt was checked.",
-        "既読欄のみ変更。本人の既読欄だけにチェックが入りました。",
+        "仅回执变化。之后只多勾了已读回执，信的内容没有变。",
+        "Receipts only. Only read receipts were checked since; the letter itself has not changed.",
+        "既読欄のみ変更。その後は既読欄にチェックが増えただけで、手紙の内容は変わっていません。",
     ),
     "verify_mismatch": (
         "不符。远端缺少已审提交或信件，或原信指纹不同。",
@@ -1341,9 +1346,9 @@ _DIAGNOSTICS = {
         "Git {field} timed out after {number} seconds.",
         "git {field} が {number} 秒でタイムアウトしました。",
     ),
-    "本机扫描记录 state.json 为空或已损坏，扫描已停止。请退出 Dot Bridge，保留原文件并从备份恢复": (
-        "Scanning stopped because state.json is empty or damaged. Quit Dot Bridge, keep the original file and restore a backup.",
-        "state.json が空か破損しているため、スキャンを停止しました。Dot Bridge を終了し、元のファイルを保管してバックアップから復元してください。",
+    "本机扫描记录 state.json 为空或已损坏，扫描已停止。请退出 Dot Bridge，保留原文件并从备份恢复。没有备份时，把它改名后重新打开：各群要重新确认一次，还没发出的信和转交记录会丢失": (
+        "Scanning stopped because state.json is empty or damaged. Quit Dot Bridge, keep the original file and restore a backup. Without a backup, rename the file and open Dot Bridge again: each group has to be confirmed once more, and unsent letters and handoff records are lost.",
+        "state.json が空か破損しているため、スキャンを停止しました。Dot Bridge を終了し、元のファイルを保管してバックアップから復元してください。バックアップがない場合は、ファイル名を変えてから開き直してください。各グループをもう一度確認する必要があり、未送信の手紙と引き継ぎの記録は失われます。",
     ),
     "拉取被锁定：{detail}。请关闭操作此仓库的 Git，确认锁已失效后再删除该文件并重试": (
         "Fetch blocked by {detail}. Close Git processes using this repository. Delete this file only if the lock is stale, then retry.",

@@ -262,6 +262,97 @@ class P2PrereqTests(RepositoryFixture):
         report = scan_mod.session_report(self.config, self.repo, self.store)
         self.assertNotIn("尚未通过安全墙检查", report)
 
+    def failed_check(self):
+        """The check of Pal's status file has failed once and waits to be made again (its record returned)."""
+        self.assertEqual(self.run_scan(), [])
+        scan_mod.ack(self.store, "group", self.reader.pin("main"))
+        status = self.writer.repo / ".bridge/status/Pal.md"
+        status.parent.mkdir(parents=True, exist_ok=True)
+        status.write_text("## 当前状态\n待检内容\n", "utf-8")
+        self.publish()
+        self.down = Mock(return_value=(None, "not signed in"))
+        self.assertEqual(self.run_scan(status_analyzer=self.down), [])
+        self.down.assert_called_once()
+        return self.checked()
+
+    def checked(self):
+        return self.store.read()["repos"]["group"]["checked_status"]["Pal.md"]
+
+    def new_letter(self, name):
+        (self.inbox / name).write_bytes(LETTER.encode())
+        self.publish()
+
+    def test_a_failed_check_waits_no_longer_once_the_ai_works_again(self):
+        first = self.failed_check()
+        with self.store.edit() as state:   # another group's, checked before this one or not in this scan
+            state["repos"]["other"] = dict(checked_status={"Ann.md": dict(first)}, status_pending=True,
+                                           status_retry_at=first["retry_at"])
+        # Control: the AI is still down, a letter's analysis fails as well. The check keeps waiting.
+        self.analyzer.return_value = (None, "not signed in")
+        self.new_letter("20260102-0001-新信.md")
+        self.assertEqual(self.run_scan(status_analyzer=self.down), [])
+        self.assertEqual(self.analyzer.call_count, 2)
+        self.down.assert_called_once()
+        self.assertEqual(self.checked()["retry_at"], first["retry_at"])
+        self.assertIn("status_retry_at", self.store.read()["repos"]["other"])
+        # It answers a letter: signed in again, nobody has to wait or to scan by hand.
+        self.analyzer.return_value = (VALID, None)
+        self.new_letter("20260102-0002-新信.md")
+        self.assertEqual(self.run_scan(), [])
+        self.status_analyzer.assert_called_once()
+        self.assertTrue(self.checked()["safe"])
+        other = self.store.read()["repos"]["other"]
+        self.assertNotIn("status_retry_at", other)
+        self.assertEqual({k: other["checked_status"]["Ann.md"].get(k) for k in ("error", "retry_at", "retry_delay")},
+                         {"error": True, "retry_at": None, "retry_delay": first["retry_delay"]})
+
+    def test_a_change_explained_ends_the_wait_of_a_failed_check_too(self):
+        first = self.failed_check()
+        self.analyzer.reset_mock()
+        # Control: the AI is still down for the change as well. The check keeps waiting.
+        for name, explain in (("one.txt", self.down), ("two.txt", self.change_analyzer)):
+            (self.writer.repo / name).write_text("boom", "utf-8")
+            self.publish()
+            before = explain.call_count
+            status = Mock(return_value=(None, "not signed in"))
+            self.assertEqual(self.run_scan(status_analyzer=status, change_analyzer=explain), [])
+            self.assertGreater(explain.call_count, before)
+            status.assert_not_called()   # its turn came before the change was explained
+            self.assertEqual(self.checked().get("retry_at"), first["retry_at"] if explain is self.down else None)
+        self.analyzer.assert_not_called()   # no letter was analysed: the change alone ended it
+        self.assertEqual(self.run_scan(), [])
+        self.status_analyzer.assert_called_once()
+        self.assertTrue(self.checked()["safe"])
+
+    def test_a_status_file_checked_ends_the_wait_of_a_failed_check_too(self):
+        self.failed_check()
+        self.analyzer.reset_mock()
+        own = self.writer.repo / ".bridge/status/Me.md"   # checked before Pal's
+        for text, status in (("第一版", self.down), ("第二版", self.status_analyzer)):
+            own.write_text(f"## 当前状态\n{text}\n", "utf-8")
+            self.publish()
+            status.reset_mock()
+            self.assertEqual(self.run_scan(status_analyzer=status), [])
+            # Control: the AI is still down, only the new file is tried. It answers: Pal's is checked in the same scan.
+            self.assertEqual(status.call_count, 1 if status is self.down else 2)
+            self.assertEqual(self.checked()["safe"], status is self.status_analyzer)
+        self.analyzer.assert_not_called()
+        self.change_analyzer.assert_not_called()
+
+    def test_a_failed_check_is_made_again_at_once_by_another_ai(self):
+        first = self.failed_check()
+        self.assertEqual(first["backend"], "claude")
+        self.assertEqual(self.run_scan(status_analyzer=self.down), [])
+        self.down.assert_called_once()   # control: the same AI, nothing new
+        confirm_backend(self.config, self.store.data, "codex")
+        self.assertEqual(self.run_scan(status_analyzer=self.down), [])
+        self.assertEqual(self.down.call_count, 2)
+        # It fails too: that one waits as ever, longer.
+        again = self.checked()
+        self.assertEqual((again["backend"], again["retry_delay"]), ("codex", 2 * first["retry_delay"]))
+        self.assertEqual(self.run_scan(status_analyzer=self.down), [])
+        self.assertEqual(self.down.call_count, 2)
+
     def test_own_status_file_is_background_only_while_its_current_blob_passed_the_check(self):
         # Copy any status background into the analysis and thus the handoff.
         self.analyzer.side_effect = lambda raw, config, **kwargs: (

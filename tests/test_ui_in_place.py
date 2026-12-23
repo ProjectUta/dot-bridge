@@ -1535,6 +1535,30 @@ run(async () => {
 });
 """)
 
+    def test_a_failed_receipt_of_an_earlier_version_leaves_mark_as_read(self):
+        # Of the version shown (the control), a failed receipt is retried or discarded first.
+        self.node(CHAT + r"""
+Object.assign(chat.messages[1], {delivery_failed: "read", outbox_id: "t1", last_error: "changed"});
+chat.messages[2] = letter("3.md", {pending: true, unread: true, seen: true, queue_key: "q3", delivery_failed: "read",
+  outbox_id: "t2", last_error: "changed", receipt_replaceable: true});
+const asked = [], mark = (...args) => { asked.push(args); return {ok: true, queued: true, groups: ["o/g"]}; };
+const page = card({mark_read: mark, client_mark_read: mark});
+run(async () => {
+  await page.ready;
+  await page.settle();
+  const offered = () => all("[data-read-for]").map(el => el.getAttribute("data-read-for"));
+  assert.deepEqual(offered(), ["3.md"]);
+  for (const title of ["Title 2.md", "Title 3.md"]) {
+    await open(page, title);
+    assert.deepEqual(offered(), ["3.md"], title);
+    if (title === "Title 2.md") await open(page, title);
+  }
+  page.fire(one("[data-read-for]"), "click");
+  await page.settle();
+  assert.equal(asked.length, 1);
+});
+""")
+
     def test_mark_as_read_can_be_pressed_again_after_it_failed(self):
         self.node(CHAT + r"""
 const page = card({mark_read: () => ({ok: false, error: "Scan again"}), client_mark_read: () => ({ok: false, error: "Scan again"})});

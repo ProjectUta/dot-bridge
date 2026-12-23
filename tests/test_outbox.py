@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
 from threading import Event
+import time
 from unittest.mock import Mock, patch
 
 from main import entry
@@ -251,6 +252,87 @@ class OutboxTests(OutboxFixture):
         self.assertEqual((failed["filename"], failed["status"]), (A, "failed"))
         self.assertIn(A, state["notices"][0]["text"])
         self.assertTrue(self.message(A)["unread"])
+
+    def change_letter(self):
+        """The sender changes letter A."""
+        path = self.peer.repo / INBOX / A
+        path.write_bytes(path.read_bytes().replace(b"Fruit", b"Changed"))
+        self.peer.run("commit", "-am", "changed content")
+        self.peer.run("push", "origin", "main")
+
+    def follow(self):
+        """A scan has checked what the remote has now."""
+        self.reader.fetch("main")
+        tip = self.reader.pin("main")
+        with self.store.edit() as state:
+            state["repos"][GROUP].update(checked_sha=tip, approved_sha=tip)
+
+    def test_a_failed_receipt_of_an_earlier_version_does_not_stop_the_new_one(self):
+        self.assertTrue(self.api.client_mark_read(GROUP, A)["queued"])
+        self.change_letter()
+        self.drain()
+        failed, = self.store.read()["outbox"].values()
+        self.assertEqual(failed["status"], "failed")
+        # Control: the version it was for is still the one shown. It is retried or discarded, not queued twice.
+        row = self.message(A)
+        self.assertEqual((row["delivery_failed"], row.get("receipt_replaceable")), ("read", None))
+        self.assertFalse(self.api.client_mark_read(GROUP, A)["ok"])
+        self.assertEqual(list(self.store.read()["outbox"]), [failed["id"]])
+        self.follow()
+        row = self.message(A)
+        self.assertEqual((row["delivery_failed"], row["receipt_replaceable"], row["unread"]), ("read", True, True))
+        self.assertTrue(self.api.client_mark_read(GROUP, A)["queued"])
+        task, = self.store.read()["outbox"].values()
+        self.assertEqual((task["status"], task["id"] == failed["id"]), ("pending", False))
+        self.assertTrue(self.drain())
+        self.assertEqual(self.store.read()["outbox"], {})
+        raw = self.remote.blob("main", f"{INBOX}/{A}")
+        self.assertIn(b"Changed", raw)
+        self.assertIn(b"- [x] Wren", raw)
+
+    def test_a_waiting_receipt_of_an_earlier_version_makes_way_unless_it_may_have_gone_out(self):
+        self.assertTrue(self.api.client_mark_read(GROUP, A)["queued"])
+        old, = self.store.read()["outbox"].values()
+        self.change_letter()
+        self.follow()
+        with self.store.edit() as state:
+            state["outbox"][old["id"]]["plan"] = dict(candidate="c" * 40)   # pushed maybe, the answer lost
+        self.assertFalse(self.api.client_mark_read(GROUP, A)["ok"])
+        with self.store.edit() as state:
+            state["outbox"][old["id"]].pop("plan")
+        self.assertTrue(self.api.client_mark_read(GROUP, A)["queued"])
+        task, = self.store.read()["outbox"].values()
+        self.assertNotEqual(task["id"], old["id"])
+        self.assertTrue(self.drain())
+        self.assertIn(b"- [x] Wren", self.remote.blob("main", f"{INBOX}/{A}"))
+
+    def test_a_receipt_replaced_while_its_push_is_prepared_holds_the_others_back_one_round_only(self):
+        keyb = self.queue_key(B)
+        for name in (A, B):
+            self.assertTrue(self.api.client_mark_read(GROUP, name)["queued"])
+        old = next(task for task in self.store.read()["outbox"].values() if task["filename"] == A)
+        build, built = send._build, []
+
+        def replaced(*args):
+            if not built:
+                with self.store.edit() as state:   # as enqueue_task does for a new version of A, marked as read
+                    del state["outbox"][old["id"]]
+                    state["outbox"]["new"] = dict(old, id="new", blob="e" * 40, fingerprint="f" * 64,
+                                                  next_attempt=time.time() + 600)
+            built.append(1)
+            return build(*args)
+
+        with patch.object(send, "_build", replaced):
+            self.drain()
+            self.assertEqual(self.remote.text("rev-parse", "main"), self.sha)   # what was built had both: not pushed
+            waiting = {task["filename"]: (task["status"], task.get("plan")) for task in
+                       self.store.read()["outbox"].values()}
+            self.assertEqual(waiting, {A: ("pending", None), B: ("pending", None)})
+            self.drain()
+        self.assertEqual(len(built), 2)
+        state = self.store.read()
+        self.assertEqual((list(state["outbox"]), state["handled"]), (["new"], {keyb: "marked_read"}))
+        self.assertIn(b"- [ ] Wren", self.remote.blob("main", f"{INBOX}/{A}"))
 
     def test_network_backoff_and_readonly_rejects_even_deferred(self):
         self.assertTrue(self.api.client_mark_read(GROUP, A)["queued"])

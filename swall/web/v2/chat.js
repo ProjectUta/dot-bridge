@@ -739,9 +739,10 @@
     });
   }
 
-  // Unread, or unread here only (read on the remote: marking it as read again pushes nothing).
+  // Unread, or unread here only (read on the remote: marking it as read again pushes nothing). A receipt that failed
+  // stands in the way (retried or discarded first), unless it was an earlier version's (receipt_replaceable).
   function canMarkMessageRead(msg) {
-    return Boolean(msg && !msg.delivery_failed
+    return Boolean(msg && (!msg.delivery_failed || msg.receipt_replaceable)
       && ((msg.folder === "inbox" && msg.unread) || (msg.local_unread && msg.pending)));
   }
 
@@ -3045,7 +3046,7 @@
       part(metaRight, "right").className = "msg-meta-right";
 
       // An open letter has this button among its actions.
-      if (!m.delivery_failed && canMarkMessageRead(m) && state.expandedId !== msgKey) {
+      if (canMarkMessageRead(m) && state.expandedId !== msgKey) {
         var quickReadKey = (m.group || state.groupId || "") + "/" + msgKey;
         var quickReadBusy = Boolean(state.markReadBusy[quickReadKey]);
         var quickReadBtn = document.createElement("button");

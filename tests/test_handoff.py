@@ -471,7 +471,7 @@ class ReviewTests(RepositoryFixture):
             self.assertIn("回到 Dot Bridge 重新审核", out.getvalue())
         return out.getvalue()
 
-    def test_archive_restore_only_my_tick(self):
+    def test_only_receipts_checked_since_is_a_receipts_change_whoever_checked_them(self):
         token = self.review()
         self.assertIn("匹配", self.check(token, 0))
         archive = self.file.parent.parent / "archive" / self.name
@@ -480,12 +480,29 @@ class ReviewTests(RepositoryFixture):
         archive.write_bytes(self.body.replace(b"[ ] Me", b"[x] Me"))
         self.publish()
         self.assertIn("仅回执变化", self.check(token, 1))
-        archive.write_bytes(archive.read_bytes().replace(b"[ ] Bob", b"[x] Bob"))
+        others = self.body.replace(b"[ ] Bob", b"[x] Bob")
+        for ticked in (others.replace(b"[ ] Me", b"[x] Me"), others):   # both of them, then Bob alone
+            archive.write_bytes(ticked)
+            self.publish()
+            self.assertIn("仅回执变化", self.check(token, 1))
+        archive.write_bytes(self.body.replace(b"[x] Me", b"[ ] Me"))   # a line of the letter itself
         self.publish()
         self.assertIn("不符", self.check(token, 2))
-        archive.write_bytes(self.body.replace(b"[x] Me", b"[ ] Me"))
-        self.publish()
-        self.check(token, 2)
+
+    def test_anything_but_receipts_checked_since_does_not_match(self):
+        reviewed = self.body.replace(b"[ ] Bob", b"[x] Bob")
+        self.file.write_bytes(reviewed)
+        self.pin = self.publish()
+        token = self.review()
+        mine = reviewed.replace(b"[ ] Me", b"[x] Me")
+        for changed, expected in ((mine, 1),   # control: the same way, a receipt checked
+                                  (mine.replace(b"[x] Bob", b"[ ] Bob"), 2),   # one unchecked
+                                  (mine.replace(b"to: Me, Bob", b"to: Bob, Me"), 2),
+                                  (mine.replace("提问".encode(), "请求".encode()), 2),
+                                  (mine + b"\r\n", 2)):
+            self.file.write_bytes(changed)
+            self.publish()
+            self.check(token, expected)
 
     def test_localized_unavailable_never_interprets_markdown(self):
         token = self.review()

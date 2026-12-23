@@ -19,8 +19,8 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-from swall import bridgeadmin, bridgetemplate, changes, farewell, history, notices, outbox, parser, scan as scanning, \
-    send, sendcli, webui
+from swall import bridgeadmin, bridgetemplate, changes, farewell, handoff, history, notices, outbox, parser, \
+    scan as scanning, send, sendcli, session_inbox, webui
 from swall.gitio import Git
 from swall.scan import ack
 from swall.state import Store, read_json, write_json
@@ -788,6 +788,32 @@ class MuteWalkTests(BridgeAdminTests):
         self.letter("20261220-1000-再一封.md", "bob", ["carol"])
         self.scan_here()
         self.assertEqual(self.queued(), [name])
+
+    def test_muting_takes_back_what_waits_for_a_running_session(self):
+        # Two letters in one handoff file wait for a session: muted, both leave the queue, and no session gets them.
+        # The mute holds the state's lock as they leave: taking it again would wait for itself until it gave up.
+        for name in ("20261220-0900-早.md", "20261220-0901-午.md"):
+            self.letter(name, "bob", ["alice"])
+        self.scan_here()
+        folder = self.store.data.parent
+        delivery = session_inbox.deliver(self.store.data, folder, "handoff file")
+        items = self.store.pending()
+        for item in items:
+            path = self.store.handoff_path(item)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("handoff file", encoding="utf-8")
+        handoff.add_records(self.store, [(self.store.item_key(item), handoff.new_record(
+            "claude-cli", {"outcome": "queued_for_session"}, at=time.time(), mode="running", delivery=delivery))
+            for item in items])
+        inbox = Path(session_inbox.inbox_dir(self.store.data))
+        self.assertEqual((len(items), [p.name for p in inbox.iterdir()]), (2, [delivery]))   # control: it waits
+        with patch("swall.state.MUTEX_WAIT", 0.5):
+            self.assertTrue(self.mute_here()["ok"])
+        self.assertEqual(self.queued(), [])
+        self.assertEqual(session_inbox.claim(self.store.data, folder, "some-session"), [])
+        rows = [r for records in self.store.read()["handoffs"].values() for r in records]
+        self.assertEqual([(r["outcome"], r["code"]) for r in rows], [("unclaimed", "withdrawn")] * 2)
+        self.assertFalse(any(self.store.handoff_path(item).exists() for item in items))
 
     def test_a_letter_of_muted_days_is_never_new_in_the_chat_card(self):
         self.mute_here()

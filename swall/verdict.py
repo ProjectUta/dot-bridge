@@ -760,7 +760,7 @@ _ZH = {
     "vd_status_unknown": STATUS_TEXT["unknown"],
     "vd_app_crashed": "Dot Bridge 意外停止了（约 {hm}），没有自动重新打开",  # i18n: cli
     "vd_app_crashed_often": "Dot Bridge 1 小时内启动了 {n} 次，都意外停止了（最后一次约 {hm}）",  # i18n: cli
-    "vd_state_damaged": "本机扫描记录 state.json 为空或已损坏，扫描已停止。请退出 Dot Bridge，保留原文件并从备份恢复",  # i18n: cli
+    "vd_state_damaged": "本机扫描记录 state.json 为空或已损坏，扫描已停止。请退出 Dot Bridge，保留原文件并从备份恢复。没有备份时，把它改名后重新打开：各群要重新确认一次，还没发出的信和转交记录会丢失",  # i18n: cli
     "vd_group_migration_plain": "群键迁移失败，请查看 health 详情",  # i18n: cli
     "vd_group_migration": "群键迁移失败：{text}",  # i18n: cli
     "vd_no_file_missing": "还没有任何扫描记录（data/health.json 不存在）：安装后的第一次扫描还没跑，或者扫描一开始就失败了",  # i18n: cli

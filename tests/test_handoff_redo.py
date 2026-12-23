@@ -17,7 +17,7 @@ from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
 from main import entry
-from swall import groupadmin, handoff, i18n, migration, scan, send, session_inbox, state as state_module, webui
+from swall import groupadmin, handoff, i18n, migration, outbox, scan, send, session_inbox, state as state_module, webui
 from swall.analyze import SCHEMA_VERSION
 from swall.groups import delivery_guard, group_key
 from swall.locations import reviewed_copy
@@ -540,6 +540,42 @@ class HandoffFlowTests(_Flow):
         preview = self.api.handoff_preview([{"group": GROUP, "filename": A, "blob": None}])
         self.assertEqual((preview["letters"], preview["blocked"][0]["code"]), ([], "blocked"))
 
+    def unread_from_the_archive(self, name):
+        """Marked as read, archived (its last reader), then unread again on this device only."""
+        self.assertTrue(self.api.client_mark_read(GROUP, name)["ok"])
+        self.assertTrue(self.drain())
+        self.follow()
+        self.assertTrue(self.api.client_mark_unread(GROUP, name)["ok"])
+        item = next(i for i in self.store.pending() if i["filename"] == name)
+        self.assertIsNone(item["blob_id"])
+
+    def test_a_letter_unread_here_and_archived_goes_again_from_its_record(self):
+        key = self.queue(B)
+        note = Path(self.hand([B], "file")[1]["note_path"])
+        self.unread_from_the_archive(B)
+        preview, result = self.hand([B], "codex")
+        self.assertEqual((preview["blocked"], preview["letters"][0]["source"]), ([], "note"))
+        self.assertEqual((result["results"][0]["outcome"], result["results"][0]["read"], result["tasks"]),
+                         ("prefilled", True, []))   # an AI has it: read here again, nothing to push
+        state = self.store.read()
+        self.assertEqual((state["local_unread"], state["handled"][key]), ({}, "marked_read"))
+        # Its handoff file gone, it is made again; with only the folder opened the letter stays unread here.
+        self.assertTrue(self.api.client_mark_unread(GROUP, B)["ok"])
+        note.unlink()
+        preview, result = self.hand([B], "file")
+        self.assertEqual((preview["letters"][0]["source"], result["results"][0]["read"]), ("rebuild", False))
+        self.assertIn("Fruit", Path(result["note_path"]).read_text("utf-8"))
+        self.assertIn(key, self.store.read()["local_unread"])
+
+    def test_an_archived_letter_never_handed_off_says_that_it_cannot_be(self):
+        self.queue(A)
+        self.queue(B)
+        self.unread_from_the_archive(B)
+        preview = self.api.handoff_preview([{"group": GROUP, "filename": name, "blob": None} for name in (A, B)])
+        self.assertEqual([row["filename"] for row in preview["letters"]], [A])   # control: one waiting goes
+        self.assertEqual([(row["filename"], row["error"]) for row in preview["blocked"]],
+                         [(B, i18n.t("handoff_archived", "zh"))])
+
     def test_another_waiting_version_is_never_replaced_by_the_one_handed_off(self):
         old = self.queue(A)
         self.hand([A], "file")
@@ -580,6 +616,19 @@ class HandoffFlowTests(_Flow):
         handoff.note_path(self.store, record["note"]).unlink()
         self.assertEqual(self.api.client_open_handoff_note(record["id"])["code"], "note_missing")
         self.assertEqual(self.api.client_open_handoff_note("f" * 32)["code"], "note_missing")
+
+    def test_a_record_without_an_id_does_not_stop_the_groups_card(self):
+        # A test version left such a record for the letters that stayed when another one left their handoff file.
+        key = self.queue(A)
+        self.hand([A], "file")
+        view, = self.message(A)["handoffs"]
+        self.assertEqual((bool(view["id"]), view["mode"], view["note"]), (True, "folder", True))   # control
+        with self.store.edit() as state:
+            for field in ("id", "mode"):
+                del state["handoffs"][key][-1][field]
+        view, = self.message(A)["handoffs"]   # its handoff file is there, but only an id opens it from the card
+        self.assertEqual((view["id"], view["mode"], view["note"], view["outcome"]), (None, None, False, "folder"))
+        self.assertTrue(self.hand([A], "file")[1]["ok"])
 
 
 class HandedBeforeTests(_Flow):
@@ -1014,6 +1063,42 @@ class ReminderTests(unittest.TestCase):
         self.assertNotIn(self.key, self.store.read().get("handoffs", {}))   # nothing newer for 90 days: records go
 
 
+class OldReceiptTests(_Flow):
+    """What an older version (v0.11.0) queued when it handed a letter off, over the update to the end, with real Git."""
+
+    def test_it_goes_out_after_the_update_and_a_refused_one_can_be_marked_again(self):
+        keys = {name: self.queue(name) for name in (A, B)}
+        for item in self.store.pending():
+            name = item["filename"]
+            task = outbox.read_task(self.config, self.repo, self.store, item, keys[name])
+            task["handoff"] = True
+            if name == B:
+                task.update(status="failed", last_error="refused")
+            with self.store.edit() as state:
+                state["outbox"][task["id"]] = task
+                state["handled"][keys[name]] = "handed_off"
+                state.setdefault("handed_off_at", {})[keys[name]] = time.time() - 60
+                state.setdefault("handoff_backends", {})[keys[name]] = "claude"
+            self.store.remove_stale(item)   # handed off, it left the queue
+        migration.migrate_handoffs(self.store, [self.repo])
+        notice, = self.store.read()["notices"]
+        self.assertEqual((notice["text_key"], notice["params"]), ("notice_handoff_legacy", {"n": 1}))
+        waiting, refused = self.message(A), self.message(B)
+        self.assertEqual((waiting["read_pending"], waiting["unread"]), (True, False))
+        self.assertEqual((refused["delivery_failed"], refused["unread"], refused["receipt_replaceable"]),
+                         ("read", True, True))
+        self.assertTrue(self.drain())
+        self.assertIn(b"- [x] Wren", self.remote.blob("main", f"{INBOX}/{A}"))
+        self.assertIn(b"- [ ] Wren", self.remote.blob("main", f"{INBOX}/{B}"))
+        state = self.store.read()
+        self.assertEqual(state["handled"], {keys[A]: "marked_read"})
+        self.assertEqual([task["filename"] for task in state["outbox"].values()], [B])
+        self.assertTrue(self.api.client_mark_read(GROUP, B)["queued"])
+        self.assertTrue(self.drain())
+        self.assertIn(b"- [x] Wren", self.remote.blob("main", f"{ARCHIVE}/{B}"))
+        self.assertEqual(self.store.read()["outbox"], {})
+
+
 class MigrationTests(unittest.TestCase):
     """T21: the old "handed_off" state, moved once and only once."""
 
@@ -1049,12 +1134,11 @@ class MigrationTests(unittest.TestCase):
         migration.migrate_handoffs(self.store, [self.repo])
         state = self.store.read()
         handled = state["handled"]
-        # No task left: nothing here says its receipt went out, so it is not taken as read (the scan decides).
-        self.assertNotIn(self.keys["pushed"], handled)
-        self.assertNotIn(self.keys["pending"], handled)
-        self.assertNotIn(self.keys["failed"], handled)
-        self.assertEqual(handled[self.keys["maybe"]], "handed_off")   # maybe already pushed: left as it was
-        self.assertEqual(set(state["outbox"]), {"maybe"})
+        # Read or not is for the remote to say (the scan), once the receipts still queued are out: none is taken back,
+        # nor one that may have gone out already.
+        self.assertEqual(set(handled.values()), set())
+        self.assertEqual({id: task["status"] for id, task in state["outbox"].items()},
+                         {"pending": "pending", "failed": "failed", "maybe": "pending"})
         self.assertTrue(state["repos"]["example-org/team-chat"]["scan_incomplete"])
         self.assertEqual(state["handoffs"][self.keys["pushed"]][0]["target"], "codex-cli")
         self.assertIsNone(state["handoffs"][self.keys["failed"]][0]["target"])   # unknown, never taken for Claude
@@ -1062,8 +1146,8 @@ class MigrationTests(unittest.TestCase):
         note = handoff.note_path(self.store, state["handoffs"][self.keys["pushed"]][0]["note"])
         self.assertEqual(note.read_text("utf-8"), "old note")
         notice, = state["notices"]
-        self.assertEqual((notice["kind"], notice["params"]), ("handoff", {"n": 2}))
-        self.assertEqual(set(state["handed_off_at"]), {self.keys["maybe"]})
+        self.assertEqual((notice["kind"], notice["params"]), ("handoff", {"n": 2}))   # the two that still go out
+        self.assertEqual(state["handed_off_at"], {})
         back, = self.store.pending()
         self.assertNotIn("handed_off", back)
         self.assertEqual(state["handoffs"][self.store.item_key(back)][0]["outcome"], "legacy")   # its old handoff
@@ -1083,7 +1167,8 @@ class MigrationTests(unittest.TestCase):
             self.assertEqual(set(state["outbox"]), {"pending", "failed", "maybe"})
             self.assertEqual(state["handled"][self.keys["pending"]], "handed_off")
         migration.migrate_handoffs(self.store, [self.repo])
-        self.assertEqual(set(self.store.read()["outbox"]), {"maybe"})
+        state = self.store.read()
+        self.assertEqual((set(state["outbox"]), state["handled"]), ({"pending", "failed", "maybe"}, {}))
 
     def test_it_settles_and_writes_nothing_once_done(self):
         # A group no longer configured: its old key without a receipt goes; one with a receipt queued stays as it is.
