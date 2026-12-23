@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 import uuid
 
 from swall import bridgeroot, changes, farewell, groupadmin as admin, history, send, statuscheck
-from swall.bridgetemplate import render_template
+from swall.bridgetemplate import PUBLISHED, render_template, upgrade_template
 from swall.gitio import Git, GitError
 from swall.locations import reviewed_copy
 from swall.scan import Snapshot, ack, session_report, warnings_since
@@ -193,13 +193,14 @@ class ReviewTests(RepositoryFixture):
         return dict(last_sha=self.base, checked_sha=self.base, approved_sha=self.base, pending_warnings=[],
                     scan_inputs=dict(subgroups_hidden=hidden))
 
-    def warnings(self, scope="bridge", hidden=False, previous=None, accepted=None):
+    def warnings(self, scope="bridge", hidden=False, previous=None, accepted=None, subgroup=None, own_commits=None):
         self.reader.fetch("main")
         pin = self.reader.pin("main")
         if previous is None:
             previous = self.previous(hidden)
-        found, _, _ = warnings_since(self.reader, previous, pin, {}, dict(scope=scope), None,
-                                     subgroups_hidden=hidden, accepted=accepted)
+        repo = dict(scope=scope, **(dict(subgroup=subgroup) if subgroup else {}))
+        found, _, _ = warnings_since(self.reader, previous, pin, {}, repo, None,
+                                     subgroups_hidden=hidden, accepted=accepted, own_commits=own_commits)
         return found
 
     def subgroup_traffic(self):
@@ -372,6 +373,118 @@ class ReviewTests(RepositoryFixture):
         # Positive control: once the name is confirmed, a published upgrade alone passes without review.
         self.assertEqual(self.warnings(hidden=True, accepted=accepted), [])
         self.assertTrue(accepted)
+
+    # Who reviews the repository: a default group whose checkout leaves the other groups out, one whose checkout has
+    # them, an older entry of the whole repository, another group.
+    REVIEWERS = {"default": dict(hidden=True), "default, all checked out": dict(), "repository": dict(scope="repo"),
+                 "chat": dict(subgroup="chat")}
+    LATEST = f"{PUBLISHED[-1]['major']}.{PUBLISHED[-1]['minor']}"
+
+    def first_templates(self, *roots):
+        """These groups have the first published templates, reviewed."""
+        first = (Path(__file__).with_name("fixtures") / "protocol-1.0.md").read_bytes()
+        for root in roots:
+            self.commit({f"{root}/PROTOCOL.md": first, f"{root}/TEMPLATE.md": upgrade_template()["TEMPLATE.md"]})
+        self.reader.fetch("main")
+        self.base = self.reader.pin("main")
+
+    def upgrade(self, root):
+        """What Dot Bridge pushes when it upgrades one group: a commit of its own."""
+        return self.commit({f"{root}/PROTOCOL.md": upgrade_template()["PROTOCOL.md"]})
+
+    def review_all(self):
+        """{reviewer: (what warns, the version the reviewer's own group is said to be upgraded to)}"""
+        found = {}
+        for who, options in self.REVIEWERS.items():
+            accepted = []
+            found[who] = (sorted(self.warnings(accepted=accepted, **options)), accepted)
+        return found
+
+    def test_groups_upgraded_together_warn_no_member(self):
+        """T45: a published upgrade of several groups of the repository is taken in by each of them."""
+        self.first_templates(".bridge", CHAT, SIDE)
+        for root in (".bridge", CHAT, SIDE):
+            self.upgrade(root)
+        self.assertEqual(self.review_all(), dict.fromkeys(self.REVIEWERS, ([], [self.LATEST])))
+        # Control: one of them gets a protocol that was never published. Each reviews what is its own to review.
+        self.commit({f"{SIDE}/PROTOCOL.md": b"our own rules"})
+        protocols = [f"{root}/PROTOCOL.md" for root in (".bridge", CHAT, SIDE)]
+        self.assertEqual(self.review_all(), {
+            "default": (protocols[:1], []), "default, all checked out": (protocols, []),
+            "repository": (protocols, []), "chat": (protocols[1:2], [])})
+
+    def test_an_upgrade_of_another_group_is_not_said_to_be_this_groups(self):
+        self.first_templates(".bridge", CHAT, SIDE)
+        self.upgrade(SIDE)
+        self.assertEqual(self.review_all(), dict.fromkeys(self.REVIEWERS, ([], [])))
+        self.upgrade(CHAT)   # control: chat's own
+        self.assertEqual(self.review_all(), dict(dict.fromkeys(self.REVIEWERS, ([], [])), chat=([], [self.LATEST])))
+
+    def test_only_a_published_upgrade_of_real_groups_passes(self):
+        """Beside an upgrade of the default group and chat, in the same range: each of these is reviewed as before."""
+        new = upgrade_template()["PROTOCOL.md"]
+        ghost = bridgeroot.GROUPS + "/ghost/PROTOCOL.md"
+        cases = {"outside the groups": [{"README.md": b"changed"}],
+                 "outside, taken back": [{"README.md": b"changed"}, {"README.md": b"readme"}],
+                 "in no group": [{bridgeroot.GROUPS + "/PROTOCOL.md": new}],
+                 "a folder that was no group": [{ghost: new, ghost.replace("PROTOCOL", "TEMPLATE"):
+                                                 upgrade_template()["TEMPLATE.md"]}],
+                 "another file of a group": [{f"{SIDE}/contracts.md": roster("alice", "dave")}],
+                 "not a plain file": [{f"{SIDE}/PROTOCOL.md": ("100755", new)}],
+                 "not published": [{f"{SIDE}/PROTOCOL.md": new + b"\n"}],
+                 "not published, then published": [{f"{SIDE}/PROTOCOL.md": b"our own rules"},
+                                                   {f"{SIDE}/PROTOCOL.md": new}],
+                 "taken out, then put back": [{f"{SIDE}/PROTOCOL.md": None}, {f"{SIDE}/PROTOCOL.md": new}]}
+        self.first_templates(".bridge", CHAT, SIDE)
+        start = self.base
+        for what, commits in cases.items():
+            with self.subTest(what=what):
+                self.bare.run("update-ref", "refs/heads/main", start)
+                self.upgrade(".bridge")
+                self.upgrade(CHAT)
+                self.reader.fetch("main")
+                self.assertEqual(self.review_all(), dict.fromkeys(self.REVIEWERS, ([], [self.LATEST])))   # control
+                for files in commits:
+                    self.commit(files)
+                changed = {path for files in commits for path in files}
+                found = self.review_all()
+                # A name right in .bridge/groups/ that is no group warns in every group.
+                stray = changed & {bridgeroot.GROUPS + "/PROTOCOL.md"}
+                self.assertEqual(found["default"], (sorted({".bridge/PROTOCOL.md"} | stray), []))
+                self.assertEqual(found["chat"], (sorted({f"{CHAT}/PROTOCOL.md"} | stray), []))
+                both = {".bridge/PROTOCOL.md", f"{CHAT}/PROTOCOL.md"}
+                self.assertEqual(found["repository"], (sorted(both | changed), []))
+                self.assertEqual(found["default, all checked out"],
+                                 (sorted(both | {path for path in changed if path.startswith(".bridge/")}), []))
+
+    def test_a_group_reviewed_without_its_protocol_takes_the_published_one_in(self):
+        """The reviewer's own group counts as one of the range even when it had no PROTOCOL.md at the last review."""
+        self.first_templates(".bridge", CHAT, SIDE)
+        self.commit({f"{CHAT}/PROTOCOL.md": None, f"{CHAT}/TEMPLATE.md": None})
+        self.reader.fetch("main")
+        self.base = self.reader.pin("main")
+        self.assertNotIn(CHAT, bridgeroot.group_roots(self.reader, self.base))
+        self.commit({f"{CHAT}/{name}": upgrade_template()[name] for name in bridgeroot.MINOR_FILES})
+        files = [f"{CHAT}/PROTOCOL.md", f"{CHAT}/TEMPLATE.md"]
+        # Control: to the reviewers of the other groups it was no group, and its new files warn.
+        self.assertEqual(self.review_all(), {
+            "default": ([], []), "default, all checked out": (files, []), "repository": (files, []),
+            "chat": ([], [self.LATEST])})
+
+    def test_this_devices_own_upgrade_beside_that_of_another_group(self):
+        """The device that upgraded the groups: nothing to review, and nothing said to come from someone else."""
+        self.first_templates(".bridge", CHAT)
+        own = {self.upgrade(".bridge"): [".bridge/PROTOCOL.md"]}
+        self.upgrade(CHAT)
+        for options in (dict(hidden=True), dict(), dict(scope="repo")):
+            with self.subTest(options=options):
+                accepted = []
+                self.assertEqual((self.warnings(accepted=accepted, own_commits=own, **options), accepted), ([], []))
+        # Control: not noted as its own, the default group's upgrade is another member's.
+        self.assertEqual((self.warnings(accepted=accepted), accepted), ([], [self.LATEST]))
+        # Control: chat's is not a published one.
+        self.commit({f"{CHAT}/PROTOCOL.md": b"our own rules"})
+        self.assertEqual(self.warnings(own_commits=own), [f"{CHAT}/PROTOCOL.md"])
 
     def test_a_confirmed_name_warns_again_only_when_it_changes(self):
         alias = f".BRIDGE/inbox/{HELLO}"

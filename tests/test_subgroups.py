@@ -893,6 +893,43 @@ class UpgradeTests(SubgroupFixture):
         self.assertEqual(bridgeupgrade.classify(Git(admin.clone_path(self.store, CHAT)), custom,
                                                 CHAT_ROOT)["classification"], "customized")
 
+    def test_a_round_of_upgrades_of_a_repositorys_groups_warns_no_other_member(self):
+        """T45 through whole scans: alice's device upgrades the default group and two more in one scan; bob, in all of
+        them, has nothing to review and is told once per group."""
+        self.who = "alice"
+        keys, roots = (KEY, CHAT, SIDE), (".bridge", CHAT_ROOT, SIDE_ROOT)
+        self.make_group("chat")
+        self.make_group("side-proj")
+        old = (Path(__file__).with_name("fixtures") / "protocol-1.0.md").read_bytes()
+        self.commit({f"{root}/PROTOCOL.md": old for root in roots})
+        self.reviewed("alice", *keys)
+        self.who = "bob"
+        for group in (None, "chat", "side-proj"):
+            admin.add_group(self.b_config, self.b_store, "acme/chat", group=group)
+        self.reviewed("bob", *keys)
+        reviewed = self.reviewed("bob", *keys)
+        self.assertEqual([reviewed["repos"][key]["pending_warnings"] for key in keys], [[], [], []])
+        before = self.writer.text("rev-parse", "HEAD")
+        lookup = lambda argv: json.dumps(dict(full_name=KEY, permissions=dict(push=True)))
+        self.scan_as("alice", gh_runner=lookup)
+        self.writer.run("pull", "--ff-only")
+        pushed = self.writer.text("rev-list", "--reverse", f"{before}..HEAD").splitlines()
+        self.assertEqual([self.changed(sha) for sha in pushed], [{f"{root}/PROTOCOL.md"} for root in roots])
+        for who in ("alice", "bob"):
+            state = self.scan_as(who)
+            for key in keys:
+                with self.subTest(who=who, key=key):
+                    self.assertEqual(state["repos"][key]["pending_warnings"], [])
+                    self.assertEqual(state["repos"][key]["approved_sha"], pushed[-1])
+        told = [notice["key"] for notice in state["notices"] if notice["kind"] == "update"]
+        self.assertCountEqual(told, keys)
+        # Control: another group's protocol is changed to one that was never published, beside this one's upgrade.
+        self.commit({f"{root}/PROTOCOL.md": old for root in roots})
+        self.commit({f"{CHAT_ROOT}/PROTOCOL.md": old + b"our own rules\n"})
+        state = self.scan_as("bob")
+        self.assertEqual({key: state["repos"][key]["pending_warnings"] for key in keys},
+                         {key: [f"{root}/PROTOCOL.md"] for key, root in zip(keys, roots)})
+
 
 class WhatEachSideReadsTests(SubgroupFixture):
     """What the window, the session report, the AI's send command, the review window and the comments read of chat:

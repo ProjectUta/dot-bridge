@@ -209,24 +209,27 @@ def warnings_since(git, previous, pinned, config, repo, gh_runner, *, include_pe
         try:
             flagged = []
             touches_in_range = list(git.changes_since(old, pinned, root=own.root if bridge else None))
-            owned = [t for t in touches_in_range if bridgeroot.owns(own.root, t[1])] if bridge else touches_in_range
+            # Other people's writes.
+            others = [t for t in touches_in_range if t[1] not in (own_commits.get(t[0]) or ())]
+            here = any(t[1] in own.minor for t in others)
             in_range = {t[0] for t in touches_in_range}
             # 桥范围的路径过滤不能证明整个区间纯净。免审必须从已审提交重新检查全仓历史。
+            # The repository's other groups may be upgraded in the same range; only this group's upgrade is said to be its.
             # An upgrade of this device's own in the range is not someone else's to take in (and say so); its other
             # pushes (the roster, GROUP.md) leave that to the paths.
-            if (owned and not alarms and previous.get("pending_warnings") == [] and not previous.get("scan_incomplete")
+            if (others and not alarms and previous.get("pending_warnings") == [] and not previous.get("scan_incomplete")
                     and (previous.get("approved_sha") if bridge else checked_sha(previous)) == old
-                    and all(t[1] in own.minor for t in owned)
-                    and not any(sha in in_range and isinstance(written, list) and set(written) <= own.upgrade
-                                for sha, written in own_commits.items())):
+                    and all(t[1].rpartition("/")[2] in bridgeroot.MINOR_FILES for t in others)
+                    and not (here and any(sha in in_range and isinstance(written, list) and set(written) <= own.upgrade
+                                          for sha, written in own_commits.items()))):
                 from .bridgeupgrade import received
                 try:
-                    target = received(git, old, pinned, own.root)
+                    upgraded = received(git, old, pinned, own.root)
                 except (GitError, OSError, ValueError):
-                    target = None
-                if target:
-                    if accepted is not None:
-                        accepted.append(target)
+                    upgraded = {}
+                if upgraded:
+                    if here and accepted is not None:
+                        accepted.append(upgraded[own.root])
                     return [], {}, {}
             # 分叉时两端快照的差异（sha 为 None）与逐提交历史分别配对。
             removals = defaultdict(list)
