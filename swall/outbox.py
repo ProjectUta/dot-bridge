@@ -100,6 +100,15 @@ def enqueue(store, tasks, *, replace_id=None):
             del state["outbox"][replace_id]
         for task in tasks:
             enqueue_task(store, state, task)
+        # Marked as read from now on (the undo window aside): no running session is to take them in after this. Once
+        # none was refused, and all at once: none of them is left waiting anew as another one's (handoff.withdraw).
+        withdraw_waiting(store, state, *{read_key(task) for task in tasks if task["kind"] == "read"} - {None})
+
+
+def _replaceable_failure(receipt, blob):
+    """A failed read receipt that a new one takes the place of: it was for another blob of the letter, or an older
+    version queued it on handoff (migration.migrate_handoffs), whose letter waits to be reviewed again."""
+    return receipt["status"] == "failed" and (receipt.get("blob") != blob or bool(receipt.get("handoff")))
 
 
 def enqueue_task(store, state, task):
@@ -115,9 +124,6 @@ def enqueue_task(store, state, task):
             raise ValueError("待审项已变化")
         if state["plans"].get(key, {}).get("filename"):
             raise ValueError("已有待推送的回复")
-        if task["kind"] == "read":
-            # Marked as read from now on (the undo window aside): no running session is to take it in after this.
-            withdraw_waiting(store.data, state, key)
     published = state["published"].get(task["group"], {}).get(task["filename"])
     if (published and published["kind"] == task["kind"] and published.get("blob") == task.get("blob")
             and published.get("draft") == task.get("draft")):
@@ -125,6 +131,14 @@ def enqueue_task(store, state, task):
     existing = next((other for other in state["outbox"].values()
                      if (other["group"], other["filename"], other["kind"]) ==
                      (task["group"], task["filename"], task["kind"])), None)
+    if existing and task["kind"] == "read":
+        # The receipt of an earlier version does not stop this one: it failed, or it cannot do any more (another
+        # letter now), unless a commit built for it may be on the remote already.
+        obsolete = (existing.get("blob") != task["blob"] and existing.get("fingerprint") != task["fingerprint"]
+                    and not _candidate(store, state, existing))
+        if _replaceable_failure(existing, task["blob"]) or obsolete:
+            del state["outbox"][existing["id"]]
+            existing = None
     if existing:
         if (existing["status"] != "pending" or existing.get("draft") != task.get("draft")
                 or existing.get("blob") != task.get("blob")):
@@ -163,6 +177,8 @@ def overlay(result, state, group):
                 messages.append(row)
             if row is None or (not failed and row.get("blob") != task["blob"]):
                 continue
+            if failed and row.get("blob") and _replaceable_failure(task, row["blob"]):
+                row["receipt_replaceable"] = True   # the letter there now can be marked as read all the same
             if not failed:
                 if "unread_names" in result:
                     result["unread_names"].discard(name)
@@ -334,6 +350,8 @@ def _publish_reads(config, repo, store, tasks):
             raise ValueError("审核基线已变化")
         if any(_already_handled(live, row) for row in approved):
             raise ValueError("待审项已处理")
+        if any(row["id"] not in live["outbox"] for row in approved):
+            return   # another version's took its place meanwhile (enqueue_task): the rest go in the next round
         for row in approved:
             live["outbox"][row["id"]]["plan"] = dict(base=base, candidate=candidate, members_hash=members_hash)
     if not send.push_candidate(git, branch, base, candidate):

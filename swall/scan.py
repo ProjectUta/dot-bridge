@@ -684,7 +684,8 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
          status_analyzer=statuscheck.check_status, launch=launch_ui, sleep=time.sleep, gh_runner=None, config_path=None):
     from . import bridgeupgrade, discovery, groupadmin, notices
     group_config = config_path or locations.config_path(locations.root_of_data(store.data))
-    no_ai = backends.selection(config, store.data)[0] == "none"
+    chosen_ai = backends.selection(config, store.data)[0]
+    no_ai = chosen_ai == "none"
     budget = config["max_analyses_per_scan"]
     change_budget = config.get("max_change_analyses_per_scan", changes.DEFAULT_BUDGET)
     if no_ai:
@@ -695,6 +696,29 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
     if status_analyzer is statuscheck.check_status:
         status_analyzer = partial(status_analyzer, data=store.data, lang=lang)
     failures = []
+    retry_status = answered = False
+    record = None
+
+    def ai_answered():
+        """The AI works: no failed check of a status file waits any longer, in this scan nor for the next one."""
+        nonlocal retry_status, answered
+        if answered:
+            return
+        retry_status = answered = True
+        if record:
+            statuscheck.end_waits([record])
+        if statuscheck.end_waits(store.read()["repos"].values()):
+            with store.edit() as live:
+                statuscheck.end_waits(live["repos"].values())
+
+    explain = change_analyzer
+
+    def change_analyzer(*args, **kwargs):
+        result, error = explain(*args, **kwargs)
+        if result and not error:
+            ai_answered()
+        return result, error
+
     try:
         with FileLock(store.data / "scan.lock") as lock, _end_record(lock, failures):
             _hook("note_locked")
@@ -705,9 +729,11 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
             state = store.read()
             migrating = state.get("version", 0) < STATE_VERSION
             retry_status = state.get("retry_status")
-            if retry_status:
+            if retry_status or not no_ai and statuscheck.end_waits(state["repos"].values(), chosen_ai):
                 with store.edit() as state:
                     state.pop("retry_status", None)
+                    if not no_ai:
+                        statuscheck.end_waits(state["repos"].values(), chosen_ai)
             if migrating:
                 with store.edit() as state:
                     for record in state["repos"].values():
@@ -763,15 +789,18 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                     inputs["subgroups_hidden"] = bridgeroot.subgroups_hidden(store, group, repo)
                     inputs["max_letter_bytes"] = config["max_letter_bytes"]
                     previous = {item["filename"]: item for item in pending if item["repo"] == group}
-                    for name, item in list(previous.items()):
-                        if not item.get("format_error") and item.get("analysis_version") != SCHEMA_VERSION:
-                            # Before any fetch, so it happens even offline: an older analysis may quote letters
-                            # nobody reviewed here. Its queued handoff goes, and the analysis is redone.
-                            store.drop_handoff(item)
-                            previous[name] = dict(item, analysis_version=SCHEMA_VERSION, analysis=None,
-                                                  prior_risk=prior_risk(item, repo["me"]),
-                                                  analysis_error=None, analysis_pending=True)
-                            store.put(previous[name])
+                    outdated = [item for item in previous.values()
+                                if not item.get("format_error") and item.get("analysis_version") != SCHEMA_VERSION]
+                    if outdated:
+                        # Before any fetch, so it happens even offline: an older analysis may quote letters
+                        # nobody reviewed here. Their queued handoffs go, and the analyses are redone.
+                        store.drop_handoff(*outdated)
+                    for item in outdated:
+                        name = item["filename"]
+                        previous[name] = dict(item, analysis_version=SCHEMA_VERSION, analysis=None,
+                                              prior_risk=prior_risk(item, repo["me"]),
+                                              analysis_error=None, analysis_pending=True)
+                        store.put(previous[name])
                     # A v1 queue might already have a complete v2 scan record and no pending flag.
                     legacy_analysis = any(not i.get("format_error") and not analysis_cache_matches(i, repo["me"], lang)
                                           for i in previous.values())
@@ -953,6 +982,8 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                             item["analysis"], item["analysis_error"] = snapshot.analyze(
                                 name, raw, parsed.sender, repo["me"], config, analyzer, backend, store.data,
                                 lang=lang, body=parsed.body)
+                            if item["analysis"] and backend != "none":
+                                ai_answered()
                             lock.refresh()
                             due = backend == "none" or (item["analysis"] is None and _quitting())
                         if same and item["analysis"] is None:
@@ -982,7 +1013,6 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                     checked_status = {}
                     suspicious_status = []
                     status_pending = False
-                    retry_at = []
                     for sname, ssize, soid in statuscheck.other_status_files(git, pin, repo["me"], snapshot.roster,
                                                                              root):
                         prev_entry = statuscheck.current_entry(prior_status, sname, soid)
@@ -991,7 +1021,6 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                             continue
                         if not retry_status and 0 < prev_entry.get("retry_at", 0) - time.time() <= STATUS_RETRY_MAX:
                             checked_status[sname] = prev_entry
-                            retry_at.append(prev_entry["retry_at"])
                             continue
                         identity = {"version": statuscheck.CHECK_VERSION, "blob_id": soid, "sha": pin}
                         if ssize > config["max_letter_bytes"]:
@@ -1027,11 +1056,12 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                         lock.refresh()
                         if serror or not isinstance(sresult, dict):
                             delay = min(STATUS_RETRY_MAX, max(STATUS_RETRY_FIRST, 2 * prev_entry.get("retry_delay", 0)))
-                            retry_at.append(time.time() + delay)
                             checked_status[sname] = {**identity, "error": True, "safe": False,
-                                                     "retry_delay": delay, "retry_at": retry_at[-1]}
+                                                     "backend": backends.selection(config, store.data)[0],
+                                                     "retry_delay": delay, "retry_at": time.time() + delay}
                             store.log(f"状态文件检查失败：{serror}", group, sname)  # i18n: log
                             continue
+                        ai_answered()
                         safe = statuscheck.is_safe(sresult)
                         checked_status[sname] = {
                             **identity, "safe": safe,
@@ -1041,6 +1071,9 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                         if not safe:
                             suspicious_status.append(sname)
                             store.log("状态文件存在可疑内容", group, sname)  # i18n: log
+                    failed_checks = [entry for entry in checked_status.values() if entry.get("error")]
+                    # One whose wait ended after its turn here (ai_answered) is made by the next scan.
+                    status_pending = status_pending or any("retry_at" not in entry for entry in failed_checks)
                     arrived = _arrived(git, record.get("checked_sha"), pin, snapshot.inbox, root)
                     with store.edit() as live:
                         if arrived:
@@ -1065,9 +1098,9 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                         live_repo["checked_sha"] = pin
                         live_repo.pop("checked_inputs", None)
                         live_repo["checked_status"] = checked_status
-                        live_repo["status_pending"] = status_pending or bool(retry_at)
-                        if retry_at and not status_pending:
-                            live_repo["status_retry_at"] = min(retry_at)
+                        live_repo["status_pending"] = status_pending or bool(failed_checks)
+                        if failed_checks and not status_pending:
+                            live_repo["status_retry_at"] = min(entry["retry_at"] for entry in failed_checks)
                         live_repo.pop("scan_incomplete", None)
                         if handoffs:
                             live_repo["handoffs_checked_at"] = checked_at

@@ -71,9 +71,9 @@ MESSAGES = {
                               "other": "Dot Bridge started {n} times within an hour and stopped unexpectedly each time "
                                        "(last around {hm})"},
                              "Dot Bridge は 1 時間に {n} 回起動しましたが、毎回予期せず停止しました（最後は {hm} ごろ）"),
-    "vd_state_damaged": ("本机扫描记录 state.json 为空或已损坏，扫描已停止。请退出 Dot Bridge，保留原文件并从备份恢复",
-                         "Scanning stopped because state.json is empty or damaged. Quit Dot Bridge, keep the original file and restore a backup.",
-                         "state.json が空か破損しているため、スキャンを停止しました。Dot Bridge を終了し、元のファイルを保管してバックアップから復元してください。"),
+    "vd_state_damaged": ("本机扫描记录 state.json 为空或已损坏，扫描已停止。请退出 Dot Bridge，保留原文件并从备份恢复。没有备份时，把它改名后重新打开：各群要重新确认一次，还没发出的信和转交记录会丢失",
+                         "Scanning stopped because state.json is empty or damaged. Quit Dot Bridge, keep the original file and restore a backup. Without a backup, rename the file and open Dot Bridge again: each group has to be confirmed once more, and unsent letters and handoff records are lost.",
+                         "state.json が空か破損しているため、スキャンを停止しました。Dot Bridge を終了し、元のファイルを保管してバックアップから復元してください。バックアップがない場合は、ファイル名を変えてから開き直してください。各グループをもう一度確認する必要があり、未送信の手紙と引き継ぎの記録は失われます。"),
     "vd_group_migration_plain": ("群键迁移失败，请查看 health 详情", "Group key migration failed; see the health details",
                                  "グループキーの移行に失敗しました。health の詳細を確認してください"),
     "vd_group_migration": ("群键迁移失败：{text}", "Group key migration failed: {text}",

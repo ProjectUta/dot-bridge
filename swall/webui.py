@@ -850,8 +850,15 @@ class Api(ClientApi):
                 repo = self._repos.get(group)
                 if repo is None:
                     raise ValueError(t("missing_repo", lang))
+                key = handoff.latest_key(state, group, name)
                 item = waiting.get((group, name))
-                if item is not None:
+                own = item is not None and self._store.item_key(item)
+                # Waiting with no blob in the inbox: unread here only, and moved to the archive since. Handed off
+                # before, it goes again as one that is not waiting does (and is read here again once an AI has it).
+                again = item is not None and not item.get("blob_id") and own == key
+                if item is not None and not again:
+                    if not item.get("blob_id") and own in state.get("local_unread", {}):
+                        raise ValueError(t("handoff_archived", lang))
                     if ref["blob"] is not None and ref["blob"] != item.get("blob_id"):
                         raise ValueError(t("stale", lang))
                     report = require_analysis(item, repo["me"], lang, data=self._store.data)
@@ -859,14 +866,13 @@ class Api(ClientApi):
                         raise ValueError(t("missing_oid", lang))
                     if report is None and not analysis_allowed(repo, state["repos"].get(group, {})):
                         raise ValueError(t("handoff_blocked", lang))
-                    letters.append(dict(ref=ref, key=self._store.item_key(item), source="pending", item=item))
+                    letters.append(dict(ref=ref, key=own, source="pending", item=item))
                     continue
-                key = handoff.latest_key(state, group, name)
                 if key is None or queued.get((group, name), key) != key:
                     # Never handed off; or another version is waiting and not yet checked: never an older one instead.
                     raise ValueError(t("stale", lang))
                 kept = handoff.kept_note(self._store, state, key)
-                letters.append(dict(ref=ref, key=key, source="note" if kept else "rebuild"))
+                letters.append(dict(ref=ref, key=key, source="note" if kept else "rebuild", again=again))
             except ValueError as error:
                 blocked.append(dict(ref=ref, code="blocked", error=_write_error(error, lang)))
         groups = []
@@ -1019,7 +1025,7 @@ class Api(ClientApi):
                 row = dict(entry["ref"], outcome=outcome["outcome"], read=False)
                 row.update((k, outcome[k]) for k in ("code", "error") if outcome.get(k))
                 results.append(row)
-                if entry["source"] == "pending" and outcome["outcome"] in handoff.OPENED:
+                if (entry["source"] == "pending" or entry.get("again")) and outcome["outcome"] in handoff.OPENED:
                     opened.append((entry["key"], row))
         handoff.add_records(self._store, records, seen=seen)
         result = {"ok": any(row["outcome"] != "failed" for row in results),
@@ -1071,7 +1077,7 @@ class Api(ClientApi):
         if any(isinstance(r, dict) and r.get("outcome") == "queued_for_session" for key in keys
                for r in (records.get(key) if isinstance(records.get(key), list) else ())):
             with self._store.edit() as state:
-                handoff.withdraw(self._store.data, state, keys)
+                handoff.withdraw(self._store, state, keys)
         deliveries[folder["group"]] = handoff.queue_for_session(self._store, folder["workspace"], note, session=session,
                                                                 lang=lang)
         return dict(outcome="queued_for_session")

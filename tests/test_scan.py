@@ -17,7 +17,7 @@ from tests.helpers import app
 from tests.helpers.backend import confirm_backend
 from tests.test_analyze import VALID
 from main import main, validate_config
-from swall import handoff, outbox, webui
+from swall import handoff, i18n, outbox, verdict, webui
 from swall.analyze import SCHEMA_VERSION, cached_analysis
 from swall.gitio import Git, GitError, ROOT
 from swall.handoff import write_handoff
@@ -940,20 +940,31 @@ class ScanTests(RepositoryFixture):
         self.assertEqual(state["handoffs"][key][0]["outcome"], "legacy")
         self.assertEqual(state["outbox"], {})
 
-    def test_an_old_receipt_that_never_went_out_is_withdrawn_and_the_letter_is_back(self):
+    def test_a_damaged_state_file_says_what_to_do_without_a_backup_wherever_it_is_said(self):
+        self.store.data.mkdir(parents=True, exist_ok=True)
+        self.store.path.write_bytes(b"")
+        with self.assertRaises(ValueError) as caught:
+            self.store.read()
+        for lang, word in (("zh", "改名"), ("en", "rename"), ("ja", "ファイル名を変えて")):
+            said = i18n.diagnostic(str(caught.exception), lang)
+            self.assertIn(word, said)
+            self.assertEqual(said, i18n.t("vd_state_damaged", lang))
+        self.assertEqual(str(caught.exception), verdict._ZH["vd_state_damaged"])
+
+    def test_an_old_receipt_that_was_refused_stays_and_the_letter_is_back(self):
         self.check_scan()
         item = next(i for i in self.store.pending() if i["filename"] == ONE)
-        key = self.legacy_handed_off(item, at=1000.0)   # long ago: the migration's notice is still the only one
+        key = self.legacy_handed_off(item, at=1000.0)
         with self.store.edit() as state:
             state["outbox"]["t"] = dict(id="t", group="local/chat", kind="read", status="failed", filename=ONE,
                                         queue_key=key, handoff=True)
         self.check_scan()
         self.check_scan()
         state = self.store.read()
-        self.assertEqual(state["outbox"], {})
+        self.assertEqual({id: task["status"] for id, task in state["outbox"].items()}, {"t": "failed"})
         self.assertNotIn(key, state["handled"])
         self.assertIn(key, [self.store.item_key(i) for i in self.store.pending()])
-        self.assertEqual([n["text_key"] for n in state["notices"]], ["notice_handoff_legacy"])
+        self.assertEqual(state.get("notices", []), [])   # nothing goes out by itself: nothing to say
 
     def test_rescan_keeps_the_handoff_file_only_for_the_same_letter(self):
         self.check_scan()

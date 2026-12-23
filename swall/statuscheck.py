@@ -88,6 +88,23 @@ def current_entry(checked, name, oid):
     return {}
 
 
+def end_waits(records, backend=None):
+    """A check that failed is made again after a wait, longer each time (scan.STATUS_RETRY_FIRST). The wait ends early
+    once the AI has answered anything (no backend given), and for a check that another AI than backend failed: the
+    next scan makes it, and one that fails again waits longer than before. records: the groups' records in the state.
+    Returns whether a wait ended."""
+    ended = False
+    for record in records:
+        checked = record.get("checked_status")
+        for entry in checked.values() if isinstance(checked, dict) else ():
+            if (isinstance(entry, dict) and "retry_at" in entry
+                    and (backend is None or entry.get("backend", backend) != backend)):
+                del entry["retry_at"]
+                record.pop("status_retry_at", None)
+                ended = True
+    return ended
+
+
 def status_issues(git, sha, me, roster, checked_status, root=DEFAULT_ROOT):
     checked = checked_status if isinstance(checked_status, dict) else {}
     issues = {}

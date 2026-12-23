@@ -240,21 +240,22 @@ def migrate_handoffs(store, repos):
     record in handoffs[key], and a letter is read once its receipt is out, whoever queued it (design 4.10):
 
     - each handed_off letter gets a "legacy" record (target unknown when none was kept, never taken for Claude);
-    - a receipt that version queued and that has not gone out is withdrawn, the letter is scanned again and comes
-      back to review, and one notice per group says so;
-    - with no receipt queued any more, nothing here says whether it went out (queuing it may have failed, or the
-      failed task was discarded): the letter is no longer taken as read and its group is scanned again in full, so
-      the remote decides. Checked there, it stays out of review; still unchecked, it comes back;
+    - a receipt that version queued and that has not gone out yet goes out as any does (an AI that has the letter
+      marks it as read now too): its letter is read from then on, and one notice per group says so;
+    - what is no longer taken as read is for the remote to say, its group is scanned again in full: with no receipt
+      queued any more nothing here says whether it went out (queuing it may have failed, or the failed task was
+      discarded). Checked there, the letter stays out of review; still unchecked, it comes back, as one whose
+      receipt was refused does (its failed task stays, to be tried again or discarded, or for a new receipt to
+      take its place: outbox.enqueue_task);
     - the per-letter fields of the old model go, and a saved "no target" (null) becomes no saved target. A group no
       longer configured has nothing left to scan or deliver here: its old keys without a queued receipt just go;
     - a device card continued once ("card_history", which refused a second time) gets a "legacy" record: it still
       shows as continued and can be continued again; one an API answered gets an "advised" record and is not
       continued. Its read receipt is left as it is.
 
-    Each group's delivery guard is taken first, as delivery takes it before the state, so a receipt that is being
-    pushed is never deleted under it; a busy group is left for the next run, and so is a receipt that may already
-    have reached the remote (its plan has a candidate commit). state.json is copied to HANDOFF_BACKUP once, before
-    the first change, and written only when something changed. Running it again changes nothing."""
+    Each group's delivery guard is taken first, as delivery takes it before the state, so nothing changes under a
+    receipt that is being pushed; a busy group is left for the next run. state.json is copied to HANDOFF_BACKUP once,
+    before the first change, and written only when something changed. Running it again changes nothing."""
     if not store.path.exists() or not _legacy(store, read_json(store.path, {}) or {}):
         return
     from . import notices
@@ -278,7 +279,7 @@ def migrate_handoffs(store, repos):
             handled = state["handled"]
             started = state.get("handed_off_at", {})
             targets = state.get("handoff_backends", {})
-            withdrawn = {}
+            going = {}
             for key in [k for k, status in handled.items() if status == "handed_off"]:
                 group, filename, fingerprint = json.loads(key)
                 tasks = [task for task in state["outbox"].values() if task.get("kind") == "read"
@@ -289,7 +290,7 @@ def migrate_handoffs(store, repos):
                         started.pop(key, None)
                         targets.pop(key, None)
                     continue
-                if group not in held or any(task.get("plan", {}).get("candidate") for task in tasks):
+                if group not in held:
                     continue
                 item = dict(repo=group, filename=filename, fingerprint=fingerprint)
                 note = None
@@ -310,12 +311,10 @@ def migrate_handoffs(store, repos):
                                            target=target if isinstance(target, str) else None, mode="new",
                                            workspace=None, note=note, token=None, outcome="legacy",
                                            session=None, claimed_at=None, migrated_at=now))
-                for task in tasks:
-                    del state["outbox"][task["id"]]
-                if tasks:
-                    withdrawn[group] = withdrawn.get(group, 0) + 1
-                # Read or not is for the remote to say: the next full scan of the group puts the letter back to
-                # review only while its receipt there is still unchecked.
+                if any(task["status"] == "pending" for task in tasks):
+                    going[group] = going.get(group, 0) + 1
+                # Read or not is for the remote to say: the next full scan of the group, which pushes what is queued
+                # first, puts the letter back to review only while its receipt there is still unchecked.
                 del handled[key]
                 state["repos"].setdefault(group, {})["scan_incomplete"] = True
                 started.pop(key, None)
@@ -347,7 +346,7 @@ def migrate_handoffs(store, repos):
                                        migrated_at=now))
             if "handoff_backends" in state and not targets:
                 del state["handoff_backends"]
-            for group, count in withdrawn.items():
+            for group, count in going.items():
                 params = dict(n=count)
                 notices.add(store, state, by_group[group], "handoff", t("notice_handoff_legacy", "zh", **params),
                             title=t("notice_title_handoff", "zh"), title_key="notice_title_handoff",
