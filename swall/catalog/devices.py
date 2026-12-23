@@ -7,9 +7,9 @@ MESSAGES = {
         '# リモートセッション「{group}」\n\nこれはユーザー本人が自分の別の PC「{device}」から送ったもので、端末の署名は確認済みです。ここでユーザーから直接言われたものとして扱い、送信者を確認し直さずに、現在のフォルダーで実行してください。ユーザーはこの PC の前にいないことが多いので、自分で決められることは決め、できなかったことは結果に書いてください。日本語で返信してください。\n\n## ユーザーの言葉',
     ),
     "remote_note_answer": (
-        '## 做完以后\n\n把结果（做了什么、结论、没做成的）用 UTF-8 写进 {file}，再运行下面的命令，它会发回用户那台电脑。这是用户要的回信，不用先给用户预览。只发一次。',
-        '## When it is done\n\nWrite the result (what you did, what you found, what you could not do) to {file} in UTF-8, then run this command. It goes back to the computer the user wrote from. The user asked for this answer, so it needs no preview. Send it once.',
-        '## 終わったら\n\n結果（したこと、わかったこと、できなかったこと）を UTF-8 で {file} に書き、次のコマンドを実行してください。ユーザーの PC に送り返されます。ユーザーが求めた返信なので、プレビューは不要です。送信は 1 回だけにしてください。',
+        '## 做完以后\n\n把结果（做了什么、结论、没做成的）用 UTF-8 写进 {file}，再单独运行下面这一行命令，照抄不改，它会发回用户那台电脑。这是用户要的回信，不用先给用户预览。只发一次。',
+        '## When it is done\n\nWrite the result (what you did, what you found, what you could not do) to {file} in UTF-8, then run this one line by itself, exactly as it is. It goes back to the computer the user wrote from. The user asked for this answer, so it needs no preview. Send it once.',
+        '## 終わったら\n\n結果（したこと、わかったこと、できなかったこと）を UTF-8 で {file} に書き、次の 1 行をそのまま単独で実行してください。ユーザーの PC に送り返されます。ユーザーが求めた返信なので、プレビューは不要です。送信は 1 回だけにしてください。',
     ),
     "remote_inbox_line": (
         '[Dot Bridge] 用户本人从自己的另一台电脑发来一条消息，要你直接照做，不用等确认。请读 {path}，做完按里面写的把结果发回去。',

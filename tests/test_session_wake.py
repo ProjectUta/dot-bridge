@@ -281,7 +281,8 @@ class WriteTests(unittest.TestCase):
         self.path.write_text("{}", encoding="utf-8")
         with patch.object(installer, "_bell", return_value="/Users/x/a|b/data/handoff/bells/0/dot-bridge.bell"):
             self.assertIsNone(self.merge(root))
-        self.assertEqual(sorted(read_json(self.path)["hooks"]), ["SessionEnd", "SessionStart", "UserPromptSubmit"])
+        self.assertEqual(sorted(read_json(self.path)["hooks"]),
+                         ["PermissionRequest", "SessionEnd", "SessionStart", "UserPromptSubmit"])
         self.assertEqual(len(self.merge(root)), 1)   # the positive control: a path that can be
 
     def test_one_form_follows_the_other_and_a_hook_of_the_users_stays_in_the_group(self):

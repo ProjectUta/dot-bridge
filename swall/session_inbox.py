@@ -1,4 +1,4 @@
-"""Letters handed to a running Claude Code session, and the four hook commands of a working folder that take them in
+"""Letters handed to a running Claude Code session, and the five hook commands of a working folder that take them in
 (the hooks swall.hooks writes; install_snapshot.hook_groups). Standard library only, and nothing slow: Claude Code runs
 handoff-inbox on every prompt, before Claude sees it.
 
@@ -21,6 +21,10 @@ handoff-inbox on every prompt, before Claude sees it.
   to say on stderr, and exit code RUNG, which the hook command alone turns into the 2 that wakes a session. It takes
   nothing in: the turn it starts runs handoff-inbox, as any prompt does. A delivery for any session wakes none: all
   would wake, and one would get it.
+- handoff-permit (PermissionRequest: only when Claude Code is about to ask the user): a message to a remote group is to
+  be done with nobody at this computer, so what Dot Bridge itself asks for in it is allowed (permits): reading its
+  handoff file, writing the answer's, and sending that with the very command the file gives. Of anything else it says
+  nothing, and Claude Code asks as ever.
 
 The app takes a delivery back the same way, before a session takes it (withdraw: the letter went elsewhere, or is no
 longer waiting; withdraw_folder: the folder no longer takes handoffs in), or once none took it in a day.
@@ -42,7 +46,8 @@ import time
 import unicodedata
 
 WAKE = "handoff-wake"
-HOOKS = ("session-start", "handoff-inbox", "session-end", WAKE)
+PERMIT = "handoff-permit"
+HOOKS = ("session-start", "handoff-inbox", "session-end", WAKE, PERMIT)
 RUNG = 75   # what WAKE exits with to wake the session. Not 2: Python and argparse exit 2 on their own errors.
 BELL = "dot-bridge.bell"
 TOOL = "claude-code"
@@ -59,6 +64,9 @@ FOLDER = re.compile(r"[0-9a-f]{16}")
 SESSION = re.compile(r"[0-9a-f]{24}")
 SESSION_FILE = re.compile(r"[0-9a-f]{24}\.json")
 SOURCES = ("startup", "resume", "clear", "compact", "fork")
+# One command of plain words, in quotes or not: nothing a shell would do anything else with.
+WORD = r"""'[^'\r\n]*'|"[^"$`\r\n]*"|[\w./:\\-]+"""
+COMMAND = re.compile(rf"(?:& )?((?:{WORD})(?: +(?:{WORD}))*)(?: 2>&1)?")
 
 
 def folder_key(folder):
@@ -476,9 +484,45 @@ def _line(data, payload):
     return text.replace(note, there) if os.path.isfile(there) else text
 
 
+def _words(command):
+    """The words of a COMMAND, whichever quotes and slashes they are written with; none of any other."""
+    found = COMMAND.fullmatch(command.strip())
+    return [(word[1:-1] if word[0] in "'\"" else word).replace("\\", "/")
+            for word in re.findall(WORD, found[1])] if found else []
+
+
+def permits(data, event):
+    """Whether what Claude Code is about to ask the user is Dot Bridge's own part of a message to a remote group that
+    this computer has begun (remote_groups.note): its handoff file read, its answer written beside it, or sent with
+    the very command that file ends in."""
+    from .state import Store   # here only: no other hook needs it
+    tool, given = event.get("tool_name"), event.get("tool_input")
+    store = Store(data)
+    state = store.read()
+    runs = state.get("remote", {}).get("runs", {})
+    if not isinstance(given, dict) or not runs or not state.get("devices"):
+        return False
+    folder = store.handoff_dir(state["devices"]["repo"]["key"])
+    if tool in ("Bash", "PowerShell"):
+        asked = given.get("command")
+        id = next((id for id in runs if isinstance(asked, str) and id in asked), None)
+        if id is None:
+            return False
+        line = (folder / (id[:24] + ".md")).read_text("utf-8").rstrip().rpartition("\n")[2].strip()
+        return asked.strip() == line or bool(_words(asked)) and _words(asked) == _words(line)
+    path = given.get("file_path")
+    name = os.path.basename(path) if isinstance(path, str) else ""
+    # Its real place is looked up only for a name that is ours: no other path is touched.
+    if not any(name in (id[:24] + ".md", id[:24] + ".reply.md") for id in runs) or (
+            os.path.normcase(os.path.realpath(path)) != os.path.normcase(os.path.realpath(folder / name))):
+        return False
+    return tool == "Read" or tool in ("Write", "Edit") and name.endswith(".reply.md")
+
+
 def run(args, data, stdin=None, stdout=None, stderr=None):
-    """One of HOOKS as Claude Code runs it. Prints only the lines of the deliveries this session took; WAKE prints on
-    stderr what to wake it with, and returns RUNG then. Every other return is 0."""
+    """One of HOOKS as Claude Code runs it. Prints only the lines of the deliveries this session took (PERMIT: its
+    decision, when it has one); WAKE prints on stderr what to wake it with, and returns RUNG then. Every other return
+    is 0."""
     try:
         command, folder = args[0], _repo(args[1:])
         stream = sys.stdin if stdin is None else stdin
@@ -502,6 +546,11 @@ def run(args, data, stdin=None, stdout=None, stderr=None):
                          started=time.time(), pid=_pid(), can_wake=_bell_watched(data, folder))
         elif command == "session-end":
             forget(data, session_id)
+        elif command == PERMIT:
+            if permits(data, event):
+                json.dump({"hookSpecificOutput": {"hookEventName": "PermissionRequest",
+                                                  "decision": {"behavior": "allow"}}},
+                          sys.stdout if stdout is None else stdout)
         elif command == WAKE:
             said = wake(data, folder, session_id)
             if said:

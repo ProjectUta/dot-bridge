@@ -296,7 +296,8 @@ class ShellTests(_Shells):
         for found in (bash, None):
             with self.subTest(git_bash=found), patch.object(installer, "git_bash", return_value=found):
                 entries = installer.hook_groups(self.install.root, self.work)
-                self.assertEqual(list(entries), ["SessionStart", "UserPromptSubmit", "SessionEnd", "FileChanged"])
+                self.assertEqual(list(entries), ["SessionStart", "UserPromptSubmit", "SessionEnd", "FileChanged",
+                                                 "PermissionRequest"])
                 powershell = os.name == "nt" and found is None
                 for groups in entries.values():
                     for row in groups[0]["hooks"]:
@@ -1157,7 +1158,7 @@ class UninstallTests(unittest.TestCase):
             # Positive control: taking back only the session report's event, as before, leaves the others running.
             with patch.object(installer, "HOOK_EVENTS", installer.HOOK_EVENTS[:1]):
                 partial, _ = installer.strip_settings(merged, installer._hook_commands(root, work), False)
-            self.assertEqual(sorted(partial["hooks"]), ["FileChanged", "SessionEnd", "UserPromptSubmit"])
+            self.assertEqual(sorted(partial["hooks"]), ["FileChanged", "PermissionRequest", "SessionEnd", "UserPromptSubmit"])
             with redirect():
                 installer.unmerge_all(root, False)
             self.assertEqual(json.loads(settings.read_text("utf-8")),

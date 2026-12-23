@@ -5,7 +5,7 @@
   and env.BRIDGE_ME, with two switches: the letter reminder is the session report at SessionStart (with BRIDGE_ME);
   the hooks for running sessions (install_snapshot.RUNNING: recording the session at SessionStart, taking in
   handoffs at UserPromptSubmit, forgetting the session at SessionEnd, waking it at FileChanged when the folder's bell
-  rings, swall.session_inbox) go in only with the reminder, once the user ticks them in the handoff dialog (the
+  rings, allowing at PermissionRequest what a remote message itself needs, swall.session_inbox) go in only with the reminder, once the user ticks them in the handoff dialog (the
   working folder card has the same tick, to turn them off), and turning the reminder off takes all of them out
   (install_snapshot.merge_settings merges them,
   unmerge_settings and reclaim_identity take them back, with the rules written there). On Windows each is written
@@ -423,7 +423,7 @@ def current(root, folder):
     """Whether each of this installation's hooks in folder's settings (not one the user added commands to) is already
     the one it writes now: this install folder as it is spelled now, the current form, for the shell Claude Code
     would run it in now (install_snapshot.hook_shell: Git Bash installed or removed since makes it another), and none
-    of them missing (the session report; the four for running sessions where the one taking handoffs in is there:
+    of them missing (the session report; the five for running sessions where the one taking handoffs in is there:
     a stray one of them without it counts for nothing, as merging leaves it), the one that wakes a session under the
     matcher that names the folder's bell now. Then keeping what is there changes
     nothing in the file (what the user set on the hooks, the groups they are in, their BRIDGE_ME). False when there is
@@ -934,7 +934,7 @@ def take_back(root, folder, me, rollback, *, config=None, leaving=None):
 
 
 def drop_running(root, folder, rollback=None):
-    """The user turned the hooks for running sessions off (the tick): this installation's four (install_snapshot.
+    """The user turned the hooks for running sessions off (the tick): this installation's five (install_snapshot.
     RUNNING, any form, any spelling of the install folder recorded, none with commands of the user's after it) go
     from folder's settings, a group or an event they leave empty with them; the session report, BRIDGE_ME and
     everything else stay. No settings: nothing to do. Ones that are a link or cannot be parsed raise (coded

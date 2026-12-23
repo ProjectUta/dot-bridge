@@ -560,6 +560,58 @@ class RemoteGroupTests(DevicesFixture):
         self.begin()
         self.assertEqual(self.told(), ["failed"])
 
+    def test_a_session_is_let_read_the_message_and_send_the_answer_and_nothing_else(self):
+        self.hooked()
+        self.say("Water the plants")
+        self.begin()
+        data, asked = self.b._store.data, []
+        note, = self.b._store.handoff_dir(self.b._store.read()["devices"]["repo"]["key"]).glob("*.md")
+        reply, command = str(note.with_suffix(".reply.md")), note.read_text("utf-8").rstrip().rpartition("\n")[2].strip()
+
+        def allowed(tool, **given):
+            said = io.StringIO()
+            event = dict(session_id="any", hook_event_name="PermissionRequest", tool_name=tool, tool_input=given)
+            asked.append(session_inbox.run(["handoff-permit", "--repo", str(self.folders["notebook"])], data,
+                                           stdin=io.StringIO(json.dumps(event)), stdout=said))
+            if not said.getvalue():
+                return False
+            self.assertEqual(json.loads(said.getvalue())["hookSpecificOutput"],
+                             {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow"}})
+            return True
+
+        bash = command.removeprefix("& ").replace("\\", "/")
+        for tool, given in (("Read", dict(file_path=str(note))), ("Read", dict(file_path=reply)),
+                            ("Write", dict(file_path=reply, content="Done")), ("Edit", dict(file_path=reply)),
+                            ("PowerShell", dict(command=command)), ("Bash", dict(command=bash)),
+                            ("Bash", dict(command=bash + " 2>&1"))):
+            with self.subTest(tool=tool, **given):
+                self.assertTrue(allowed(tool, **given))
+        other = note.with_name("0" * 24 + ".md")
+        other.write_text("A letter\n\n    " + command, "utf-8")   # its last line is another message's
+        for tool, given in (("Write", dict(file_path=str(note))), ("Read", dict(file_path=str(other))),
+                            ("Read", dict(file_path=str(data / "state.json"))),
+                            ("Read", dict(file_path=str(self.folders["notebook"] / note.name))),
+                            ("Write", dict(file_path=str(note.parent / ".." / "x.reply.md"))),
+                            ("Glob", dict(file_path=str(note))), ("Read", {}), ("Read", dict(file_path=7)),
+                            ("Bash", dict(command=bash + "; echo more")), ("Bash", dict(command=bash + " && echo more")),
+                            ("Bash", dict(command="echo more\n" + bash)), ("Bash", dict(command="")),
+                            ("Bash", dict(command=bash.replace("remote-answer", "send"))),
+                            ("Bash", dict(command=bash.replace("main.py", "$(echo main.py)"))),
+                            ("Bash", dict(command=bash.replace(reply.replace("\\", "/"), "/etc/passwd"))),
+                            ("Bash", dict(command=bash.replace(" -I ", " -i "))),
+                            ("Bash", dict(command=bash.replace(" -I ", "-I "))),   # one word with the one before
+                            ("Bash", dict(command="/tmp/x " + bash)), ("Bash", dict(command="X=1 " + bash)),
+                            ("Bash", dict(command=bash + " > /tmp/x")), ("Bash", dict(command=bash + "\recho more")),
+                            ("PowerShell", dict(command=command + " | iex")),
+                            ("PowerShell", dict(command=command.replace("& ", "& & "))),
+                            ("Bash", {}), ("Bash", dict(command=["rm"]))):
+            with self.subTest(tool=tool, **given):
+                self.assertFalse(allowed(tool, **given))
+        self.assertEqual(set(asked), {0})
+        with self.b._store.edit() as state:   # the file is still there, but no message this computer has begun
+            state["remote"]["runs"].clear()
+        self.assertFalse(allowed("Read", file_path=str(note)) or allowed("PowerShell", command=command))
+
     def test_one_that_is_not_known_any_more_is_not_repeated(self):
         self.hooked()
         self.session("Open")

@@ -413,15 +413,16 @@ def quote_path(path):
 REPORT = "session-report"
 HANDOFF = "handoff-inbox"
 WAKE = "handoff-wake"
+PERMIT = "handoff-permit"
 # The Claude Code hooks this installation writes into a working folder, by event, each as its main.py subcommand, in
-# their order: the session report, and the four that hand letters to a running session (swall.session_inbox). Each
+# their order: the session report, and the five that hand letters to a running session (swall.session_inbox). Each
 # event's go into a group without a matcher, but for WAKE, whose groups name the folder's bell (_wake_groups).
 HOOK_EVENTS = (("SessionStart", (REPORT, "session-start")), ("UserPromptSubmit", (HANDOFF,)),
-               ("SessionEnd", ("session-end",)), ("FileChanged", (WAKE,)))
+               ("SessionEnd", ("session-end",)), ("FileChanged", (WAKE,)), ("PermissionRequest", (PERMIT,)))
 HOOK_SUBCOMMANDS = tuple(sub for _, subs in HOOK_EVENTS for sub in subs)
 # The letter reminder is the session report. The hooks for running sessions go in only once the user ticks them
 # (swall.hooks), and stay as long as the one that takes handoffs in (HANDOFF) is there.
-RUNNING = ("session-start", HANDOFF, "session-end", WAKE)
+RUNNING = ("session-start", HANDOFF, "session-end", WAKE, PERMIT)
 # How WAKE's command ends, in sh and in PowerShell: a FileChanged hook in the background (asyncRewake) that exits 2
 # wakes the session, and so would Python (no such file) and an older main.py (no such subcommand), which exit 2 on
 # their own errors. So WAKE exits 75 (session_inbox.RUNG) for that, only 75 becomes 2, and everything else 0. In
@@ -553,7 +554,7 @@ def hook_entry(root, folder, sub=REPORT, shell=None):
 
 def hook_groups(root, folder, *, running=True, shell=None):
     """{event: [group, ...]} of the hooks this installation writes into folder: the session report, and with running
-    the four for running sessions; an event with none of them is left out."""
+    the five for running sessions; an event with none of them is left out."""
     rows = {}
     for event, subs in HOOK_EVENTS:
         entries = [hook_entry(root, folder, sub, shell) for sub in subs if running or sub not in RUNNING]
@@ -865,7 +866,7 @@ def _only_ours(settings, root, folder, aliases, me):
 
 
 def merge_settings(root, folder, me, preview, *, keep_me=False, running=None, aliases=(), keep_shells=False):
-    """Merges this installation's hooks (the session report; with running the four for running sessions) in the
+    """Merges this installation's hooks (the session report; with running the five for running sessions) in the
     current form (hook_shell; what the user set on an entry, a timeout, stays) and env.BRIDGE_ME into folder's Claude
     settings. keep_me: a BRIDGE_ME of another value already there stays as it is (rewriting the hooks to keep what is
     there). running: the hooks for running sessions too (the user ticked them); None keeps them as they are, written

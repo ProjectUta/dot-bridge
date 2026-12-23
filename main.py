@@ -585,7 +585,7 @@ def _unasked_scan():
     return sys.platform == "win32" and sys.stdin is None and sys.stdout is None and sys.stderr is None
 
 
-SESSION_HOOKS = ("session-start", "handoff-inbox", "session-end", "handoff-wake")
+SESSION_HOOKS = ("session-start", "handoff-inbox", "session-end", "handoff-wake", "handoff-permit")
 
 
 def _session_hook(args, data):
