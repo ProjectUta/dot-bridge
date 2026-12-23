@@ -1156,6 +1156,7 @@ class ReviewTests(unittest.TestCase):
                     "client_mark_seen", "client_mark_shown", "client_mark_read", "client_compose_preview", "client_compose_send",
                     "drawer_data", "chat_data", "open_chat", "close_chat", "toggle_drawer", "star_topic",
                     "client_window_drag", "client_window_moved", "client_drawer_on_top", "set_drawer_on_top",
+                    "client_drawer_auto_hide", "set_drawer_auto_hide",
                     "client_drawer_minimize", "client_drawer_close", "client_chat_minimize", "client_drawer_hold"}
 
         def start(worker, **options):
@@ -3682,6 +3683,8 @@ function load(platform, hash, search = "") {
                 self.assertEqual(card.motion.docked(), "right")
                 self.api._drawer_side = "left"     # it slides past the edge it is docked to
                 self.assertEqual(card.motion.docked(), "left")
+                self.api._drawer_auto_hide = False  # also where it does not tuck itself away
+                self.assertEqual(card.motion.docked(), "left")
                 card.name = "chat"
                 webui._windows_surface(window, self.api, card)
                 resize.assert_called_once_with(window.native, overlay=True)
@@ -4512,6 +4515,183 @@ function load(platform, hash, search = "") {
             self.assertEqual((api._drawer_open, api._chat_open, api._dock.phase), (False, False, "closed"))
             api.toggle_drawer(True)
             self.assertEqual(api.toggle_drawer(), {"ok": True, "drawer_open": False})   # and so does the page's
+
+    class _Form:
+        """A form for _watch_drawer_drop: ResizeBegin and ResizeEnd keep their handlers, drag() raises them."""
+        class Hook(list):
+            def __iadd__(self, handler):
+                self.append(handler)
+                return self
+
+        def __init__(self):
+            self.ResizeBegin, self.ResizeEnd = self.Hook(), self.Hook()
+
+        def drag(self, rect):
+            self.ResizeBegin[0](self, None)
+            self.rect = rect
+            self.ResizeEnd[0](self, None)
+
+    def _docked_at(self, side):
+        """The sidebar, open and docked at side of the only display, and the step for pointer samples there."""
+        api = self.api
+        card, native = Mock(visible=True, closing=False, motion=Mock(origin=None)), self._Native()
+        api._drawer_card, api._present_chat, api._dock_native = card, Mock(), native
+        api._drawer_open, api._chat_open, api._drawer_inner = True, True, None
+        api._drawer_rect = [0 if side == "left" else 960, 0, 320, 752]
+        api._drawer_dock, api._drawer_side = [0, 0, 1280, 800], side
+        api._dock = webui.DockState(api._dock.docked)
+        api._dock.opened()
+        displays = [((0, 0, 1280, 800), (0, 0, 1280, 752))]
+
+        def leave(at):
+            """The pointer comes onto the sidebar and leaves it: the state a second later."""
+            native.samples = [(True, False, False)] + [(False, False, False)] * 10
+            with patch.object(webui, "_monitors", return_value=displays):
+                for step in range(11):
+                    webui._dock_step(api, at + step * 0.1)
+            return api._dock.phase
+        return card, native, displays, leave
+
+    def test_auto_hide_is_a_switch_that_is_kept_and_applies_at_once(self):
+        api = self.api
+        self.assertEqual(api.client_drawer_auto_hide(), {"ok": True, "auto_hide": True})   # on by default
+        for bad in ("false", 0, None):
+            self.assertFalse(api.set_drawer_auto_hide(bad)["ok"])
+        self.assertNotIn("drawer_auto_hide", webui.backends.read_settings(self.store.data))
+        for side in ("right", "left"):
+            with self.subTest(side=side):
+                self.assertTrue(api.set_drawer_auto_hide(True)["ok"])
+                card, native, displays, leave = self._docked_at(side)
+                self.assertEqual(leave(10.), "collapsing")          # on: as before there was a switch
+                card.visible = False
+                with patch.object(webui, "_monitors", return_value=displays):
+                    webui._dock_step(api, 12.)
+                self.assertEqual((api._dock.phase, len(native.tabs)), ("collapsed", 1))
+                card.request.reset_mock()
+                # Off while it is tucked away: it comes out, without the keyboard, and stays.
+                self.assertEqual(api.set_drawer_auto_hide(False), {"ok": True, "auto_hide": False})
+                self.assertIs(webui.backends.read_settings(self.store.data)["drawer_auto_hide"], False)
+                self.assertEqual(api.client_drawer_auto_hide(), {"ok": True, "auto_hide": False})
+                card.request.assert_called_once_with(True, started_ms=None)
+                self.assertEqual((native.tabs[-1], api._drawer_quiet, api._dock.phase), (None, True, "expanding"))
+                card.visible = True
+                webui._dock_step(api, 13.)
+                self.assertEqual(leave(14.), "shown")
+                self.assertEqual(webui._dock_step(api, 16.), webui._DOCK_IDLE)   # the pointer is not looked at
+                self.assertEqual(webui._docked_side(api), side)     # it still opens and closes past its edge
+                card.request.assert_called_once()
+                # On again, docked: it waits for the pointer to come onto it and leave, then it goes.
+                self.assertEqual(api.set_drawer_auto_hide(True), {"ok": True, "auto_hide": True})
+                native.samples = [(False, False, False)] * 9
+                with patch.object(webui, "_monitors", return_value=displays):
+                    for step in range(9):
+                        webui._dock_step(api, 20. + step * 0.1)
+                self.assertEqual(api._dock.phase, "shown")
+                self.assertEqual(leave(30.), "collapsing")
+                # Set to what it is: a sidebar tucked away stays so.
+                card.request.reset_mock()
+                self.assertTrue(api.set_drawer_auto_hide(True)["ok"])
+                self.assertEqual(api._dock.phase, "collapsing")
+                card.request.assert_not_called()
+
+    def test_auto_hide_that_cannot_be_saved_stays_as_it_was(self):
+        _, _, _, leave = self._docked_at("right")
+        with patch.object(webui.backends, "update_setting", side_effect=OSError("disk")):
+            self.assertFalse(self.api.set_drawer_auto_hide(False)["ok"])
+        self.assertEqual(self.api.client_drawer_auto_hide(), {"ok": True, "auto_hide": True})
+        self.assertEqual(leave(10.), "collapsing")
+
+    def test_with_auto_hide_off_the_tray_and_the_shortcuts_close_a_docked_sidebar_as_a_floating_one(self):
+        api = self.api
+        toggles = {"tray": lambda: webui._toggle_requested(api, None),
+                   "hotkey": lambda: webui._toggle_requested(api, None, hotkey=True),
+                   "page": api.toggle_drawer}
+        for on, after in ((True, (True, True, "collapsing")), (False, (False, False, "closed"))):
+            for name, toggle in toggles.items():
+                with self.subTest(auto_hide=on, toggle=name), patch.object(webui, "_drawer_buried", return_value=False), \
+                        patch.object(webui, "_drawer_elsewhere", return_value=False):
+                    self.assertTrue(api.set_drawer_auto_hide(on)["ok"])
+                    self._docked_at("left")
+                    self.assertTrue(toggle()["ok"])
+                    self.assertEqual((api._drawer_open, api._chat_open, api._dock.phase), after)
+                    self.assertEqual(api._drawer_dock, [0, 0, 1280, 800])    # where it opens again
+                    toggle()
+                    self.assertTrue(api._drawer_open)
+                    self.assertNotIn(api._dock.phase, ("closed", "collapsing"))
+
+    def test_no_drag_changes_auto_hide(self):
+        # The place where it is let go decides the side it docks to, however far it was dragged out, and nothing else.
+        api = self.api
+        start = {"right": [960, 0, 320, 752], "left": [0, 0, 320, 752]}
+        for on, after in ((True, "collapsing"), (False, "shown")):
+            for side, home in start.items():
+                other = start["left" if side == "right" else "right"]
+                out = 1 if side == "right" else -1
+                ends = {"not moved": [home], "1 px sideways": [[home[0] - out, 0, 320, 752]],
+                        "1 px down": [[home[0], 1, 320, 752]], "down and up": [[home[0], 60, 320, 752], home],
+                        "far out": [[home[0] + out * 200, 0, 320, 752]],
+                        "away and back": [[500, 100, 320, 600], home], "other side and back": [other, home]}
+                for name, places in ends.items():
+                    with self.subTest(auto_hide=on, side=side, drag=name):
+                        self.assertTrue(api.set_drawer_auto_hide(on)["ok"])
+                        card, _, displays, leave = self._docked_at(side)
+                        form = self._Form()
+                        with patch.object(webui, "_form_rect", side_effect=lambda form: list(form.rect)), \
+                                patch.object(webui, "_set_form_rect", side_effect=lambda f, r: setattr(f, "rect", r)), \
+                                patch.object(webui, "_monitors", return_value=displays):
+                            form.rect = home
+                            webui._watch_drawer_drop(form, api, card)
+                            for place in places:
+                                form.drag(place)
+                        self.assertEqual((api._drawer_dock, api._drawer_side, api._drawer_rect),
+                                         ([0, 0, 1280, 800], side, home))
+                        self.assertIs(webui.backends.read_settings(self.store.data)["drawer_auto_hide"], on)
+                        self.assertEqual(leave(10.), after)
+
+    def test_a_start_takes_the_saved_auto_hide_on_both_sides(self):
+        # drawer_auto_hide may also have been written by the versions that set it with each drag: it counts as it is.
+        import json
+        from unittest.mock import MagicMock
+        displays = [((0, 0, 1280, 800), (0, 0, 1280, 752))]
+        for side in ("right", "left"):
+            for saved, after in (({}, "collapsing"), ({"drawer_auto_hide": True}, "collapsing"),
+                                 ({"drawer_auto_hide": False}, "shown"), ({"drawer_auto_hide": "off"}, "collapsing")):
+                with self.subTest(side=side, saved=saved):
+                    settings = {"drawer_docked": {"monitor": [0, 0, 1280, 800], "side": side}, **saved}
+                    (self.store.data / "settings.json").write_text(json.dumps(settings), "utf-8")
+                    self.api._drawer_auto_hide = after == "shown"      # what must not be left from before
+                    binding = Mock(screens=[])
+                    binding.create_window.side_effect = [MagicMock(), MagicMock()]
+                    with FileLock(self.store.data / "ui.lock", None) as lock, patch.object(sys, "platform", "linux"), \
+                            patch.object(webui, "_monitors", return_value=displays):
+                        webui._start_shell(binding, self.api, lock.token, None, None)
+                    self.assertEqual((self.api._drawer_dock, self.api._drawer_side), ([0, 0, 1280, 800], side))
+                    self.assertEqual(self._docked_at(side)[3](10.), after)
+
+    def test_a_display_that_comes_and_goes_leaves_auto_hide_as_it_is(self):
+        from types import SimpleNamespace as NS
+        api = self.api
+        beside = {"right": ((1280, 0, 2560, 1024), (1280, 0, 2560, 976)),
+                  "left": ((-1920, 0, 0, 1080), (-1920, 0, 0, 1040))}
+        for on, after in ((True, "collapsing"), (False, "shown")):
+            for side, display in beside.items():
+                with self.subTest(auto_hide=on, side=side):
+                    self.assertTrue(api.set_drawer_auto_hide(on)["ok"])
+                    card, _, displays, leave = self._docked_at(side)
+                    api._window = Mock()
+                    api._window.native.WindowState = "Normal"
+                    api._window.native.Invoke.side_effect = lambda action: action()
+                    with patch.object(sys, "platform", "win32"), patch.object(webui, "_set_form_rect"), \
+                            patch.object(webui, "_display_list", side_effect=lambda: list(displays)), \
+                            patch.dict(sys.modules, {"System": NS(Action=lambda fn: fn)}):
+                        displays.append(display)
+                        webui._redock(api)
+                        self.assertEqual((api._drawer_dock, api._drawer_inner), (None, [0, 0, 1280, 800]))
+                        self.assertEqual(leave(10.), "shown")               # floating beside it
+                        displays.remove(display)
+                        webui._redock(api)
+                    self.assertEqual((api._drawer_dock, api._drawer_side), ([0, 0, 1280, 800], side))
+                    self.assertEqual(leave(20.), after)
 
     def test_in_another_space_one_click_brings_a_docked_sidebar_out(self):
         # macOS, the user in a full-screen app and the docked sidebar on the desktop: tucking it away there, where

@@ -70,7 +70,7 @@ run(async () => {
   await page.ready;
   const FRAME = ["#drawer-collapse-handle", "#drawer-pin-btn", "#drawer-notice-btn", "#drawer-theme-btn",
     "#drawer-minimize-btn", "#drawer-close-btn", "#edge-peek", ".nav-group-head", "#open-add-group-btn",
-    "#remind-mode-btn", "#remind-panel", "#open-remarks-btn", "#open-settings-btn", "#drawer-scan-btn",
+    "#remind-mode-btn", "#remind-panel", "#open-remarks-btn", "#auto-hide-btn", "#open-settings-btn", "#drawer-scan-btn",
     "#drawer-shortcut", ".group-more-btn", ".group-sub-tag", ".pill-unread", ".pill-new", ".pill-warn",
     ".nav-empty", "#remark-card", "#hotkey-card", "#group-context-menu",
     ".setting-list > .setting-field > label", ".setting-action-row .setting-label", ".setting-toggle-row"];
