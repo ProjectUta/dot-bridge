@@ -1040,8 +1040,13 @@ class ClientApiTests(unittest.TestCase):
                 self.assertEqual(self.api._current, self.store.item_key(self.api._checked_queue()[1][0]))
             drawer.run_js.assert_called_once()
             drawer.reset_mock()
+        # Something is being written (a letter handed off, say): what is open is noted all the same.
         with self.api._write_lock:
-            self.assertFalse(self.api.client_chat_focus("chat")["ok"])
+            self.assertTrue(self.api.client_chat_focus("chat", "bad.md")["ok"])
+            self.assertEqual(self.api.client_chat_target()["filename"], "bad.md")
+            self.assertTrue(self.api.client_chat_focus("chat")["ok"])
+            self.assertFalse(self.api.star_topic("chat", "bad.md", True)["ok"])
+        drawer.reset_mock()
         for group, focus in (("other", "bad.md"), ("chat", "warning:" + "b" * 40), ("absent", None)):
             self.assertFalse(self.api.client_chat_focus(group, focus)["ok"])
         self.assertEqual(self.api.client_chat_target(), dict(group="chat", label="chat", filename=None, chat_open=True))

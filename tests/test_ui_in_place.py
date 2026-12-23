@@ -1722,6 +1722,46 @@ run(async () => {
 });
 """)
 
+    def test_a_refresh_that_asked_too_early_leaves_the_letter_just_opened_or_closed(self):
+        # Opening a letter marks it as seen, which brings a refresh at once: it may ask which letter is this window's
+        # before the backend has noted the click, and closed it again, with the one before back in its place.
+        # Positive control: a target the backend gives later (a notice) opens its letter.
+        self.node(CHAT + r"""
+const ticks = async n => { for (let i = 0; i < n; i += 1) await new Promise(done => setImmediate(done)); };
+const opened = () => cards().filter(c => c.querySelector(".ai-digest")).map(c => text(c.querySelector(".msg-title")));
+run(async () => {
+  let focus = "1.md", at = 0;
+  const change = () => { chat.messages[2].title = "Title 3.md, " + (at += 1); };                 // something to draw
+  const page = card({
+    client_chat_target: async () => {
+      const now = focus;
+      await ticks(3);
+      return {ok: true, group: "o/g", chat_open: true, focus: now};
+    },
+    client_chat_focus: async (_group, name) => { await ticks(20); focus = name; return {ok: true}; }});
+  await page.ready;
+  await page.settle(60);
+  assert.deepEqual(opened(), ["Title 1.md"]);
+  for (const [press, then] of [["Title 2.md", ["Title 2.md"]], ["Title 2.md", []]]) {            // opened; closed again
+    change();
+    const before = window.DotBridgeV2.refresh();                                                // asked before the click
+    page.fire(all(".msg-title").find(el => text(el) === press), "click");
+    await before;
+    change();
+    await window.DotBridgeV2.refresh();                                                         // and one after it
+    assert.deepEqual(opened(), then);
+    await page.settle(60);
+    await window.DotBridgeV2.refresh();                                                         // noted by now
+    await page.settle(60);
+    assert.deepEqual([opened(), focus], [then, then.length ? "2.md" : null]);
+  }
+  focus = "1.md";
+  await window.DotBridgeV2.refresh();
+  await page.settle(60);
+  assert.deepEqual(opened(), ["Title 1.md"]);
+});
+""")
+
     def test_an_ignored_letter_closes_and_can_be_taken_back_at_once(self):
         # Ignoring brings a refresh of its own before it answers (webui._write). Still under way when the answer is here,
         # it read the letter as this window's target and opened it again, with the actions of one to review and without

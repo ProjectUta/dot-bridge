@@ -433,7 +433,9 @@ class Api(ClientApi):
     chat_data = _read(ClientApi.chat_data)
     open_chat = _windows_only(ClientApi.open_chat)
     open_device_chat = _windows_only(ClientApi.open_device_chat)
-    client_chat_focus = _write(ClientApi.client_chat_focus)
+    # No write holds it up: refused while a letter was being handed off, the one opened next was closed again by the
+    # refresh that followed.
+    client_chat_focus = _windows_only(ClientApi.client_chat_focus)
     star_topic = _persist(ClientApi.star_topic)
     client_compose_send = _persist(ClientApi.client_compose_send)
     client_mark_read = _persist(ClientApi.client_mark_read)

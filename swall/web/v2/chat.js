@@ -1428,7 +1428,7 @@
           state.focusWarningSha = wSha;
           state.lastAppliedFocus = "warning:" + wSha;
           if (wGroup) {
-            window.DotBridgeData.chatFocus(wGroup, "warning:" + wSha);
+            tellFocus(wGroup, "warning:" + wSha);
           }
         }
         loadWarningChange(wGroup, wSha, f.path);
@@ -1437,7 +1437,7 @@
           state.focusWarningSha = null;
           state.lastAppliedFocus = null;
           if (wGroup) {
-            window.DotBridgeData.chatFocus(wGroup, null);
+            tellFocus(wGroup, null);
           }
         }
         renderFeed({ preserveAnim: true });
@@ -1521,7 +1521,7 @@
         state.lastAppliedFocus = null;
         renderFeed({ preserveAnim: true });
         if (wGroup) {
-          window.DotBridgeData.chatFocus(wGroup, null);
+          tellFocus(wGroup, null);
         }
       } else {
         if (state.expandedId !== null) {
@@ -1533,7 +1533,7 @@
         state.lastAppliedFocus = wSha ? ("warning:" + wSha) : null;
         renderFeed({ preserveAnim: true });
         if (wGroup && wSha) {
-          window.DotBridgeData.chatFocus(wGroup, "warning:" + wSha);
+          tellFocus(wGroup, "warning:" + wSha);
         }
       }
     });
@@ -2305,16 +2305,11 @@
           state.expandedId = null;
           state.focusId = null;
           clearReplyTarget(true);
-          // The letter open here is the window's target in the backend too. A refresh that reads it there before it is
-          // cleared would open the letter again: until then it counts as the one shown last. Closed here and now: the
-          // refresh ignoring brings may be over already, and one that finds nothing new draws nothing.
-          state.lastAppliedFocus = msgKey;
+          // Closed here and now: the refresh ignoring brings may be over already, and one that finds nothing new draws
+          // nothing.
+          state.lastAppliedFocus = null;
           renderFeed({ preserveAnim: true });
-          Promise.resolve(window.DotBridgeData.chatFocus(state.groupId, null)).catch(function () {
-            return null;
-          }).then(refreshLocal).then(function () {
-            if (state.lastAppliedFocus === msgKey && state.expandedId !== msgKey) state.lastAppliedFocus = null;
-          });
+          tellFocus(state.groupId, null).catch(function () { return null; }).then(refreshLocal);
         });
       });
       offer("ignore", ignoreBtn, "chat.ignore_btn");
@@ -3259,7 +3254,7 @@
           clearReplyTarget(true);
           renderFeed({ preserveAnim: true });
           if (state.groupId) {
-            window.DotBridgeData.chatFocus(state.groupId, null);
+            tellFocus(state.groupId, null);
           }
         } else {
           state.expandedId = msgKey;
@@ -3267,7 +3262,7 @@
           state.lastAppliedFocus = msgKey;
           activateReplyForMessage(m);
           var focusCall = state.groupId
-            ? window.DotBridgeData.chatFocus(state.groupId, msgKey)
+            ? tellFocus(state.groupId, msgKey)
             : Promise.resolve(null);
           drawOpened(m, focusCall, { preserveAnim: true });
           markMessageSeen(m, true);
@@ -3878,9 +3873,25 @@
       })
     : null;
 
+  // What is open here is this window's target in the backend too, and a refresh opens what it finds there (a notice, a
+  // letter chosen in the sidebar). What a refresh asked for before the backend had noted what was just opened or closed
+  // here is out of date: it would close the letter again and bring the one before back. told: how often something was
+  // opened or closed here; telling: how many of these the backend has yet to note.
+  var told = 0;
+  var telling = 0;
+  function tellFocus(group, focus) {
+    told += 1;
+    telling += 1;
+    function noted() { telling -= 1; }
+    var answer = Promise.resolve(window.DotBridgeData.chatFocus(group, focus));
+    answer.then(noted, noted);
+    return answer;
+  }
+
   var recentGroups = new Map();
   var refreshVersion = 0;
   function doRefresh(opts) {
+    var askedAt = telling ? -1 : told;
     var event = opts && opts.event;
     var groups = event && event.version === refreshVersion + 1 ? event.groups : null;
     var version = event && event.version;
@@ -4033,7 +4044,8 @@
         var nextReviewState = reviewState && reviewState.ok !== false ? reviewState : null;
         var nextSig = computeChatSignature(chatData, nextReviewState);
 
-        var incomingFocus = overrideFocus || chatData.focus || targetFocus || null;
+        var outOfDate = askedAt !== told && !groupChanged;   // tellFocus
+        var incomingFocus = overrideFocus || (outOfDate ? null : chatData.focus || targetFocus) || null;
         var parsedFocus = parseFocusValue(incomingFocus);
         var focusDidChange = false;
         if (parsedFocus.kind === "warning") {
@@ -4397,7 +4409,7 @@
     findDialog.close();
     if (changed) {
       // Passing a filename to chatFocus would select a review item.
-      var target = await window.DotBridgeData.chatFocus(row.group, null);
+      var target = await tellFocus(row.group, null);
       if (!target.ok) return showToast(target.error || T("chat.ux_stale"));
       await refreshLocal();
       if (row.group !== state.groupId) return showToast(T("chat.ux_stale"));
@@ -4612,7 +4624,7 @@
         clearReplyTarget(true);
         renderFeed({ preserveAnim: true });
         if (state.groupId) {
-          window.DotBridgeData.chatFocus(state.groupId, null);
+          tellFocus(state.groupId, null);
         }
       }
       scrollToEnd();
