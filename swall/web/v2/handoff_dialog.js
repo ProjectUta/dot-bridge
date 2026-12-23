@@ -1,13 +1,20 @@
-/* Dot Bridge v2: the one handoff dialog, for one letter on the chat card, several from the sidebar's menu, and
- * (its target picker, folder row, outcome and record line) a device message and a device card. A card's picker
- * also lists each API that is set up ("api"): it is only sent the handoff file for advice, as its hint says before
- * anything is sent. Each time the user chooses where the letter goes; nothing
- * is preselected for a saved target this device no longer has. Handing off is not marking as read: the letter
- * stays where it is and can go again, elsewhere. A group letter can also go to a Claude Code session already
- * running in its working folder (the next one to speak there, or one chosen): only where the user ticked the hooks
- * that take it in. Linking a folder from here offers the working folder card's reminder tick. Copied for letters
- * of several repositories, each repository's prompt has its own button: they never go into one session together.
- * Every text from the backend (titles, labels, folders, errors) is put on the page with textContent only. */
+/* Dot Bridge v2: handing off to an AI, for one letter on the chat card, several from the sidebar's menu, and (in
+ * parts) a device message and a device card. Two things are shared by all of them:
+ * - The saved target ("Hand off by default to", TargetView) with the split button that says what a press does, the
+ *   menu that changes it, and the rule for going straight there (open). With one saved, one letter goes there at one
+ *   press; "Ask each time" is nothing saved.
+ * - The one dialog: where the user is to choose, where something is missing (the saved target has gone, no working
+ *   folder, a letter that cannot go, several letters at once), and where going straight there failed. Nothing is
+ *   preselected for a saved target this device no longer has. A card's picker also lists each API that is set up
+ *   ("api"): it is only sent the handoff file for advice, as its hint says before anything is sent.
+ * Once an AI has got a letter (opened with it, or taken in by a running session), the backend marks it as read, with
+ * the same time to undo as "Mark as read". The handoff folder or a copied prompt does not: nobody knows whether an
+ * AI got it, so the letter stays. Either way it can go again, elsewhere. A group letter can also go to a Claude Code
+ * session already running in its working folder (the next one to speak there, or one chosen): only where the user
+ * ticked the hooks that take it in. Linking a folder from here offers the working folder card's reminder tick.
+ * Copied for letters of several repositories, each repository's prompt has its own button: they never go into one
+ * session together. Every text from the backend (titles, labels, folders, errors) is put on the page with textContent
+ * only. */
 (function () {
   "use strict";
 
@@ -290,24 +297,360 @@
     return host;
   }
 
-  // The dialog for group letters. refs: [{group, filename, blob}]. lastTarget: preselect it when it is still
-  // offered (handing the same letter off again). onDone(result) after a handoff that reached its target, and
-  // onSettled() whenever the dialog closes (the card refreshes either way: a failed attempt is a record too).
-  function open(opts) {
-    var refs = opts.refs || [];
-    if (!refs.length || modalHost().isOpen()) return Promise.resolve(null);
-    return Promise.resolve(window.DotBridgeData.handoffPreview(refs)).then(function (preview) {
-      if (!preview || preview.ok === false) {
-        return { ok: false, error: (preview && preview.error) || T("handoff.failed") };
-      }
-      show(preview, opts);
-      return { ok: true };
-    }).catch(function () {
-      return { ok: false, error: T("handoff.failed") };
+  /* ====== The saved target: what the button says and does, and the menu that changes it ====== */
+
+  // One TargetView for the page, the last one heard of. Whatever shows it (the split buttons, their menu, the
+  // sidebar's line and its settings) changes with it, wherever it was changed.
+  var view = null;
+  var watchers = [];
+  var going = null;    // the handoff on its way, one at a time: {key, straight, refocus}
+  var visits = 0;
+  var menu = null;     // the open menu: {key, box, anchor}
+
+  function sameView(a, b) {
+    function told(v) {
+      return JSON.stringify(v && [(v.options || []).map(function (o) { return [o.id, o.label, o.kind]; }),
+        v.default, v.default_missing, v.default_missing_label]);
+    }
+    return told(a) === told(b);
+  }
+
+  function useTargets(next) {
+    if (!next || !Array.isArray(next.options) || sameView(next, view)) return;
+    view = next;
+    closeMenu();
+    paintSplits();
+    watchers.forEach(function (fn) { fn(); });
+  }
+
+  // The option saved as the default, while this device has it; null: each handoff asks.
+  function defaultTarget(of) {
+    var from = of || view;
+    return ((from && from.options) || []).filter(function (o) { return o.id === from.default; })[0] || null;
+  }
+
+  // The choices for the default, as every list of them shows it: what this device has, and last "Ask each time"
+  // (id "": nothing saved). A saved target this device no longer has comes first, greyed, and is never swapped for
+  // another one.
+  function defaultRows() {
+    if (!view) return [];
+    var now = view.default_missing || view.default || "";
+    var gone = view.default_missing ? [{ id: view.default_missing, gone: true,
+      label: T("shell.handoff_missing", { label: view.default_missing_label || view.default_missing }) }] : [];
+    return gone.concat(view.options, [{ id: "", label: T("shell.handoff_ask") }]).map(function (o) {
+      return { id: o.id, label: o.label, gone: Boolean(o.gone), current: o.id === now };
     });
   }
 
-  function show(first, opts) {
+  // What a press does, in words: target is the default, or null when the dialog asks.
+  function actionText(target, again) {
+    if (!target) return T(again ? "handoff.go_ask_again" : "handoff.go_ask");
+    if (target.kind === "file") return T("handoff.go_file");
+    if (target.kind === "clipboard") return T("handoff.go_clipboard");
+    return T(again ? "handoff.go_again" : "handoff.go", { label: target.label });
+  }
+
+  // The only place that saves the default. Saved, everything that shows it says so; only a failure is told.
+  function saveDefault(id, onError) {
+    function failed(res) {
+      onError((res && res.error) || T("notices.handoff_failed"));
+      watchers.forEach(function (fn) { fn(); });   // a select goes back to what is saved
+    }
+    return Promise.resolve(window.DotBridgeData.setHandoffDefault(id || null)).then(function (res) {
+      if (!res || res.ok === false) failed(res);
+      else useTargets(res.targets);
+    }).catch(function () { failed(null); });
+  }
+
+  // What is on the page has changed (another group or conversation, or the window was closed): the handoff on its
+  // way goes on, but its dialog or toast is not shown in another place (open).
+  function leave() {
+    visits += 1;
+    closeMenu();
+  }
+
+  // straight: it is to go to the default, and its button says it is on its way. Otherwise the user is only going to be
+  // asked: the button is greyed and keeps its words.
+  function begin(key, straight) {
+    if (going) return false;
+    going = { key: key, straight: Boolean(straight), refocus: keepFocus() };
+    paintSplits();
+    return true;
+  }
+
+  function end(key) {
+    if (!going || going.key !== key) return;
+    var refocus = going.refocus;
+    going = null;
+    paintSplits();
+    refocus();   // greyed, the button lost the focus: the keyboard goes on from it
+  }
+
+  // The split button that has the focus may lose it: greyed, or drawn anew once its letter has changed (it was read).
+  // The function returned gives it back, to the same part of the button that then stands for the same letter, unless
+  // the focus has gone elsewhere.
+  function keepFocus() {
+    var at = document.activeElement;
+    var root = at && at.closest ? at.closest(".handoff-split") : null;
+    if (!root) return function () {};
+    var key = root.dotBridgeSplit.key;
+    var part = at === root.lastChild ? "lastChild" : "firstChild";
+    return function () {
+      var now = document.activeElement;
+      if (now && now !== document.body && now.isConnected) return;
+      var split = Array.prototype.filter.call(document.querySelectorAll(".handoff-split"), function (one) {
+        return one.dotBridgeSplit.key === key;
+      })[0];
+      if (split) split[part].focus({ preventScroll: true });
+    };
+  }
+
+  // Enter held down on a button presses it again and again: only the first one counts.
+  function pressOnce(ev) {
+    if (ev.key === "Enter" && ev.repeat) ev.preventDefault();
+  }
+
+  // Where one press goes without asking: the default the button named (said), while it is still the default and
+  // every folder it needs is linked. null: the dialog.
+  function straightTo(said, now, folders) {
+    var target = defaultTarget(now);
+    if (!said || !target || target.id !== said.id) return null;
+    return !needsFolder(target) || folders.every(function (f) { return f.workspace_state === "linked"; }) ? target : null;
+  }
+
+  // The button of a letter or a device message, in two parts: the main one goes where it says, the small one opens
+  // the menu. opts: key (which one: the button drawn again for the same letter has the same), again (handed off
+  // before and no longer waiting), waiting (its analysis is not there yet), disabled, onGo(choose: the dialog even
+  // with a default), onError(text). It draws itself again when the default changes or a handoff is on its way.
+  function splitButton(opts) {
+    var root = el("span", "handoff-split");
+    var main = el("button", "btn-soft handoff-split-main");
+    var more = el("button", "handoff-split-more");
+    main.type = more.type = "button";
+    var caret = el("span", "handoff-split-caret", "▾");
+    caret.setAttribute("aria-hidden", "true");
+    more.appendChild(caret);
+    more.setAttribute("aria-haspopup", "menu");
+    root.appendChild(main);
+    root.appendChild(more);
+    root.dotBridgeSplit = opts;
+    main.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      // The second click of a double click may come when the first one's handoff is over already.
+      if (!main.disabled && !(ev.detail > 1)) root.dotBridgeSplit.onGo(false);
+    });
+    root.addEventListener("keydown", pressOnce);   // nor does a key held down hand it off again
+    more.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      var now = root.dotBridgeSplit;
+      if (!more.disabled) {
+        toggleMenu({ key: now.key, anchor: more, onError: now.onError, onChoose: function () { root.dotBridgeSplit.onGo(true); } });
+      }
+    });
+    paintSplit(root);
+    return root;
+  }
+
+  // The button drawn anew for the same letter hands over to the one on the page, which stays (while the letter is the
+  // same: once it has changed its card is drawn anew, and keepFocus finds the new one).
+  function takeOver(was, fresh) {
+    was.dotBridgeSplit = fresh.dotBridgeSplit;
+    paintSplit(was);
+  }
+
+  function paintSplit(root) {
+    var o = root.dotBridgeSplit;
+    var main = root.firstChild;
+    var more = root.lastChild;
+    var busy = Boolean(going && going.key === o.key);
+    var says = busy && going.straight ? T("handoff.busy") : o.waiting ? T("handoff.go_wait") : actionText(defaultTarget(), o.again);
+    if (main.textContent !== says) main.textContent = says;
+    // As wide as the longest it can say on this device: a default changed, a handoff on its way or done, and the
+    // letter read move nothing next to it.
+    var labels = [T("handoff.busy"), T("handoff.go_wait")];
+    [null].concat((view && view.options) || []).forEach(function (target) {
+      labels.push(actionText(target, false), actionText(target, true));
+    });
+    main.setAttribute("data-widest", labels.filter(function (text, i) { return labels.indexOf(text) === i; }).join("\n"));
+    main.disabled = more.disabled = Boolean(o.disabled || o.waiting || going);
+    main.setAttribute("aria-busy", String(busy));
+    more.setAttribute("aria-label", T("shell.settings_handoff_label"));
+    if (menu && menu.key === o.key) menu.anchor = more;
+    showExpanded(more, Boolean(menu && menu.key === o.key));
+  }
+
+  function paintSplits() {
+    document.querySelectorAll(".handoff-split").forEach(paintSplit);
+  }
+
+  function showExpanded(anchor, on) {
+    anchor.setAttribute("aria-expanded", String(on));
+    anchor.classList.toggle("is-expanded", on);
+  }
+
+  function closeMenu() {
+    if (!menu) return;
+    var was = menu;
+    menu = null;
+    var focused = was.box.contains(document.activeElement);
+    was.box.remove();
+    showExpanded(was.anchor, false);
+    if (focused) was.anchor.focus({ preventScroll: true });
+  }
+
+  function menuItem(label, role, onPick) {
+    var item = el("button", "context-menu-item");
+    item.type = "button";
+    item.setAttribute("role", role);
+    item.appendChild(el("span", "context-menu-label", label));
+    item.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      if (item.disabled) return;
+      closeMenu();
+      onPick();
+    });
+    return item;
+  }
+
+  // The list of the default, under its button (pressed again, it closes): on a split button with "Somewhere else
+  // this time…" above it while there is a default (without one each press asks anyway). opts: key, anchor,
+  // onChoose (none: only the list), onError.
+  function toggleMenu(opts) {
+    var again = Boolean(menu && menu.key === opts.key);
+    closeMenu();
+    if (again || !view) return;
+    var box = el("div", "context-menu handoff-menu");
+    box.setAttribute("role", "menu");
+    box.setAttribute("aria-label", T("shell.settings_handoff_label"));
+    if (opts.onChoose && defaultTarget()) {
+      box.appendChild(menuItem(T("handoff.go_elsewhere"), "menuitem", opts.onChoose));
+      var line = el("div", "group-menu-divider");
+      line.setAttribute("role", "separator");
+      box.appendChild(line);
+    }
+    var list = el("div", "handoff-menu-list");
+    list.setAttribute("role", "group");
+    list.setAttribute("aria-label", T("shell.settings_handoff_label"));
+    var head = el("div", "group-menu-section", T("shell.settings_handoff_label"));
+    head.setAttribute("aria-hidden", "true");
+    list.appendChild(head);
+    defaultRows().forEach(function (row) {
+      var item = menuItem(row.label, "menuitemradio", function () {
+        if (!row.current) saveDefault(row.id, opts.onError);
+      });
+      item.disabled = row.gone;
+      item.setAttribute("aria-checked", String(row.current));
+      var check = el("span", "group-menu-check", row.current ? "✓" : "");
+      check.setAttribute("aria-hidden", "true");
+      item.appendChild(check);
+      list.appendChild(item);
+    });
+    box.appendChild(list);
+    box.addEventListener("keydown", menuKey);
+    document.body.appendChild(box);
+    menu = { key: opts.key, box: box, anchor: opts.anchor };
+    showExpanded(opts.anchor, true);
+    placeMenu();
+    box.classList.add("is-open");
+    menuItems()[0].focus({ preventScroll: true });
+  }
+
+  function menuItems() {
+    return Array.prototype.filter.call(menu.box.querySelectorAll(".context-menu-item"), function (item) { return !item.disabled; });
+  }
+
+  function menuKey(ev) {
+    pressOnce(ev);
+    if (!menu) return;
+    var items = menuItems();
+    var at = items.indexOf(document.activeElement);
+    var next = ev.key === "ArrowDown" ? (at + 1) % items.length
+      : ev.key === "ArrowUp" ? (at <= 0 ? items.length : at) - 1
+        : ev.key === "Home" ? 0 : ev.key === "End" ? items.length - 1 : null;
+    if (next !== null) items[next].focus();
+    else if (ev.key === "Tab") closeMenu();   // the focus is back on the button, and goes on from there
+    else if (ev.key === "Escape") closeMenu();
+    else return;
+    if (ev.key !== "Tab") ev.preventDefault();
+    ev.stopPropagation();   // Esc closes the menu and nothing behind it
+  }
+
+  // Under its button, their right edges together; above it when there is no room below; never outside the window.
+  function placeMenu() {
+    var px = window.DotBridgeData.themePx;
+    var pad = px("--menu-pad");
+    var gap = px("--menu-anchor-gap");
+    var at = menu.anchor.getBoundingClientRect();
+    var width = menu.box.offsetWidth || px("--menu-fallback-width");
+    var height = menu.box.offsetHeight || px("--menu-fallback-height");
+    var right = (window.innerWidth || px("--menu-viewport-width")) - pad;
+    var bottom = (window.innerHeight || px("--menu-viewport-height")) - pad;
+    var below = at.bottom + gap;
+    var x = Math.max(pad, Math.min(at.right - width, right - width));
+    var y = Math.max(pad, below + height <= bottom ? below : Math.min(at.top - gap, bottom) - height);
+    menu.box.style.setProperty("--menu-x", Math.round(x) + "px");
+    menu.box.style.setProperty("--menu-y", Math.round(y) + "px");
+  }
+
+  function closeMenuFor(ev) {
+    var at = ev.target;
+    if (menu && !(at && at.nodeType === 1 && (menu.box.contains(at) || menu.anchor.contains(at)))) closeMenu();
+  }
+  document.addEventListener("pointerdown", closeMenuFor, true);
+  document.addEventListener("scroll", closeMenuFor, true);
+  window.addEventListener("resize", closeMenu);
+  window.addEventListener("blur", closeMenu);
+  DotBridgeI18n.onChange(function () {
+    closeMenu();
+    paintSplits();
+  });
+
+  // Hands group letters off. refs: [{group, filename, blob}]. One letter goes straight to the default the button
+  // named, when nothing is in the way; otherwise, when that fails (with the reason), and with choose, in the dialog.
+  // key: the split button it was pressed on. lastTarget: preselected in the dialog when it is still offered and there
+  // is no default to preselect (handing the same letter off again). onDone(result) after a handoff that reached its
+  // target; onSettled() when an attempt failed or its result is not to be shown here any more (leave), so that the
+  // page refreshes either way: a failed attempt is a record too.
+  function open(opts) {
+    var refs = opts.refs || [];
+    var said = opts.choose ? null : defaultTarget();
+    var key = opts.key || "";
+    if (!refs.length || modalHost().isOpen() || !begin(key, said && refs.length === 1)) return Promise.resolve(null);
+    var visit = visits;
+    return Promise.resolve(window.DotBridgeData.handoffPreview(refs)).then(function (preview) {
+      if (!preview || preview.ok === false) {
+        return { error: (preview && preview.error) || T("handoff.failed") };
+      }
+      var alone = refs.length === 1 && preview.letters.length === 1 && !(preview.blocked || []).length;
+      var target = alone ? straightTo(said, preview.targets, preview.groups) : null;
+      if (!target) return { preview: preview };
+      return Promise.resolve(window.DotBridgeData.handoffConfirm(preview.token, target.id)).catch(function () {
+        return null;
+      }).then(function (res) {
+        return { preview: preview, tried: true, res: res };
+      });
+    }).catch(function () {
+      return { error: T("handoff.failed") };
+    }).then(function (went) {
+      end(key);
+      if (went.preview) useTargets(went.preview.targets);
+      if (visit !== visits) {
+        if (went.tried && typeof opts.onSettled === "function") opts.onSettled();
+        return null;
+      }
+      if (went.error) return { ok: false, error: went.error };
+      if (went.tried && went.res && went.res.ok) {
+        if (typeof opts.onDone === "function") opts.onDone(went.res);
+        return { ok: true };
+      }
+      var saved = opts.choose ? null : defaultTarget(went.preview.targets);
+      show(went.preview, Object.assign({}, opts, saved ? { lastTarget: saved.id } : null), went.tried ? { res: went.res } : null);
+      return { ok: true };
+    });
+  }
+
+  // tried: {res} of going straight there, which failed: its reason is in the dialog from the start.
+  function show(first, opts, tried) {
     var preview = first;
     var attempted = false;
     var picker = null;
@@ -579,6 +922,23 @@
       });
     }
 
+    // Nothing was opened anywhere else: the user chooses another target (or links a folder) and tries again.
+    // keep: the reason also stays when the letters changed and are previewed again.
+    function refused(res, keep) {
+      attempted = true;
+      if (res && res.code === "preview_changed") {
+        showError(res.error || T("handoff.failed"));
+        reload(keep);
+        return;
+      }
+      showError(outcomeText(res));
+      if (res && res.code === "session_gone") {
+        reload(true);   // the sessions listed again, without the one that ended
+        return;
+      }
+      if (modal.confirmBtn) modal.confirmBtn.disabled = !canConfirm();
+    }
+
     modal = modalHost().open({
       title: T("handoff.title"),
       confirmLabel: T("handoff.confirm_btn"),
@@ -658,18 +1018,7 @@
             if (typeof opts.onDone === "function") opts.onDone(res);
             return;
           }
-          if (res && res.code === "preview_changed") {
-            showError(res.error || T("handoff.failed"));
-            reload();
-            return;
-          }
-          // Nothing was opened anywhere else: the user chooses another target (or links a folder) and tries again.
-          showError(outcomeText(res));
-          if (res && res.code === "session_gone") {
-            reload(true);   // the sessions listed again, without the one that ended
-            return;
-          }
-          if (api.confirmBtn) api.confirmBtn.disabled = !canConfirm();
+          refused(res);
         }).catch(function () {
           attempted = true;
           if (!api.isOpen()) {
@@ -683,11 +1032,29 @@
         });
       }
     });
-    if (modal) paint();
+    if (!modal) return;
+    paint();
+    if (tried) refused(tried.res, true);
   }
 
   window.DotBridgeHandoff = {
     open: open,
+    leave: leave,
+    begin: begin,
+    end: end,
+    keepFocus: keepFocus,
+    pressOnce: pressOnce,
+    visit: function () { return visits; },
+    useTargets: useTargets,
+    onTargets: function (fn) { watchers.push(fn); },
+    defaultTarget: function () { return defaultTarget(); },
+    defaultRows: defaultRows,
+    saveDefault: saveDefault,
+    actionText: actionText,
+    straightTo: straightTo,
+    splitButton: splitButton,
+    takeOver: takeOver,
+    toggleMenu: toggleMenu,
     targetPicker: targetPicker,
     folderRow: folderRow,
     chooseAndLink: chooseAndLink,

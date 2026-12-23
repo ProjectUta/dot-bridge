@@ -72,6 +72,7 @@
   var settingApiTestEl = document.getElementById("setting-api-test");
   var settingApiSaveEl = document.getElementById("setting-api-save");
   var settingHandoffEl = document.getElementById("setting-handoff");
+  var handoffDefaultBtnEl = document.getElementById("handoff-default-btn");
   var settingCloseEl = document.getElementById("setting-close");
   var uninstallRow = document.getElementById("setting-uninstall");
   var uninstallButton = document.getElementById("setting-uninstall-btn");
@@ -2599,10 +2600,13 @@
     var count = getOrderedSelectedPendingKeys().length || state.selectedPendingKeys.size;
     var one = count === 1;
     var readText = T(one ? "shell.batch_read_one" : "shell.batch_read_all", { n: count });
-    // Where they go is chosen in the dialog that this opens, each time.
-    var handoffText = T(one ? "shell.batch_handoff_one" : "shell.batch_handoff_all", { n: count });
+    // One letter goes where its button on the chat card would say; several, wherever is confirmed in the dialog.
+    var handoffText = one
+      ? T("shell.batch_handoff_one", { action: window.DotBridgeHandoff.actionText(window.DotBridgeHandoff.defaultTarget()), n: count })
+      : T("shell.batch_handoff_all", { n: count });
     ctxMarkReadLabelEl.textContent = readText;
     ctxHandoffLabelEl.textContent = handoffText;
+    keepWidth(ctxHandoffLabelEl, [handoffText, T("handoff.busy")]);   // what it says while the letter is on its way
     if (ctxMarkReadBtnEl) ctxMarkReadBtnEl.title = readText;
     if (ctxHandoffBtnEl) ctxHandoffBtnEl.title = handoffText;
   }
@@ -2696,23 +2700,33 @@
     return res.message || T(action === "markRead" ? "shell.batch_read_marked" : "shell.batch_handoff_created");
   }
 
-  // The selected letters in the shared handoff dialog (handoff_dialog.js): one preview, one target for all.
+  // The selected letters handed off (handoff_dialog.js): one goes straight to the default, several in its dialog, with
+  // one preview and one target for all. Going straight there takes a moment: the menu says so until it is over.
   function openBatchHandoff(keys) {
     var rows = getVisiblePendingLetters(state.data, state.pendingLead).filter(function (p) {
       return keys.indexOf(p.queue_key) !== -1;
     });
-    closeContextMenu();
+    var straight = rows.length === 1 && window.DotBridgeHandoff.defaultTarget();
+    if (!straight) closeContextMenu();
     if (!rows.length) return;
     state.batchBusy = true;
+    if (straight) {
+      setContextMenuBusy(true);
+      ctxHandoffLabelEl.textContent = T("handoff.busy");
+    }
     window.DotBridgeHandoff.open({
       refs: rows.map(function (p) { return { group: p.group, filename: p.filename, blob: p.blob || null }; }),
       onDone: function (res) {
         clearPendingSelection();
-        showToast(window.DotBridgeHandoff.outcomeText(res), 3800);
+        refresh();
+        // Got by an AI it is marked as read: taken back from here, as after "Mark as read".
+        showUndoToast(window.DotBridgeHandoff.outcomeText(res), Array.isArray(res.tasks) ? res.tasks : []);
       },
       onSettled: refresh
     }).then(function (res) {
       state.batchBusy = false;
+      setContextMenuBusy(false);
+      closeContextMenu();
       if (res && res.ok === false) showToast(res.error || T("shell.batch_handoff_failed"), 3800);
     });
   }
@@ -4208,6 +4222,7 @@
     renderNoticeBadge();
     renderHotkeyChrome();
     renderRemindMode();
+    renderHandoffDefault();
     if (remarkTitleEl) remarkTitleEl.textContent = T("shell.remarks_title");
     renderTrayWords();
     if (!state.data) {
@@ -5215,7 +5230,8 @@
       state.apiSelectedProvider = settings.backend;
     }
     renderSettingsAiSection();
-    renderHandoffDefault(settings.handoff_targets);
+    window.DotBridgeHandoff.useTargets(settings.handoff_targets);
+    renderHandoffDefault();
     renderCloseSelect(settings.close_action);
     renderTraySwitch(Boolean(settings.tray_enabled));
     if (uninstallRow && uninstallButton) {
@@ -5225,28 +5241,22 @@
     }
   }
 
-  // The target the handoff dialog preselects (TargetView, the backend's list with its own labels). Nothing saved:
-  // its suggestion. A saved one this device no longer has is shown as such, never replaced by another.
-  function renderHandoffDefault(view) {
-    var options = (view && Array.isArray(view.options)) ? view.options : [];
-    if (!options.length) {   // nothing read yet
-      clearChildren(settingHandoffEl);
-      settingHandoffEl.disabled = true;
-      return;
-    }
-    var suggested = options.filter(function (o) { return o.id === (view && view.suggested); })[0];
-    var rows = [{ id: "", label: T("shell.handoff_auto", { label: suggested ? suggested.label : "" }) }].concat(options);
-    populateSelect(settingHandoffEl, rows, (view && view.default) || "");
-    if (view && view.default_missing) {
-      var gone = document.createElement("option");
-      gone.value = view.default_missing;
-      gone.disabled = true;
-      gone.textContent = T("shell.handoff_missing", { label: view.default_missing_label || view.default_missing });
-      settingHandoffEl.insertBefore(gone, settingHandoffEl.firstChild);
-      settingHandoffEl.value = view.default_missing;
-    }
-    settingHandoffEl.disabled = !options.length;
+  // Where a handoff goes by default, in both places of the sidebar that show it: the line under Personalization and
+  // the settings. One setting and one list with the chat card's (handoff_dialog.js defaultRows): a change made
+  // anywhere comes here (onTargets). Nothing read yet: both are greyed.
+  function renderHandoffDefault() {
+    var rows = window.DotBridgeHandoff.defaultRows();
+    var now = rows.filter(function (row) { return row.current; })[0];
+    document.getElementById("handoff-default-label").textContent = T("shell.handoff_current",
+      { target: now ? now.label : T("shell.handoff_ask") });
+    handoffDefaultBtnEl.disabled = settingHandoffEl.disabled = !rows.length;
+    populateSelect(settingHandoffEl, rows, now ? now.id : "");
+    rows.forEach(function (row, i) { settingHandoffEl.children[i].disabled = row.gone; });
   }
+  window.DotBridgeHandoff.onTargets(function () {
+    renderHandoffDefault();
+    if (state.contextMenuOpen && !state.batchBusy) updateContextMenuLabels();
+  });
 
   function openSettingsModal(instant) {
     closeAllCards();
@@ -11631,6 +11641,12 @@
     var drawerRequest = focusOnly ? state.data : Number.isInteger(version)
       ? window.DotBridgeData.drawer(groups, version)
       : targetRequest.then(function (target) { return window.DotBridgeData.drawer(groups, target && target.version); });
+    // The default handoff target may have been changed in the chat window: a saved setting refreshes everything.
+    if (!groups) {
+      Promise.resolve(window.DotBridgeData.getState(version)).then(function (review) {
+        if (review) window.DotBridgeHandoff.useTargets(review.handoff_targets);
+      }).catch(function () {});   // shown as it was
+    }
     var refreshDevices = !groups || event.kinds.includes("devices");
     var devicesRequest = devicesCtrl && refreshDevices ? devicesCtrl.refresh() : Promise.resolve();
     return Promise.all([
@@ -12097,18 +12113,13 @@
   });
 
   settingHandoffEl.addEventListener("change", function () {
-    var next = settingHandoffEl.value;
-    var view = state.settings && state.settings.handoff_targets;
-    window.DotBridgeData.setHandoffDefault(next || null).then(function (res) {
-      if (!res || res.ok === false) {
-        renderHandoffDefault(view);
-        showToast((res && res.error) || T("notices.handoff_failed"));
-        return;
-      }
-      if (state.settings) state.settings.handoff_targets = res.targets;
-      renderHandoffDefault(res.targets);
-    });
+    window.DotBridgeHandoff.saveDefault(settingHandoffEl.value, showToast);
   });
+
+  handoffDefaultBtnEl.addEventListener("click", function () {
+    window.DotBridgeHandoff.toggleMenu({ key: "sidebar", anchor: handoffDefaultBtnEl, onError: showToast });
+  });
+  handoffDefaultBtnEl.addEventListener("keydown", window.DotBridgeHandoff.pressOnce);
 
   settingCloseEl.addEventListener("change", function () {
     var next = settingCloseEl.value;
@@ -13166,6 +13177,7 @@
     },
     // The window was closed: an open confirmation is a no. What has been confirmed goes on.
     dismiss: function () {
+      window.DotBridgeHandoff.leave();
       closeCloseAsk();
       closeAppUpdateConfirmDialog(false);
       closeUpgradeConfirmDialog(false);

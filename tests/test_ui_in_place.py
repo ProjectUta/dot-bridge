@@ -1650,7 +1650,7 @@ run(async () => {
     assert.ok(before.every(i => i >= 0), lang + ": " + before);
     assert.deepEqual([...before].sort((a, b) => a - b), before, lang);   // digest, text, buttons, records
     const row = dig.querySelector(".msg-actions");
-    assert.deepEqual(row.querySelectorAll("button").map(text), labels, lang);
+    assert.deepEqual(row.querySelectorAll(".btn-soft").map(text), labels, lang);
     const parts = kids();
     page.fire(row.querySelectorAll("button").find(b => text(b) === labels[3]), "click");   // Add reply
     await page.settle();
@@ -1691,7 +1691,7 @@ run(async () => {
     await page.ready;
     await page.settle();
     await open(page, "Title 2.md");
-    const buttons = () => one(".msg-actions").querySelectorAll("button");
+    const buttons = () => one(".msg-actions").querySelectorAll(".btn-soft");
     const shown = () => buttons().map(b => [text(b), b.disabled]);
     const widest = labels[0] + "\n" + undo;
     assert.deepEqual(shown(), labels.map(l => [l, false]), lang);

@@ -1401,7 +1401,7 @@ require("./mock.js");
     refresh: async peer => refreshed.push(peer)
   })};
   api.startCard = () => Promise.resolve(true);
-  require("./chat.js");
+  require("./handoff_dialog.js"); require("./chat.js");
   const chat = window.DotBridgeV2;
   assert.equal(await chat.prepare(target), true);
   assert.deepEqual(refreshed, [device]);
@@ -2091,7 +2091,8 @@ window.pywebview = {api: {
 require("./mock.js");
 window.onpywebviewready();
 window.DotBridgeData.startCard = () => {};
-require("./workdir_field.js");   // as drawer.html, before drawer.js
+require("./handoff_dialog.js");   // as drawer.html, before drawer.js
+require("./workdir_field.js");
 require("./discovered.js");
 require("./drawer.js");
 (async () => {
@@ -2295,7 +2296,8 @@ get("drawer").classList.add("is-open");
 require("./mock.js");
 window.onpywebviewready();
 window.DotBridgeData.startCard = () => {};
-require("./workdir_field.js");   // as drawer.html, before drawer.js
+require("./handoff_dialog.js");   // as drawer.html, before drawer.js
+require("./workdir_field.js");
 require("./discovered.js");
 require("./drawer.js");
 (async () => {
@@ -2625,7 +2627,7 @@ window.pywebview = {api: {
 }};
 require("./mock.js");
 window.onpywebviewready();
-require("./chat.js");
+require("./handoff_dialog.js"); require("./chat.js");
 const minimize = get("chat-minimize-btn"), close = get("close-chat-btn");
 const labels = () => [minimize.attrs["aria-label"], minimize.title, close.attrs["aria-label"], close.title];
 (async () => {
@@ -2700,7 +2702,7 @@ global.document = {getElementById: get, createElement: element, createTextNode: 
 global.window = {location: {protocol: "file:", search: "?preview=1&lang=ja", hash: ""},
   addEventListener(name, fn) { this["on" + name] = fn; }, getSelection: () => ({isCollapsed: true})};
 require("./mock.js");
-require("./chat.js");
+require("./handoff_dialog.js"); require("./chat.js");
 const minimize = get("chat-minimize-btn"), close = get("close-chat-btn"), toast = get("toast");
 (async () => {
   await settle();
@@ -2771,7 +2773,7 @@ window.DotBridgeDevices = {createChatController: () => ({
 })};
 require("./mock.js");
 window.onpywebviewready();
-require("./chat.js");
+require("./handoff_dialog.js"); require("./chat.js");
 const minimize = get("chat-minimize-btn"), close = get("close-chat-btn");
 const labels = () => [minimize.attrs["aria-label"], minimize.title, close.attrs["aria-label"], close.title];
 (async () => {
@@ -2825,7 +2827,8 @@ let data = {ok: true, groups: [], pending: [], starred: [], reminder_mode: "norm
 api.startCard = () => {};
 api.drawer = async () => JSON.parse(JSON.stringify(data));
 api.chatTarget = async () => null;
-require("./workdir_field.js");   // as drawer.html, before drawer.js
+require("./handoff_dialog.js");   // as drawer.html, before drawer.js
+require("./workdir_field.js");
 require("./discovered.js");
 require("./drawer.js");
 (async () => {
@@ -2915,7 +2918,8 @@ api.updatePreview = () => { previews += 1; return new Promise(() => {}); };
 api.getSettings = async () => ({ok: true});
 api.notices = async () => ({ok: true, notices: [], unread: 0});
 api.adminGroups = async () => ({ok: true, groups: [{group: "o/a", label: "a", admin: true}]});
-require("./workdir_field.js");   // as drawer.html, before drawer.js
+require("./handoff_dialog.js");   // as drawer.html, before drawer.js
+require("./workdir_field.js");
 require("./discovered.js");
 require("./drawer.js");
 const open = id => get(id).classes.has("is-open");
@@ -3091,7 +3095,8 @@ window.onpywebviewready();
 const api = window.DotBridgeData;
 api.startCard = () => {};
 api.chatTarget = api.drawer = async () => null;
-require("./workdir_field.js");   // as drawer.html, before drawer.js
+require("./handoff_dialog.js");   // as drawer.html, before drawer.js
+require("./workdir_field.js");
 require("./discovered.js");
 require("./drawer.js");
 (async () => {
@@ -3288,7 +3293,7 @@ const assert = require("node:assert/strict");
         self.assertIn("writeRequest(res.key, preview, posting)", drawer)
         self.assertIn(".claude/settings.local.json", (WEB / "v2/i18n/groupadmin.js").read_text("utf-8"))
         chat = (WEB / "v2/chat.js").read_text("utf-8")
-        self.assertIn("notice.textContent = m.analysis_notice", chat)
+        self.assertIn("var noticeText = m.analysis_notice", chat)
         self.assertIn("msg.handoff_ready !== true", chat)
         self.assertIn("link.value = warning.review_url", chat)
         setup = (WEB / "v2/setup.js").read_text("utf-8")
@@ -5306,7 +5311,7 @@ run(async () => {
     def test_v2_handoff_button_requires_successful_analysis(self):
         script = (WEB / "v2/chat.js").read_text("utf-8")
         self.assertIn("msg.handoff_ready === undefined ? !msg.risk_level : msg.handoff_ready !== true", script)
-        self.assertIn("notice.textContent = m.analysis_notice", script)
+        self.assertIn("var noticeText = m.analysis_notice", script)
         if not shutil.which("node"):
             self.skipTest("JavaScript runtime")
         # The opened pending letter: until its analysis is done the AI button is disabled and says why.
@@ -5391,7 +5396,7 @@ global.window = {addEventListener() {}, getSelection: () => ({isCollapsed: !sele
     return {body: [{type: "paragraph", text: "text " + calls}]};
   }
 }};
-require("./chat.js");
+require("./handoff_dialog.js"); require("./chat.js");
 (async () => {
   const scan = () => window.DotBridgeV2.refresh();
   const click = control => feed.firstChild.onclick({target: {closest: s => s.split(", ").includes(control)}});
