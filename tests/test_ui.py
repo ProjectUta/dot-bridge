@@ -1821,18 +1821,19 @@ require("./mock.js");
                     webui._drawer_dropped(api, [x, 10, 320, 600], Mock(), displays)
                     self.assertEqual(api._drawer_rect, [edge, 0, 320, 752])
                     saved = webui.backends.read_settings(self.store.data)
-                    self.assertIs(saved["drawer_auto_hide"], outside > 160)
-                    self.assertEqual(webui._docked_side(api), side if outside > 160 else False)
-                    if outside <= 160:
+                    hides = side == "right" and outside > 160   # the left edge only docks
+                    self.assertIs(saved["drawer_auto_hide"], hides)
+                    self.assertEqual(webui._docked_side(api), side if hides else False)
+                    if not hides:
                         self.assertEqual(webui._dock_step(api, 1.), webui._DOCK_IDLE)
                         self.assertFalse(api._dock.tuck())
         card = Mock(motion=Mock(origin=None))
-        card.motion.bounds.return_value = [-111, 0, 301, 600]
+        card.motion.bounds.return_value = [1130, 0, 301, 600]
         with patch.object(webui, "_monitors", return_value=displays):
             webui._mac_window_moved(api, "drawer", card)
-        self.assertEqual(webui._docked_side(api), "left")
-        displays.append(((-1280, 0, 0, 800), (-1280, 0, 0, 800)))
-        webui._drawer_dropped(api, [-121, 0, 320, 600], Mock(), displays)
+        self.assertEqual(webui._docked_side(api), "right")
+        displays.append(((1280, 0, 2560, 800), (1280, 0, 2560, 800)))
+        webui._drawer_dropped(api, [1121, 0, 320, 600], Mock(), displays)
         self.assertFalse(webui._docked_side(api))
         self.assertIs(webui.backends.read_settings(self.store.data)["drawer_auto_hide"], False)
 
@@ -4366,7 +4367,7 @@ function load(platform, hash, search = "") {
         api._drawer_card, api._dock_native, api._drawer_open = card, native, True
         api._dock.opened()
         displays = [((0, 0, 1280, 800), (0, 0, 1280, 752))]
-        webui._drawer_dropped(api, [-161, 0, 320, 752], Mock(), displays)
+        webui._drawer_dropped(api, [1121, 0, 320, 752], Mock(), displays)
         with patch.object(webui, "_monitors", return_value=displays):
             native.samples = [(True, False, False), (False, False, False), (False, False, False)]
             for moment in (10., 10., 10.5):
@@ -4376,7 +4377,7 @@ function load(platform, hash, search = "") {
             self.assertEqual(native.tabs, [])
             card.visible = False
             webui._dock_step(api, 10.7)
-            self.assertEqual(native.tabs, [[0, 0, 4, 752]])     # on the left edge
+            self.assertEqual(native.tabs, [[1276, 0, 4, 752]])  # on the right edge
             native.samples = [(None, False, True), (None, False, False), (None, False, True), (None, False, True)]
             webui._dock_step(api, 11.)                         # on the tab ...
             webui._dock_step(api, 11.1)                        # ... brushed past

@@ -1436,7 +1436,7 @@ def _animating(card):
 
 
 def _docked_side(api):
-    """Only a sidebar released more than halfway out slides past its edge."""
+    """Only a sidebar released more than halfway out on the right slides past its edge."""
     return api._drawer_side if api._drawer_auto_hide and api._drawer_dock is not None else False
 
 
@@ -1459,7 +1459,7 @@ def _drawer_dropped(api, rect, place, monitors):
         target, dock = placement.floating(rect, monitors), None
     else:
         monitor, side = snapped
-        auto_hide = placement.past_half(rect, monitor[1], side)
+        auto_hide = side == "right" and placement.past_half(rect, monitor[1], side)   # the left edge only docks
         target, dock = placement.docked(monitor[1], side), list(monitor[0])
     if target != rect:
         place(target)
