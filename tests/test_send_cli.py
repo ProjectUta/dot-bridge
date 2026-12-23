@@ -228,6 +228,13 @@ class SendCliTests(OutboxFixture):
                 commit_files(self.remote, files, self.folder)
                 self.assertIn("审核", self.preview("--type", "闲聊", code=1)["error"])
                 commit_files(self.remote, dict.fromkeys(files), self.folder)
+        # Two names alike in this group's folder that were reviewed do not stop it either.
+        reviewed = commit_files(self.remote, {".bridge/protocol.md": b"other", ".bridge/PROTOCOL.md": b"p"}, self.folder)
+        self.reader.fetch("main")
+        with self.store.edit() as state:
+            state["repos"][GROUP].update(checked_sha=reviewed, approved_sha=reviewed)
+        commit_files(self.remote, {f"{chat}/inbox/20261210-1230-pears.md": b"letter"}, self.folder)
+        self.preview("--type", "闲聊")
         letter = f"{chat}/inbox/20261210-1300-quinces.md"
         base = self.remote.text("rev-parse", "main")
         reviewed = commit_files(self.remote, {letter: b"first"}, self.folder)

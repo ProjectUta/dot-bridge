@@ -281,7 +281,7 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 `classification` 为 `up-to-date`（已是最新版）、`clean-known`（同大版较旧，后台自动升级）、`customized`（本群改过）、`older-major`、`newer-major` 或 `invalid`。旧大版也可能有 `customized:true`。未知小版本的 `minor` 为 null。缺 VERSION 按 1，格式无效时 `major` 为 null。
 
-仅 `available` 显示手动升级提示，仅 `can_upgrade` 显示操作按钮。自定义协议合并后内容不变且没有冲突时，`available` 为 false。不能升级的原因看 `reason_code`：`no_push` 是无写权限或只读，需要有写权限的成员升级；`unsupported` 是本机不支持该群的协议版本，需要更新 Dot Bridge；空串表示没有原因。`reason` 是同一原因按界面语言写的句子。页面按 `reason_code` 显示自己的句子，遇到不认识的代码才显示 `reason`。`newer-major` 只提示更新 Dot Bridge，不计入可升级群数。横幅可收起到下次启动。自动推送和接收已知小版本在 `client_notices()` 中各用一条 `kind="update"` 通知。
+仅 `available` 显示手动升级提示，仅 `can_upgrade` 显示操作按钮。自定义协议合并后内容不变且没有冲突时，`available` 为 false。不能升级的原因看 `reason_code`：`no_push` 是无写权限或只读，需要有写权限的成员升级；`unsupported` 是本机不支持该群的协议版本，需要更新 Dot Bridge；空串表示没有原因。`reason` 是同一原因按界面语言写的句子。页面按 `reason_code` 显示自己的句子，遇到不认识的代码才显示 `reason`。`newer-major` 只提示更新 Dot Bridge，不计入可升级群数。横幅可收起到下次启动。自动推送和接收已知小版本在 `client_notices()` 中各用一条 `kind="update"` 通知；因为仓库里有电脑可能当成同一个的名字而没有自动推送时，也用这一种，同一个版本和同一对名字只通知一次。
 
 ### `client_upgrade_bridge_preview(key, choices=null)`
 
@@ -289,7 +289,7 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 先显示 `merge.summary` 和 `counts`，再按 `groups.keep`（本群自己改过、会保留的）、`add`（新版本带来的、会加入的）、`conflict`（两边都改了同一处、需要你选的）逐条展示。每条并排或上下显示 `original`、`group`、`template`。`line` 从原模板第 1 行起算。`group_diff` 和 `template_diff` 用 +/- 标明相对原文的增删。所有内容按纯文本展示。客户端和命令行的协议升级预览都不调用 AI，不返回解读字段，也无需轮询。
 
-`choices` 是冲突编号到 `"group"`（保留本群的）或 `"template"`（用新模板的）的映射。可传部分选择再次预览。`merged_files` 为合并后全文，`diffs` 为相对本群现状的三份统一格式 diff，空串表示无变化。未选的冲突暂时显示本群原文，不能直接确认。选完后建议带完整选择重新预览，使用最新的 `preview_hash`。全部选完且确有变动才有 `can_confirm:true`。`notes`、`merge.summary` 和 `overwrite_warning` 按界面语言写，切换语言后重新预览即可换掉。哈希按中文原文计算，不随语言变。
+`choices` 是冲突编号到 `"group"`（保留本群的）或 `"template"`（用新模板的）的映射。可传部分选择再次预览。`merged_files` 为合并后全文，`diffs` 为相对本群现状的三份统一格式 diff，空串表示无变化。未选的冲突暂时显示本群原文，不能直接确认。选完后建议带完整选择重新预览，使用最新的 `preview_hash`。全部选完且确有变动才有 `can_confirm:true`。若电脑可能把升级要写的文件和仓库里的另一个名字当成同一个，预览和确认都拒绝，错误写明该改哪个名字；确认时仓库里还有没确认的这类名字也拒绝，不推送。`notes`、`merge.summary` 和 `overwrite_warning` 按界面语言写，切换语言后重新预览即可换掉。哈希按中文原文计算，不随语言变。
 
 ```json
 {
@@ -606,7 +606,7 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 不占用 UI 写锁。`groups[].unread` 统计已检查提交的 inbox 中本人回执未勾选的信件，扣除本机正在同步或已同步的同一版本回执。`groups[].new` 统计其中本机尚未打开当前 blob 的信件，包括已离开待审队列的信件。`groups[].pending` 是该群待审信件数。`pending` 数组先列所有群的未确认告警（`kind: "warning"`），再列信件（`kind: "letter"`）。每群当前已检查的完整提交至多对应一条告警，跨文件累计。单群扫描失败时，该群的 `error` 字段给出原因，其他群的结果照常返回。待确认期间告警的 `is_new` 为 true。待审信件的 `is_new` 表示本机尚未打开当前 blob，与转到状态无关。
 
-`files[].status` 描述该路径在累计区间两个端点的变化。`A` 为新增，`M` 为修改，`D` 为删除，`reverted` 表示两端相同。因名字而告警的路径（大小写变体，如 `.BRIDGE`）两端相同或没有基准时记作 `A`，`get_change` 给出它的全文。旧缓存或无法比较时为 `unknown`。无法比较改动时，列表里会有一项不是文件而是说明，它另带 `label`（按界面语言写），界面显示 `label`，调用 `get_change` 和 `ack` 时仍传 `path`。首次扫描按配置的 `scope` 提示审核整个仓库或整个 `.bridge/`，首次提示的 `files` 为空。后续扫描在 `bridge` 范围内只返回该目录下的改动。`explain_status` 汇总各文件的解读状态，优先级依次为 `pending`、`error`、`done`、`none`。
+`files[].status` 描述该路径在累计区间两个端点的变化。`A` 为新增，`M` 为修改，`D` 为删除，`reverted` 表示两端相同。因名字而告警的路径（电脑可能和另一个名字当成同一个，如 `.BRIDGE`、挨着 `PROTOCOL.md` 的 `protocol.md`）两端相同或没有基准时记作 `A`，`get_change` 给出它的全文；它另带 `name_note`，按界面语言写明另一个名字和危险在哪，显示在路径的下一行。这样的路径若是本群文件夹里的文件夹，`get_change` 只列里面的文件名，不解读。旧缓存或无法比较时为 `unknown`。有两种项另带 `label`，界面显示 `label`，调用 `get_change` 和 `ack` 时仍传 `path`：无法比较改动时，列表里会有一项不是文件而是说明，`label` 按界面语言写；路径里有看不见的字符时，`label` 把它们写成 `<U+202E>` 这样。首次扫描按配置的 `scope` 提示审核整个仓库或整个 `.bridge/`，首次提示的 `files` 只列因名字而告警的路径，没有就为空。后续扫描在 `bridge` 范围内只返回该目录下的改动。`explain_status` 汇总各文件的解读状态，优先级依次为 `pending`、`error`、`done`、`none`。
 
 有提交人记录时，告警和它的 `files[]` 各带 `committers` 数组，没有记录时省略。提交人就是扫描记下的提交作者（Git author），与 `get_state` 告警文件的 `authors` 同源。告警上的数组按首次出现的顺序去重，汇总各文件的提交人。每项含 `name`、`git`、`login` 和 `member`。`name` 是 Git 名字，没有名字时用邮箱。`git` 是完整的“名字 <邮箱>”。`login` 是 GitHub 按提交邮箱对应的账号，没查到时为 null。`login` 与该群名单上的成员 ID（含已退出的）在忽略大小写后相同时，`member` 为该成员 ID，否则为 null。后端不按 Git 名字猜成员。名字和邮箱是自报的，没有验证；`login` 也是按这个自报的邮箱对上的，同样不能证明是谁提交的。后端已去掉看不见的字符并截短：`name` 最多 64 字，`git` 最多 128 字。页面只按纯文字显示它们。
 
@@ -1237,7 +1237,7 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 
 `letters[].departed` 与详情中的 `letter.departed` 表示发件人已退出，`can_reply_all` 只考虑其他在群、没静音的收件人。
 
-不占用 UI 写锁。当前审核详情。没有选中信件时 `letter` / `current` 为 null。`handoff_targets` 是转交去处（TargetView，60 秒内的检测结果）。首次扫描告警没有文件列表。不同语言或失效分析不会显示风险结论。
+不占用 UI 写锁。当前审核详情。没有选中信件时 `letter` / `current` 为 null。`handoff_targets` 是转交去处（TargetView，60 秒内的检测结果）。首次扫描告警只列因名字而告警的路径。不同语言或失效分析不会显示风险结论。
 
 ```json
 {
@@ -1605,7 +1605,7 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 
 ### `ack(group, sha, paths)`
 
-`paths` 是所显示的文件路径列表，首次确认整个桥或仓库时由后端单独识别。列表与当前告警不符时拒绝确认。
+`paths` 是所显示的文件路径列表，首次确认整个桥或仓库时由后端单独识别。列表与当前告警不符时拒绝确认；旧版本列出的列表里缺了因名字而告警的路径时也拒绝，等下次扫描列出来再确认。
 
 写锁。确认指定群、指定完整提交的当前告警。成功后，该告警从 `drawer_data().pending` 和 `chat_data(group).warnings` 消失。后端向已加载的可见窗口广播该群的 pending 和 history 刷新事件。其他群的告警继续待审，过期提交返回错误。
 

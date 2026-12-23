@@ -129,7 +129,7 @@ JS 在启动时调用，每次操作后调用，空闲时每 2 秒轮询一次�
 - `handoff`：`null`；或者 `{"opened": bool, "path": str}`，用来显示"已转到 Claude"或"请手动打开交接单"。
 - `warnings[].files[].explain_status`：`pending`（解读生成中）、`done`、`error`（此时 `detail` 是错误原因）、`none`（首次运行，或者两端内容相同不需要解读）。
 - `diff` 为 `null` 时，`diff_note` 写原因，比如"二进制文件""改动已被撤销（两端内容相同）""diff 过大，已截断显示前 2000 行"。
-- `first_run` 为 `true` 时，`files` 为空，前端显示"首次运行，请确认整个仓库"。
+- `first_run` 为 `true` 时，`files` 只列因名字而告警的路径（见 §6.1），前端显示"首次运行，请确认整个仓库"。
 - `diff` 和 `detail` 体积较大。`get_state` 可以只返回 `summary`，前端展开某个文件时再调用 `get_change(group, sha, path)` 取 `detail`/`diff`/`diff_note`。Codex 可以自己决定用哪种方式，但必须在 `docs/API-client-v2.md` 里写清楚，并通知前端。
 
 ### 4.2 写操作
@@ -161,7 +161,9 @@ JS 在启动时调用，每次操作后调用，空闲时每 2 秒轮询一次�
 - 升级前就已存在的旧告警没有基准：这些文件标 `diff=null`、`diff_note="旧版本告警，无法显示改动内容"`、`explain_status=none`，不要猜基准。确认之后，新产生的告警就都有基准了。
 - 每个告警路径的 diff：`git diff --no-color --no-ext-diff --no-textconv --no-renames <warning_base> <pinned> -- <path>`。**必须带 `--no-ext-diff --no-textconv`**，防止仓库配置借 diff 驱动执行命令。路径用 `--` 隔开。
 - 两端内容相同时，标 `diff_note="改动已被撤销（两端内容相同）"`，`explain_status=none`。二进制文件只标注，不解读。
-- 因名字而告警的路径（大小写变体，如 `.BRIDGE`，见 `swall/bridgeroot.py` 的 `tree_alarms`）两端内容相同、或没有基准时，`diff` 给出它的全文，状态为 `A`，`diff_note="因名字而告警：这里显示的是全文，不是改动"`。首次运行时 `explain_status=none`，其余照常解读。
+- 因名字而告警的路径（见 `swall/bridgeroot.py` 的 `tree_alarms`）：电脑可能把两个名字当成同一个，更新时会覆盖已审核的内容。仓库顶层像 `.bridge` 的名字、`.bridge/` 里像 `groups` 的名字、`.bridge/groups/` 里不合规的名字只列它自己；本群文件夹里每一层只差大小写或写法的名字，两个都列出，首次审核也列。卡片在路径下一行写明原因和另一个名字。确认过、没有变的不再提醒，其中的文件夹不因为里面来了新信就算变了。
+- 因名字而告警的路径两端内容相同、或没有基准时，`diff` 给出它的全文，状态为 `A`，`diff_note="因名字而告警：这里显示的是全文，不是改动"`。首次运行时 `explain_status=none`，其余照常解读。本群文件夹里的文件夹（如挨着 `Inbox` 的 `inbox`）例外：只列里面的文件名，`explain_status=none`，`diff_note="因名字而告警：这里只列出文件夹里的文件名，不是改动"`，里面的改动各按自己的路径审核。
+- 路径和说明里看不见的字符写成 `<U+202E>` 这样，否则两个名字分不出，或者整句倒着显示。
 - 每个文件的 diff 最多保留 2000 行或 200 KB，超出的截断并在 `diff_note` 里说明。
 
 ### 6.2 AI 解读

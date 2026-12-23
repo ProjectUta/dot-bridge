@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 
 import main
 from swall import bridgeupgrade as upgrade, bridgetemplate as template, changes, groupadmin, groups, scan, send
-from swall import bridgeadmin, bridgemerge, parser
+from swall import bridgeadmin, bridgemerge, i18n, notices, parser
 from swall.gitio import Git
 from swall.state import read_json, write_json
 from swall.webui import Api
@@ -595,6 +595,85 @@ class UpgradeTests(GroupAdminFixture):
         self.assertEqual(set(self.remote.diff_modes(prior, current)), {path})
         self.assertEqual(self.remote.blob(current, path), self.original["PROTOCOL.md"])
         self.assertIn(b"main.py send --confirm", self.remote.blob(current, path))
+
+    def test_no_upgrade_goes_out_over_a_name_that_is_not_confirmed(self):
+        """The name is one that only the upgrade's own file is like, or came after the preview."""
+        from tests.test_bridgeroot import commit_files
+        tip = commit_files(self.remote, {".bridge/TEMPLATE.md": None, ".bridge/template.md": b"our own"}, self.folder)
+        self.work.fetch("main")
+        self.baseline(tip)
+        self.release(2)
+        self.run_scan()   # one name alone: nothing to list
+        self.assertEqual(self.record()["pending_warnings"], [])
+        shown = self.api.client_upgrade_bridge_preview(KEY)   # said before anything is chosen
+        self.assertFalse(shown["ok"])
+        self.assertIn("升级要写 .bridge/TEMPLATE.md，但电脑可能把 .bridge/template.md 当成同一个名字", shown["error"])
+        self.assertIn("may take .bridge/template.md for the same name", i18n.diagnostic(shown["error"], "en"))
+        self.assertEqual(self.head(), tip)
+        # Another member's name that no scan has seen yet: not said to be the upgrade's.
+        tip = commit_files(self.remote, {".bridge/template.md": None, ".Bridge/x.md": b"x"}, self.folder)
+        shown = self.confirm(self.preview())
+        self.assertFalse(shown["ok"])
+        self.assertIn("请审核后重新预览", shown["error"])
+        self.assertEqual(self.head(), tip)
+        # Positive control: without it the upgrade goes out.
+        commit_files(self.remote, {".Bridge/x.md": None}, self.folder)
+        shown = self.confirm(self.preview())
+        self.assertTrue(shown["ok"], shown)
+        self.assertIn("TEMPLATE.md", self.remote.objects(self.head(), ".bridge"))
+
+    def test_an_automatic_upgrade_waits_for_a_name_to_be_confirmed(self):
+        from tests.test_bridgeroot import commit_files
+        self.release()
+        tip = commit_files(self.remote, {".Bridge/PROTOCOL.md": b"other"}, self.folder)
+        self.run_scan()
+        self.assertEqual((self.head(), self.record()["pending_warnings"]), (tip, [".Bridge"]))
+        self.assertIsNone(upgrade.auto_upgrade(self.config, self.store, self.repo, None))
+        self.assertEqual(self.head(), tip)
+        # Positive control: confirmed, it goes out by itself.
+        scan.ack(self.store, KEY, tip)
+        self.run_scan()
+        self.run_scan()
+        self.assertEqual(self.remote.text("rev-parse", "main^"), tip)
+
+    def test_an_automatic_upgrade_that_a_name_stops_says_so_once(self):
+        from tests.test_bridgeroot import commit_files
+        pair = [".bridge/PROTOCOL.md", ".bridge/protocol\u200d.md"]
+        tip = commit_files(self.remote, {pair[1]: b"other"}, self.folder)
+        self.run_scan()
+        self.assertCountEqual(self.record()["pending_warnings"], pair)
+        self.release()
+
+        def scanned():
+            """The times GitHub was asked by one more scan, and the notices there are."""
+            calls = self.gh.call_count
+            self.run_scan()
+            return self.gh.call_count - calls, self.store.read().get("notices", [])
+
+        self.assertEqual(scanned(), (0, []))   # the warning says it while it waits
+        scan.ack(self.store, KEY, tip)
+        self.push = False
+        self.assertEqual(scanned()[1], [])     # another member's to push, not this device's
+        self.push = True
+        asked, (notice,) = scanned()
+        self.assertGreater(asked, 0)
+        self.assertEqual((notice["kind"], notice["params"]["version"]), ("update", upgrade.version(template.PUBLISHED[-1])))
+        for lang in i18n.LANGS:
+            text = notices.render(notice, lang)["text"]
+            self.assertIn(pair[0], text)
+            self.assertIn(".bridge/protocol<U+200D>.md", text)
+        self.assertEqual(scanned(), (0, [notice]))
+        self.assertEqual(scanned(), (0, [notice]))
+        self.assertEqual((self.head(), self.record()["approved_sha"]), (tip, tip))
+        # Another version is said again.
+        template.PUBLISHED.append(dict(template.PUBLISHED[-1], minor=template.PUBLISHED[-1]["minor"] + 1))
+        self.assertEqual(len(scanned()[1]), 2)
+        # Positive control: with the name gone, and that reviewed, it goes out by itself.
+        sha = commit_files(self.remote, {pair[1]: None}, self.folder)
+        self.run_scan()
+        scan.ack(self.store, KEY, sha)
+        self.run_scan()
+        self.assertEqual(self.remote.text("rev-parse", "main^"), sha)
 
     def test_minor_automatic_one_lease_attempt_and_success(self):
         expected = self.release()

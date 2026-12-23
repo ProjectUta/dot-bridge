@@ -19,6 +19,7 @@ COMPARE_ERROR = "无法与上次记录的提交比较，请手动检查改动"
 LEGACY = "旧版本告警，无法显示改动内容"
 REVERTED = "改动已被撤销（两端内容相同）"
 BY_NAME = "因名字而告警：这里显示的是全文，不是改动"
+FOLDER_BY_NAME = "因名字而告警：这里只列出文件夹里的文件名，不是改动"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"   # Git knows it without the object
 MAX_LINES = 2000
 MAX_BYTES = 200 * 1024
@@ -282,6 +283,19 @@ def member_status_note(record, path, roster, lang):
     return " ".join(lines)
 
 
+def shown_name(name):
+    """A path as the user reads it: a character that draws nothing or turns the text around (richtext.visible, and a
+    line break or tab) is written out, as <U+202E>. Two names that differ in one are told apart then."""
+    return "".join(c if richtext.visible(c).strip("\t\n") else f"<U+{ord(c):04X}>" for c in name)
+
+
+def name_note(record, path, lang):
+    """Why a path warns for its name (bridgeroot.tree_alarms): the name a computer may take it for. None for any
+    other path."""
+    other = (record.get("warning_changes", {}).get(path) or {}).get("name_alarm")
+    return i18n.t("warning_name_collision", lang, other=shown_name(other)) if isinstance(other, str) else None
+
+
 def committers(record, path, roster=()):
     authors = record.get("warning_authors", {}).get(path, [])
     return [committer(a, roster) for a in authors if isinstance(a, str) and a]
@@ -297,18 +311,20 @@ def warning_rows(store, group, record, lang, *, with_detail=False, roster=()):
     for path in warning_paths(record):
         entry = file_state(record, path, lang)
         files.append({"path": path, "status": entry.get("status", "unknown")})
-        shown = path
-        if path == COMPARE_ERROR:
-            # Not a file but a note. Its Chinese path stays the key (get_change, ack); the label is what to show.
-            shown = files[-1]["label"] = i18n.diagnostic(path, lang)
+        # The path stays the key (get_change, ack); the label, when it has one, is what to show. COMPARE_ERROR is not
+        # a file but a note, in Chinese.
+        shown = i18n.diagnostic(path, lang) if path == COMPARE_ERROR else shown_name(path)
+        if shown != path or path == COMPARE_ERROR:
+            files[-1]["label"] = shown
         by_path = committers(record, path, roster)
         if by_path:
             files[-1]["committers"] = by_path
             for person in by_path:
                 people.setdefault((person["git"], person["login"]), person)
-        note = member_status_note(record, path, roster, lang)
-        if note:
-            files[-1]["member_status_note"] = note
+        for field, note in (("name_note", name_note(record, path, lang)),
+                            ("member_status_note", member_status_note(record, path, roster, lang))):
+            if note:
+                files[-1][field] = note
         statuses.add(entry["explain_status"])
         if with_detail:
             try:
@@ -349,13 +365,31 @@ def warning_rows(store, group, record, lang, *, with_detail=False, roster=()):
     return [row]
 
 
-def _prepare(git, directory, base, pin, path, lang, by_name):
-    """by_name() lists the paths that warn at pin for their names (bridgeroot.tree_alarms)."""
+def _folder_names(git, pin, folder):
+    """What collect_diff gives, for a folder: the names of the files in it alone, cut off at the same size."""
+    raw = git.run("ls-tree", "-r", "-z", "--name-only", pin, "--", folder + "/", max_output=MAX_BYTES + 1).stdout
+    names = raw[:MAX_BYTES].split(b"\0")[:-1]   # after the last NUL: nothing, or a name cut off
+    clipped = len(raw) > MAX_BYTES or len(names) > MAX_LINES
+    start = len((folder + "/").encode("utf-8", "surrogateescape"))
+    return {"diff": [{"kind": "ctx", "text": shown_name(name[start:].decode("utf-8", "replace"))}
+                     for name in names[:MAX_LINES]],
+            "diff_note": "diff 过大，已截断（最多 2000 行或 200 KB）" if clipped else None}
+
+
+def _prepare(git, directory, base, pin, path, lang, alarm):
+    """alarm: what bridgeroot.tree_alarms has for the path at pin, None when it does not warn for its name."""
+    if alarm and alarm[1] is None:
+        # A folder in the group's: what changed in it is reviewed by its own path. It may be the inbox with all its
+        # letters: neither shown in full nor explained.
+        diff_id = "diff-" + _digest("names", path, _entry(git, pin, path)) + ".json"
+        if read_json(directory / diff_id) is None:
+            write_json(directory / diff_id, _folder_names(git, pin, path))
+        return dict(_unavailable(FOLDER_BY_NAME), status="A", diff_id=diff_id)
     before = after = note = None
     if base is not None:
         before, after = _entry(git, base, path), _entry(git, pin, path)
     if before == after:
-        if bridgeroot.in_bridge(path) and path in by_name():
+        if alarm:
             # Not for a change, or there is nothing to compare with: show all it holds.
             base, before, after, note = EMPTY_TREE, (None, None), _entry(git, pin, path), BY_NAME
         elif base is None:
@@ -395,23 +429,34 @@ def prepare(git, store, group, previous, pin, warnings, refresh, lang=None, *, b
         base = None
     entries = {}
     directory = _directory(store, group)
-    by_name = cache(lambda: bridgeroot.tree_alarms(git, pin))
+    alarms = cache(lambda: bridgeroot.tree_alarms(git, pin, root if bridge_only and bridgeroot.subgroup_name(root)
+                                                  else None))
+
+    def by_name(path):
+        return alarms().get(path) if bridgeroot.in_bridge(path) else None
+
     # A first review is of the whole folder: only the names that warn beside it have an entry.
-    listed = [p for p in warnings if bridgeroot.in_bridge(p) and p in by_name()] if initial else warnings
+    listed = [path for path in warnings if by_name(path)] if initial else warnings
+    seen = previous.get("scan_inputs", {})
     for path in listed:
         refresh()
         if (previous.get("last_sha") == pin and path in previous.get("warning_changes", {})
-                and previous.get("scan_inputs", {}).get("analysis_language", "zh") == lang):
+                and seen.get("analysis_language", "zh") == lang
+                and seen.get("name_check_version") == bridgeroot.CHECK_VERSION):
             entries[path] = previous["warning_changes"][path]
             continue
         if bridge_only and path == COMPARE_ERROR:
             entries[path] = _unavailable(COMPARE_ERROR)
             continue
+        alarm = None
         try:
-            entries[path] = _prepare(git, directory, base, pin, path, lang, by_name)
+            alarm = by_name(path)
+            entries[path] = _prepare(git, directory, base, pin, path, lang, alarm)
         except (GitError, OSError, ValueError) as error:
             entries[path] = {"summary": "", "explain_status": "error", "detail": str(error),
                              "diff_note": "无法读取该路径的 diff"}
+        if alarm and alarm[2]:
+            entries[path]["name_alarm"] = alarm[2]
         if initial and entries[path].pop("analysis_id", None):
             entries[path]["explain_status"] = "none"   # nothing is explained before the first review is confirmed
         if base and path == bridgeroot.paths(root).contracts and "member_status" not in entries[path]:

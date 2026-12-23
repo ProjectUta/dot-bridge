@@ -194,6 +194,20 @@ class BridgeAdminTests(GroupAdminFixture):
                 self.create(preview_hash=preview["preview_hash"])
         self.assert_no_group()
 
+    def test_create_rejects_a_name_a_checkout_takes_for_the_bridge(self):
+        from tests.test_bridgeroot import commit_files
+        remote, start = Git(self.origin), self.tip
+        for name in (".brıdge", ".bri\u200cdge", ".BRIDGE"):
+            with self.subTest(name=ascii(name)):
+                remote.run("update-ref", "refs/heads/main", start)
+                commit_files(remote, {f"{name}/PROTOCOL.md": b"other"}, self.folder)
+                with self.assertRaisesRegex(ValueError, "add-group"):
+                    self.create()
+        # Positive control: a name that is only close to it.
+        remote.run("update-ref", "refs/heads/main", start)
+        commit_files(remote, {".bridges/PROTOCOL.md": b"other"}, self.folder)
+        self.assertTrue(self.create()["preview_hash"])
+
     def test_send_limits_create_exception(self):
         git = Git(self.origin)
         changes = {p: (b"000000", b"100644", data) for p, data in bridge.render_template("alice", "Linux").items()}
