@@ -1,6 +1,7 @@
 import contextlib
 from datetime import datetime, timedelta
 import io
+import json
 import os
 from pathlib import Path
 import re
@@ -600,6 +601,26 @@ class FarewellTests(RepositoryFixture):
             with self.subTest(key=key):
                 self.assertEqual(self.farewell_cli("zh", "--leave", "--repo", key),
                                  (1, "", f"[{group_key(repo)}] 通知失败：{why}"))
+
+    def test_the_uninstall_dialog_says_whether_one_is_still_a_member(self):
+        # maintenance.group_lines, on the real clone and its roster.
+        from swall import locations, maintenance
+        root = self.folder / "install"
+        root.mkdir()
+        locations.config_path(root).write_text(json.dumps(self.config), "utf-8")
+
+        def lines(said=None):
+            return maintenance.group_lines(root, "zh", said)
+        for me, listed in (("Me", "member"), ("Gone", "left"), ("Nobody", "")):
+            self.assertEqual(maintenance._membership(root, self.config, dict(self.repo, me=me)), listed, me)
+        self.assertIsNone(maintenance._membership(root, self.config, dict(self.repo, branch="other")))
+        self.assertIsNone(maintenance._membership(root, self.config, dict(self.repo, path=str(self.folder / "none"))))
+        self.assertEqual(lines(), ["你仍是群 demo/group 的成员"])       # only reinstalling
+        self.assertEqual(lines([]), ["没有退出群 demo/group，你仍是成员"])
+        said = self.run_farewell("leave").splitlines()
+        self.assertEqual(lines(said), ["已退出群 demo/group", "已向收件人发送 @"])
+        self.remote()
+        self.assertEqual(lines(), [])   # no longer a member
 
 
 class HelpTests(unittest.TestCase):

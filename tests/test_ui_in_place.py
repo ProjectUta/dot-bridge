@@ -16,6 +16,7 @@ from tests.ui_css import sheet
 WEB = Path(__file__).resolve().parents[1] / "swall" / "web" / "v2"
 
 HEAD = r"""
+Object.defineProperty(globalThis, "navigator", {value: {platform: "Win32", userAgent: ""}, configurable: true, writable: true});
 const assert = require("node:assert/strict");
 const {openPage, run} = require("../../../tests/fake_dom.js");
 const $ = id => document.getElementById(id);
@@ -465,7 +466,7 @@ run(async () => {
         # listed. Choosing that entry switches nothing. Why the backend in use cannot be used is written under it.
         self.node(SIDEBAR + r"""
 const calls = [];
-const opts = [{id: "claude", label: "Claude", available: false, detail: "Verify CLI sign-in."},
+const opts = [{id: "claude", label: "Claude", available: false, detail: "Not signed in"},
               {id: "api-anthropic", label: "Anthropic API", available: true, detail: "m"},
               {id: "none", label: "No AI analysis", available: true}];
 Object.assign(settings, {backend: "claude", options: opts});
@@ -485,7 +486,7 @@ run(async () => {
     ["none", "No AI analysis", false], ["set-up-api", "Set up an API…", false]]);
   assert.equal(select().value, "claude");
   assert.deepEqual([text($("setting-backend-why")), $("setting-backend-why").classList.contains("is-hidden-el")],
-                   ["Verify CLI sign-in.", false]);
+                   ["Not signed in", false]);
   assert.ok($("setting-api-panel").classList.contains("is-hidden-el"));
   select().value = "set-up-api";
   page.fire(select(), "change");
@@ -1624,6 +1625,46 @@ run(async () => {
     await page.settle();
     assert.equal(toast(), said);
     assert.ok(one(".ai-digest") && !all(".msg-actions .btn-soft").some(el => el.disabled));
+  }
+});
+""")
+
+    def test_an_ignored_letter_closes_and_can_be_taken_back_at_once(self):
+        # Ignoring brings a refresh of its own before it answers (webui._write). Still under way when the answer is here,
+        # it read the letter as this window's target and opened it again, with the actions of one to review and without
+        # Stop ignoring; over by then, it left nothing for the next one to draw, and the letter stayed open.
+        # Positive control: a target the backend gives later (a notice) opens the letter.
+        self.node(CHAT + r"""
+const ticks = async n => { for (let i = 0; i < n; i += 1) await new Promise(done => setImmediate(done)); };
+const labels = () => all(".msg-actions .btn-soft").map(text);
+run(async () => {
+  for (const [read, answer] of [[3, 0], [0, 40]]) {                    // the refresh ends after the answer; before it
+    let focus = "2.md", over = false, early;
+    Object.assign(chat.messages[1], {pending: true, queue_key: "q2", handled: undefined});
+    const page = card({
+      client_chat_target: async () => { await ticks(read); return {ok: true, group: "o/g", chat_open: true, focus}; },
+      chat_data: async () => { await ticks(read); return Object.assign(copy(chat), {focus}); },
+      client_chat_focus: async (_group, name) => { await ticks(20); focus = name; return {ok: true}; },
+      ignore: async () => {
+        Object.assign(chat.messages[1], {pending: false, queue_key: undefined, handled: {status: "ignored", at: 1767315600}});
+        window.DotBridgeV2.refresh({version: 1, groups: ["o/g"], kinds: ["pending"]}).then(() => { over = true; });
+        await ticks(answer);
+        early = over;
+        return {ok: true, groups: ["o/g"]};
+      }});
+    await page.ready;
+    await page.settle(60);
+    assert.ok(labels().includes("Ignore"));
+    page.fire(all(".msg-actions .btn-soft").find(el => text(el) === "Ignore"), "click");
+    await page.settle(120);
+    assert.deepEqual([Boolean(one(".ai-digest")), labels(), focus, early], [false, [], null, answer > 0]);
+    if (answer) await open(page, "Title 2.md");                        // by hand; the other time, a notice opens it
+    else {
+      focus = "2.md";
+      await window.DotBridgeV2.refresh();
+      await page.settle(60);
+    }
+    assert.ok(labels().includes("Stop ignoring") && !labels().includes("Ignore"), labels().join());
   }
 });
 """)

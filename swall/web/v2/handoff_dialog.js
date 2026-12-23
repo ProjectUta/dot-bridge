@@ -13,8 +13,9 @@
  * session already running in its working folder (the next one to speak there, or one chosen): only where the user
  * ticked the hooks that take it in. Linking a folder from here offers the working folder card's reminder tick.
  * Copied for letters of several repositories, each repository's prompt has its own button: they never go into one
- * session together. Every text from the backend (titles, labels, folders, errors) is put on the page with textContent
- * only. */
+ * session together. In the dialog of letters and of a device message, "Always hand off here" saves the target it went
+ * to as the default (alwaysTick). Every text from the backend (titles, labels, folders, errors) is put on the page
+ * with textContent only. */
 (function () {
   "use strict";
 
@@ -113,8 +114,14 @@
     return done.length ? done[done.length - 1].target : null;
   }
 
-  // What a confirmed handoff did, as the toast says it (HandoffResult or a device handoff's result).
+  // What a confirmed handoff did, as the toast says it (HandoffResult or a device handoff's result), and that its
+  // target could not be saved as the default (default_error, from alwaysTick's keep).
   function outcomeText(res) {
+    var text = doneText(res);
+    return res && res.default_error ? T("handoff.default_unsaved", { text: text, error: res.default_error }) : text;
+  }
+
+  function doneText(res) {
     if (!res) return T("handoff.failed");
     var rows = Array.isArray(res.results) ? res.results : (res.outcome ? [res] : []);
     var failed = rows.filter(function (row) { return row.outcome === "failed"; });
@@ -229,6 +236,38 @@
       set: set,
       value: function () { return select.value || ""; },
       option: function () { return option(select.value); }
+    };
+  }
+
+  // "Always hand off here", under the picker of a letter's and a device message's dialog (a card's has none: it always
+  // asks). Never ticked beforehand. off(true) greys it, unticked, while a running session is chosen: the default is a
+  // place, not a way there; the user's tick comes back with another way. keep(target, res), after a confirm: with the
+  // tick, a target that was reached is saved as the default. The handoff stands when that fails, and its text says so.
+  function alwaysTick() {
+    var row = el("label", "sheet-check-row handoff-always");
+    var box = el("input", "sheet-checkbox");
+    var wanted = false;
+    box.type = "checkbox";
+    box.addEventListener("change", function () { wanted = box.checked; });
+    var copy = el("span", "sheet-check-copy");
+    copy.appendChild(el("span", "setting-label", T("handoff.always")));
+    row.appendChild(box);
+    row.appendChild(copy);
+    return {
+      row: row,
+      off: function (on) {
+        box.disabled = on;
+        box.checked = wanted && !on;
+        row.classList.toggle("is-off", on);
+        row.title = on ? T("handoff.always_running") : "";
+      },
+      keep: function (target, res) {
+        if (!box.checked || !res || !res.ok) return res;
+        var error = "";
+        return saveDefault(target, function (text) { error = text; }).then(function () {
+          return error ? Object.assign({}, res, { default_error: error }) : res;
+        });
+      }
     };
   }
 
@@ -660,6 +699,7 @@
     var modeSelect = null;
     var sessionSelect = null;
     var modeRow = null;
+    var always = alwaysTick();
     var copied = {};
     var copyRows = {};
     var copiesEl = el("div", "device-dialog-field handoff-copies is-hidden-el");
@@ -709,6 +749,7 @@
       var running = canRun(picker.option());
       modeSelect.disabled = !running;
       if (!running) modeSelect.value = "new";
+      always.off(chosenMode() === "running");
       // An AI that cannot take a handoff into its running session from here (yet): the prompt can be copied.
       modeSelect.title = !running && isAi(picker.option()) ? T("handoff.mode_copy_instead") : "";
       while (runningEl.firstChild) runningEl.removeChild(runningEl.firstChild);
@@ -826,6 +867,8 @@
       Promise.resolve(window.DotBridgeData.handoffConfirm(preview.token, picker.value(), null, null, repo)).catch(function () {
         return null;
       }).then(function (res) {
+        return always.keep(picker.value(), res);
+      }).then(function (res) {
         attempted = true;
         if (!modal.isOpen()) {
           if (typeof opts.onSettled === "function") opts.onSettled();
@@ -841,7 +884,8 @@
           if (typeof opts.onDone === "function") opts.onDone(res);
           return;
         }
-        var whole = copied[repo] && !(res.results || []).some(function (row) { return row.outcome === "failed"; });
+        var whole = copied[repo] && !res.default_error
+          && !(res.results || []).some(function (row) { return row.outcome === "failed"; });
         if (!whole) showError(outcomeText(res), true);
         // The letters previewed again: a handoff file made anew for this copy changed what the token stands for.
         if (copied[repo] || res && res.code === "preview_changed") reload(!whole);
@@ -974,6 +1018,7 @@
         body.appendChild(picker.row);
         body.appendChild(picker.hint);
         body.appendChild(picker.missing);
+        body.appendChild(always.row);
         if (modeRow) body.appendChild(modeRow);
         // With several repositories, the copy rows and what a running session needs, never seen together, share a place.
         var ways = (preview.clipboard || []).length > 1 ? el("div", "handoff-ways") : body;
@@ -1005,6 +1050,8 @@
         var call = mode ? window.DotBridgeData.handoffConfirm(preview.token, target, mode, session)
           : window.DotBridgeData.handoffConfirm(preview.token, target);
         Promise.resolve(call).then(function (res) {
+          return always.keep(target, res);
+        }).then(function (res) {
           attempted = true;
           if (!api.isOpen()) {   // closed meanwhile (the window went): the card still shows the new record
             if (typeof opts.onSettled === "function") opts.onSettled();
@@ -1056,6 +1103,7 @@
     takeOver: takeOver,
     toggleMenu: toggleMenu,
     targetPicker: targetPicker,
+    alwaysTick: alwaysTick,
     folderRow: folderRow,
     chooseAndLink: chooseAndLink,
     needsFolder: needsFolder,

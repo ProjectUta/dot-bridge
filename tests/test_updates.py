@@ -219,11 +219,11 @@ class UpdateTests(unittest.TestCase):
             with patch.object(sys, "platform", platform):
                 self.assertEqual(updates._asset_name(m, self.root), name)
         # A Mac's preview lists what changes in the macOS package; Windows, in the code package.
-        self.manifest["mac_files"] = {"same": "1"*64, "install_mac.sh": "7"*64}
+        self.manifest["mac_files"] = {"install_mac.sh": "7"*64}
         self.publish()
         self.api.client_update_check_now()
         for platform, files in (("darwin", {"added": ["install_mac.sh"], "modified": [],
-                                            "removed": sorted(["edited", "old", updates.RECEIPT])}),
+                                            "removed": sorted(["edited", "old", "same", updates.RECEIPT])}),
                                 ("win32", {"added": ["new"], "modified": ["edited", updates.RECEIPT],
                                            "removed": ["old"]})):
             with patch.object(sys, "platform", platform):
@@ -231,6 +231,25 @@ class UpdateTests(unittest.TestCase):
         self.manifest["mac_files"] = {"../a": "0"*64}
         self.publish()
         self.assertEqual(self.api.client_update_check_now()["error"], "invalid")
+
+    def test_a_mac_preview_lists_only_what_its_installer_installs(self):
+        # The macOS package also has what install_mac.sh leaves out: listed, each update would show these as new.
+        left_out = {".gitattributes", ".gitignore", "INSTALL-WITH-AI.md", "README.en.md", "README.ja.md", "SPEC.md",
+                    "docs/multigroup.md"}
+        (self.root / updates.RECEIPT).unlink()   # a Mac's installation has none: its files are hashed
+        (self.root / "README.md").write_bytes(b"same")
+        (self.root / "main.py").write_bytes(b"before")
+        installed = {"README.md": hashlib.sha256(b"same").hexdigest(), "main.py": "5"*64, "swall/VERSION": "6"*64,
+                     "swall/new.py": "4"*64}
+        self.manifest["mac_files"] = {**installed, **dict.fromkeys(left_out, "7"*64)}
+        self.publish()
+        self.api.client_update_check_now()
+        with patch.object(sys, "platform", "darwin"):
+            files = updates._plan(self.store, self.config, "en")[0]["files"]
+        self.assertEqual(files, {"added": ["swall/new.py"], "modified": ["main.py", "swall/VERSION"], "removed": []})
+        # What the preview would show if it took the package as it is.
+        whole = updates.changed_files(updates._installed(self.root), self.manifest["mac_files"])
+        self.assertEqual(set(whole["added"]), left_out | {"swall/new.py"})
 
     def test_download_rejection(self):
         with patch.object(sys, "platform", "win32"):

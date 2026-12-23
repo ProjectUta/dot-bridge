@@ -206,6 +206,28 @@ class FlowTests(HookFixture):
                                   capture_output=True)
             self.assertEqual(done.returncode, 0, done.stderr)
 
+    def test_a_section_that_cannot_be_taken_out_is_said_with_its_own_file(self):
+        # An end mark deleted by hand: uninstalling stops and names the file it is in, not always CLAUDE.local.md.
+        # Positive control: with the mark back, the same uninstall takes it out.
+        write_json(self.store.data / "settings.json", dict(ai_backend="claude", ai_config_backend=None))
+        codex = hooks.targets()["Codex CLI"]
+        codex.parent.mkdir()
+        self.add()
+        api = self.api()
+        self.turn_global(api, True)
+        written = codex.read_bytes()
+        codex.write_bytes(written.replace(hooks.END.encode(), b""))
+        with self.assertRaises(RuntimeError) as failed:
+            self.uninstall("portable")
+        self.assertEqual(codex.name, "AGENTS.md")
+        self.assertIn(str(codex), str(failed.exception))
+        self.assertIn("AGENTS.md)", str(failed.exception).replace("）", ")"))
+        self.assertNotIn(hooks.RULES, str(failed.exception))
+        self.assertIn(hooks.BEGIN.encode(), codex.read_bytes())
+        codex.write_bytes(written)
+        self.uninstall("portable")
+        self.assertFalse(codex.exists())
+
     def test_a_file_of_the_users_named_as_the_backup_is_never_overwritten(self):
         # The user's own settings.local.json.bak (another tool's, or a copy they made) is theirs: linking, the tick
         # off and on, upgrading and uninstalling leave it byte for byte.

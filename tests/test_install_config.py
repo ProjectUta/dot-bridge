@@ -25,7 +25,7 @@ from install_snapshot import (BACKENDS, MARKER, MARKER_HEAD, NOT_SURE, STAGING_P
                               quote_path,
                               report_setup, shortcut_choice, stage_mac_release, tray_choice, unmerge_all, unmerge_settings,
                               available_backends, warn_if_missing, _unguarded_command)
-from swall import health, tools
+from swall import health, running, tools
 from swall.state import write_json
 
 
@@ -196,7 +196,8 @@ esac
 
     def left(self, why=None):
         """What the tray has left: it has gone without a word, or why it went."""
-        write_json(self.wall / "data/tray.json", dict({"left": why} if why else {}, port=1, last_check=health.now(), sign_in=None))
+        write_json(self.wall / "data/tray.json", dict({"left": why} if why else {}, port=1, last_check=health.now(),
+                                                     sign_in=running.sign_in()))
 
     def test_dot_bridge_runs_after_an_upgrade_if_it_ran_before(self):
         self.assertNotIn("START", self.invoke("install", "--no-tray"))                     # a first install
@@ -418,7 +419,7 @@ esac
         snapshot = self.source / "install_snapshot.py"
         before = self.settings.read_bytes()
         snapshot.write_text(snapshot.read_text("utf-8").replace(
-            '        sys.exit(0)\n    if "--activate"', '        sys.exit(8)\n    if "--activate"'), "utf-8")
+            '        sys.exit(0)\n    if "--activate"', '        sys.exit(1)\n    if "--activate"'), "utf-8")
         output = self.invoke("install", "--no-tray", backend="none", expected=1)
         self.assertIn("Rolled back", output)
         self.assertEqual(self.settings.read_bytes(), before)

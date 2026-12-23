@@ -16,6 +16,7 @@ from tests.i18n_node import assert_switch_matches_direct
 WEB = Path(__file__).resolve().parents[1] / "swall" / "web" / "v2"
 
 HEAD = r"""
+Object.defineProperty(globalThis, "navigator", {value: {platform: "Win32", userAgent: ""}, configurable: true, writable: true});
 const assert = require("node:assert/strict");
 const {openPage, run, visibleTexts, labelledAttrs} = require("../../../tests/fake_dom.js");
 const text = el => (el ? el.textContent : "").replace(/\s+/g, " ").trim();

@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import re
 import shutil
 import subprocess
 from threading import Thread
@@ -51,7 +52,10 @@ def worker(root, lang, **job):
                     job["windows"].append(owner["pid"])
             for name in ("registration.py", "replace_portable.py"):
                 shutil.copyfile(Path(__file__).with_name(name), work / name)
-        job.update(pid=os.getpid(), root=str(root), manual=i18n.t("remove_manual", lang))
+        else:   # what an uninstall that fails there says: before anything is deleted, and after
+            job.update(closed=closed_lines(root, lang), partly=i18n.t("remove_partly", lang))
+        manual = "remove_manual" if "stage" in job else "remove_cleanup"
+        job.update(pid=os.getpid(), root=str(root), manual=i18n.t(manual, lang))
         (work / "job.json").write_bytes(json.dumps(job).encode())
         child = subprocess.Popen([work / "python/pythonw.exe", "-ISB", script], cwd=work,
                                  env=dict(os.environ, TMP=str(work), TEMP=str(work), TMPDIR=str(work)))
@@ -258,42 +262,113 @@ def leave_groups(root, lang, ask):
             return None if answer is None else said
 
 
+def _membership(root, config, repo):
+    """What the roster this device last fetched says of the user in the group (repo): "member", "left", or "" when
+    they are not in it; None when it cannot be read. Nothing is fetched."""
+    from . import toolrun
+    from .bridgeroot import bridge_root
+    from .gitio import Git
+    from .parser import parse_departed, parse_roster
+    try:
+        git = Git(locations.resolve_config_value(repo["path"], root), create_hooks=False,
+                  tools=toolrun.Tools(config, root=root))
+        text = git.contracts(git.pin(repo["branch"]), bridge_root(repo)).decode("utf-8")
+        if repo["me"] in parse_departed(text):
+            return "left"
+        return "member" if repo["me"] in parse_roster(text) else ""
+    except (OSError, ValueError, LookupError, TypeError, RuntimeError, subprocess.SubprocessError):
+        return None
+
+
+def _told(key, lang, group, line):
+    """The match of line with what main.py farewell says with key of the group; its group 1 is {detail}, if any."""
+    text = re.escape(i18n.t(key, lang, group=group, sha="\1", me="\1", detail="\2"))
+    return re.fullmatch(text.replace("\1", ".*").replace("\2", "(.*)"), line)
+
+
+def group_lines(root, lang, said=None):
+    """What became of each group of config.json, one after the other, for the end of an uninstall: left; not left,
+    with why; still a member (_membership; not claimed where that is not known). said: what leaving said
+    (leave_groups), None where the user is only reinstalling: nothing failed then, so a member is only said to be one.
+    Of what it said, the plain result of a group gives way to its line here; anything else (a mention not sent, why
+    nothing ran at all) stays."""
+    from .groups import group_key
+    general, told = [], {}
+    try:
+        config = locations.read_config(locations.config_path(root))
+        repos = {group_key(repo): repo for repo in config["repos"]}
+    except (OSError, ValueError, LookupError, TypeError, AttributeError):
+        return list(said or ())
+    rows = general
+    for line in said or ():
+        group = next((key for key in repos if line.startswith(f"[{key}] ")), None)
+        if group is not None:
+            rows = told.setdefault(group, [])   # and the lines after it, up to the next group's
+        rows.append(line)
+    lines = general
+    for group, repo in repos.items():
+        rows = told.get(group, [])
+        why = next(((i, found[1]) for i, line in enumerate(rows) for key in ("grp_bye_failed", "grp_bye_skipped")
+                    if (found := _told(key, lang, group, line))), None)
+        if rows and why is None:
+            plain = ("grp_bye_pushed_leave", "grp_bye_owed", "grp_bye_departed")
+            lines += [i18n.t("remove_left", lang, group=group),
+                      *(line for line in rows if not any(_told(key, lang, group, line) for key in plain))]
+            continue
+        listed = _membership(root, config, repo)
+        member = "remove_member" if said is None else "remove_still_member"
+        text = i18n.t({"member": member, "left": "remove_left"}.get(listed, "remove_not_left"), lang, group=group)
+        if why is not None and listed == "left":   # before this: what failed now does not undo that
+            lines += [text, *rows]
+        elif why is not None:
+            i, detail = why
+            lines += [*rows[:i], i18n.t("remove_not_left_why", lang, text=text, detail=detail), *rows[i + 1:]]
+        elif listed in ("member", None):   # not in the roster, or left before: nothing to say
+            lines.append(text)
+    return lines
+
+
+def closed_lines(root, lang):
+    """After a step that failed with the program closed already and nothing of it deleted."""
+    return [i18n.t("remove_closed", lang, path=root / "Dot Bridge.exe"), i18n.t("remove_again", lang)]
+
+
 def execute(root, lang, delete, *, confirmed=False, shown=None, leaving=()):
     """Uninstalls in steps; a step that fails stops it before anything is deleted, with what was done and what is
-    left (lines). Every step can run again: uninstalling once more after fixing it goes on from there. leaving: what
-    leaving the groups said before (leave_groups), said again at the end."""
+    left (lines), and once the program is closed, that it is and how to open it again. Every step can run again:
+    uninstalling once more after fixing it goes on from there. leaving: what became of the groups (group_lines), said
+    at the end."""
     if confirmed is not True:
         return []
     names, keep, repos = plan(root)
     if shown is not None and shown != keep:
         raise ValueError(root)
     lines = [*leaving, i18n.t("remove_keep", lang), *repos]
-    failed = False
-    for key, action in (("remove_stop", lambda r: stop(locations.data_dir(r))),
-                        ("remove_hooks", clean_rules), ("remove_links", clean_entries)):
-        label = i18n.t(key, lang)
-        try:
+    stopped = False
+    try:
+        for key, action in (("remove_stop", lambda r: stop(locations.data_dir(r))),
+                            ("remove_hooks", clean_rules), ("remove_links", clean_entries)):
+            label = i18n.t(key, lang)
             said = action(root)
             lines.append("✓ " + label)
-            if key == "remove_hooks" and said:
+            if key == "remove_stop":
+                stopped = True
+            elif key == "remove_hooks" and said:
                 lines.extend(said)
             elif key == "remove_links":
                 lines.extend(i18n.t("remove_kept_link", lang, path=path) for path in said)
-        except Exception as error:
-            failed = True
-            lines.append(label + " — " + i18n.t("remove_manual", lang) + " " + str(error))
-            lines.extend(i18n.t("remove_kept_link", lang, path=path) for path in getattr(error, "kept", ()))
-            if key in ("remove_stop", "remove_hooks"):
-                break
-    if failed:
-        lines.append(i18n.t("remove_again", lang))
-        return lines
-    # Re-read after shutdown in case a new workspace appeared while the dialog was open.
-    names, current, _ = plan(root)
-    if current != keep:
-        raise ValueError(root)
-    worker(root, lang, lines=lines, names=names + (keep if delete is True else []))
-    return []
+        # Re-read after shutdown in case a new workspace appeared while the dialog was open.
+        label = i18n.t("remove_app", lang)
+        names, current, _ = plan(root)
+        if current != keep:
+            raise ValueError(root)
+        worker(root, lang, lines=lines, names=names + (keep if delete is True else []))
+        return []
+    except Exception as error:
+        manual = "remove_cleanup" if stopped else "remove_manual"
+        lines.append(label + " — " + i18n.t(manual, lang) + " " + str(error))
+        lines.extend(i18n.t("remove_kept_link", lang, path=path) for path in getattr(error, "kept", ()))
+        return lines + (closed_lines(root, lang) if stopped else [i18n.t("remove_again", lang)])
 
 
 def uninstall(root):
@@ -306,6 +381,7 @@ def uninstall(root):
     lang = i18n.current(locations.data_dir(root))
     def text(key):
         return i18n.t(key, lang)
+    groups = []
     try:
         import clr
         clr.AddReference("System.Windows.Forms")
@@ -399,18 +475,19 @@ def uninstall(root):
             raise errors[0]
         if answer != DialogResult.Yes and answer != DialogResult.No:
             return 0
-        said = []
+        said = None
         if answer == DialogResult.Yes:
             said = left[0] if left else leave_groups(root, lang, ask)
             if isinstance(said, BaseException):
                 raise said
             if said is None:
                 return 0
+        groups = group_lines(root, lang, said)
         with FileLock(locations.data_dir(root) / "update.lock", stale_after=None):
-            lines = execute(root, lang, delete_files, confirmed=True, shown=keep, leaving=said)
+            lines = execute(root, lang, delete_files, confirmed=True, shown=keep, leaving=groups)
         if not lines:
             return 0
     except Exception as error:
-        lines = [text("remove_manual"), str(error)]
+        lines = [*groups, text("remove_manual"), str(error)]
     ctypes.windll.user32.MessageBoxW(None, "\n".join(lines), "Dot Bridge", 16)
     return 1

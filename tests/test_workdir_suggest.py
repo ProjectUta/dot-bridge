@@ -127,6 +127,9 @@ class SearchFixture(unittest.TestCase):
         self.default = self.top / "work"
         for folder in (self.home, self.data, self.root, self.default):
             folder.mkdir(parents=True)
+        mac = patch.object(workdirs, "MAC", False)   # what a Mac adds, a test says itself
+        mac.start()
+        self.addCleanup(mac.stop)
 
     def find(self, repos=(), *, default=True, **options):
         options.setdefault("home", self.home)

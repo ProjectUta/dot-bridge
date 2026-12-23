@@ -3324,6 +3324,9 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
   background-color: var(--surface-card);
   color: var(--ink);
 }
+.setting-select option:disabled {
+  color: var(--ink-muted);
+}
 .remark-head--group .remark-title {
   flex-shrink: 0;
   white-space: nowrap;
@@ -8749,6 +8752,16 @@ html[data-theme="dark"] .device-btn-danger {
 /* The handoff dialog: what the chosen target does (one line, kept even when empty, so nothing moves). */
 .handoff-target-hint {
   min-height: var(--df-size-1p5em);
+}
+
+/* "Always hand off here", greyed while a running session is chosen. */
+.handoff-always.is-off,
+.handoff-always.is-off > .sheet-checkbox {
+  cursor: default;
+}
+
+.handoff-always.is-off .setting-label {
+  color: var(--ink-muted);
 }
 
 .handoff-folder-row > .device-dialog-hint {

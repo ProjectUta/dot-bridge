@@ -5314,6 +5314,7 @@
           var activePreview = firstPreview;
           var reqSeq = 0;
           var picker = Handoff.targetPicker(firstPreview.targets || view, chosen);
+          var always = Handoff.alwaysTick();
           var goalEl = el("div", "device-dialog-hint");
           var cautionEl = el("div", "device-handoff-caution");
           var folderEl = el("div", "device-dialog-field");
@@ -5419,6 +5420,7 @@
               body.appendChild(picker.row);
               body.appendChild(picker.hint);
               body.appendChild(picker.missing);
+              body.appendChild(always.row);
               body.appendChild(folderEl);
               body.appendChild(goalEl);
               body.appendChild(cautionEl);
@@ -5438,6 +5440,8 @@
               picker.select.disabled = true;
               api.setBusy(true, t("processing"));
               window.DotBridgeData.devicesConfirm("handoff", currentValues, activePreview.preview_hash, true).then(function (res) {
+                return always.keep(option.id, res);
+              }).then(function (res) {
                 if (!api.isOpen()) return;
                 picker.select.disabled = false;
                 if (res && res.ok) {

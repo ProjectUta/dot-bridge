@@ -2244,10 +2244,17 @@
           }
           state.expandedId = null;
           state.focusId = null;
-          state.lastAppliedFocus = null;
           clearReplyTarget(true);
-          window.DotBridgeData.chatFocus(state.groupId, null);
-          refreshLocal();
+          // The letter open here is the window's target in the backend too. A refresh that reads it there before it is
+          // cleared would open the letter again: until then it counts as the one shown last. Closed here and now: the
+          // refresh ignoring brings may be over already, and one that finds nothing new draws nothing.
+          state.lastAppliedFocus = msgKey;
+          renderFeed({ preserveAnim: true });
+          Promise.resolve(window.DotBridgeData.chatFocus(state.groupId, null)).catch(function () {
+            return null;
+          }).then(refreshLocal).then(function () {
+            if (state.lastAppliedFocus === msgKey && state.expandedId !== msgKey) state.lastAppliedFocus = null;
+          });
         });
       });
       offer("ignore", ignoreBtn, "chat.ignore_btn");

@@ -290,8 +290,13 @@ def _asset_name(m, root):
 
 
 def _files(m):
-    """The files of the package this system installs (for the preview): macOS installs the macOS package."""
-    return m.get("mac_files", m["files"]) if sys.platform == "darwin" else m["files"]
+    """The files of an update that this system installs (for the preview). macOS downloads the macOS package, and
+    install_mac.sh installs only part of it (install_snapshot.WINDOWS_FILES: not the docs or the other READMEs)."""
+    if sys.platform != "darwin":
+        return m["files"]
+    from install_snapshot import WINDOWS_FILES
+    return {name: digest for name, digest in m.get("mac_files", m["files"]).items()
+            if name.split("/")[0] in WINDOWS_FILES}
 
 
 def _installable(m, current, record, root):

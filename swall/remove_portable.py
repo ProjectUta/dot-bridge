@@ -75,6 +75,7 @@ def main():
     job = json.loads((work / "job.json").read_bytes())
     root = Path(job["root"])
     lines = job["lines"]
+    deleting = False
     try:
         import _winapi
         (work / "ready").touch()
@@ -102,13 +103,14 @@ def main():
             replace["apply"](root, Path(job["stage"]))
             lines.append(job["success"])
             return
+        deleting = True
         errors = remove(root, job["names"])
-        lines.extend([job["manual"] + " " + e for e in errors] or ["✓ " + str(root)])
+        lines.extend([*(job["manual"] + " " + e for e in errors), job["partly"]] if errors else ["✓ " + str(root)])
     except Exception as error:
         if "stage" in job:
             lines.extend([job["failure"], str(job["stage"])])
         else:
-            lines.append(job["manual"] + " " + str(error))
+            lines.extend([job["manual"] + " " + str(error), *([job["partly"]] if deleting else job["closed"])])
     finally:
         if lines:
             ctypes.windll.user32.MessageBoxW(None, "\n".join(lines), "Dot Bridge", 0)
