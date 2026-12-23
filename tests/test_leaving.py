@@ -9,6 +9,7 @@ import random
 import sys
 from pathlib import Path
 import shutil
+import subprocess
 from tempfile import TemporaryDirectory
 from threading import Barrier, Event, Thread, enumerate as threads, local
 import time
@@ -1348,6 +1349,56 @@ class MacPageCloseTests(unittest.TestCase):
             answer(None, "page")
             objc.classAddMethods.side_effect = ValueError           # must not keep the windows from opening
             webui._answer_mac_page_close()
+
+
+class MacDockClickTests(unittest.TestCase):
+    def test_a_click_on_the_dock_icon_asks_its_own_windows_to_show(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        data = Path(folder.name)
+        api = SimpleNamespace(_store=SimpleNamespace(data=data))
+        objc, cocoa = Mock(_C_NSBOOL=b"Z"), Mock()
+        objc.selector.side_effect = lambda function, **options: (function, options)
+        with patch.dict(sys.modules, {"objc": objc, "webview": Mock(), "webview.platforms": Mock(),
+                                      "webview.platforms.cocoa": cocoa}), \
+                patch.object(webui, "Thread", side_effect=lambda target, args, **options: Mock(
+                    start=lambda: target(*args))), patch.object(webui, "_log_window") as log:
+            webui._answer_mac_dock_click(api, "mine")
+            delegate, ((answer, options),) = objc.classAddMethods.call_args.args
+            self.assertIs(delegate, cocoa.BrowserView.AppDelegate)
+            self.assertEqual(options, dict(selector=b"applicationShouldHandleReopen:hasVisibleWindows:",
+                                           signature=b"Z@:@Z"))
+            requests = lambda: [read_json(path) for path in sorted((data / "ui-requests").glob("*.json"))]
+            for owner in (None, {"token": "another"}, {"token": "mine", "closing": True}):
+                if owner:
+                    write_json(data / "ui.lock", owner)
+                self.assertIs(answer(None, "app", False), True)     # AppKit goes on: a minimized window comes back
+                self.assertEqual(requests(), [])
+            write_json(data / "ui.lock", {"token": "mine"})
+            for visible in (False, True):                           # the tab at the edge counts as a window, too
+                self.assertIs(answer(None, "app", visible), True)
+            self.assertEqual([(r["token"], r["action"], r["opens"], type(r["started_ms"])) for r in requests()],
+                             [("mine", "show", True, int)] * 2)
+            log.assert_not_called()
+            with patch.object(webui.desktop, "queue_ui_request", side_effect=OSError):
+                self.assertIs(answer(None, "app", False), True)
+            log.assert_called_once_with(api._store, "dock_click_failed", "drawer")
+            objc.classAddMethods.side_effect = ValueError           # must not keep the windows from opening
+            webui._answer_mac_dock_click(api, "mine")
+
+    @unittest.skipUnless(sys.platform == "darwin", "AppKit")
+    def test_appkit_finds_the_answer(self):
+        script = ("import sys\nfrom types import SimpleNamespace as NS\nsys.path.insert(0, sys.argv[1])\n"
+                  "from pathlib import Path\nfrom swall import webui\n"
+                  "from webview.platforms.cocoa import BrowserView\n"
+                  "webui._answer_mac_dock_click(NS(_store=NS(data=Path(sys.argv[2]))), 'mine')\n"
+                  "delegate = BrowserView.AppDelegate.alloc().init()\n"
+                  "assert delegate.respondsToSelector_(b'applicationShouldHandleReopen:hasVisibleWindows:')\n"
+                  "assert delegate.applicationShouldHandleReopen_hasVisibleWindows_(BrowserView.app, False) is True\n")
+        with TemporaryDirectory() as folder:
+            result = subprocess.run([sys.executable, "-c", script, str(Path(__file__).resolve().parents[1]), folder],
+                                    capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
