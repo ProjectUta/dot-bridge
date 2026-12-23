@@ -1517,6 +1517,7 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 - 已经不在待审里的信（标为已读、旧版转交时自动标了已读、忽略）只要有转交记录就能再转：交接单还在时直接用它（`source: "note"`），不在了就从已审副本（inbox 或 archive，当前已核对的提交）按记录里的指纹重建（`source: "rebuild"`），重建的交接单开头写明“上次的安全墙分析已不在本机，原文没有重新分析”。本机标为未读、又已归档的信还在待审，也这样再转。从没转过的、或者另有一版正在等待核对的，列进 `blocked`。
 - `groups` 给出每个群 AI 会在哪里打开：`workspace` 是关联的工作目录（旧的整仓群是它自己的克隆），`workspace_state` 为 `linked`、`missing`（没关联）或 `invalid`（关联的文件夹找不到或不能用）。工作区永远不在 Dot Bridge 的数据目录里，也不在安装目录里，除非在它的 `work` 文件夹下（关联工作目录时收的正是这些）。`reviewed_copy` 是本群克隆里的群文件夹，即交接单引用的已审副本；用户自己的克隆从不检出，交接单改为给出 `git show` 命令。
 - `groups[].running_hooks` 表示那个工作目录里有本安装领取交接单的钩子（UserPromptSubmit 的 handoff-inbox），连同会话报告钩子（这三条只跟提醒一起写，启动时也只在报告还在的文件夹里按现在的路径和 shell 重写；没勾过“带进交接单”、这一条或会话报告被手动删掉、后面接了自己的命令、设置文件读不懂时为 false），正在运行的会话只有这时才领得到交接单；对话框在选“交给正在运行的会话”而它没开时给“在这个文件夹的会话里带进交接单”的勾（`client_link_workdir(group, folder, true, null, true)`；勾掉时传 `false`，信件提醒原来没开的连同提醒一起关：`client_link_workdir(group, folder, true, false, false)`）。`groups[].session_hooks` 是那里信件提醒的勾，同工作目录卡片（`client_workdir_candidates`）：已关联时是那个文件夹现在有没有会话报告钩子，没关联时是关联时会不会写；对话框在关联文件夹时以它为勾的初始值。
+- `groups[].legacy_hooks` 为 true 时，`workspace` 是早期整仓群自己的克隆，不是关联的文件夹：上面的勾要在 `client_link_workdir` 里多传 `legacy_hooks=true`，只改那个克隆里的钩子。
 - `sessions` 列出各群工作目录里登记过的 Claude Code 会话（SessionStart 钩子登记，SessionEnd 注销，每次发话更新 `last_active`；7 天没有发话的删掉），最近活动的在前：`id` 是会话的键（会话 ID 的摘要，ID 本身只留在本机的 `data/sessions/`），`short` 是 ID 的前 8 位，`started_at`、`source`（`startup`、`resume`、`clear`、`compact`、`fork`，或在钩子打开前就开着的会话为 null）、`title`（会话自定的标题或 null）、`group`、`tool`（`claude-code`）、`folder`。不绑进 `token`。
 - `clipboard` 是去处选 `clipboard` 时一次复制的内容，按仓库分：每项 `{repo, groups}` 是一个仓库（`owner/name`）和其中这次要转的群的键，默认群与同一仓库的其他群在一项里。多于一项时每项各复制一次（见 `handoff_confirm` 的 `repo`），对话框给每个仓库一个“复制”按钮：不同仓库的群成员不同，它们的信不放进同一个会话。
 - `token` 绑定这次的信件版本、来源、工作区和去处列表，交给 `handoff_confirm`。
@@ -1529,7 +1530,7 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
     "letters": [{"group": "example-org/team-chat", "filename": "YYYYMMDD-0900-接口.md", "source": "pending", "title": "接口"}],
     "groups": [{"group": "example-org/team-chat", "label": "讨论组", "workspace": "/work/team-chat",
                 "workspace_state": "linked", "reviewed_copy": "/opt/dot-bridge/data/groups/0a1b/repo/.bridge",
-                "running_hooks": true, "session_hooks": true}],
+                "running_hooks": true, "session_hooks": true, "legacy_hooks": false}],
     "targets": {
         "options": [
           {"id": "codex-cli", "label": "Codex CLI", "kind": "cli", "folder": "yes", "modes": ["new"], "logged_in": null},

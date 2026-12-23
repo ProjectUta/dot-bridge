@@ -1257,17 +1257,17 @@ const option = (id, label, kind, modes) => ({id, label, kind, folder: kind === "
 const view = {options: [option("claude-cli", "Claude Code CLI", "cli", ["new", "running"]),
                         option("codex-cli", "Codex CLI", "cli", ["new"]), option("file", "Just open the handoff folder", "file", ["folder"])],
   default: null, default_missing: null, default_missing_label: null, suggested: "codex-cli"};
-let hooks = false;
+let hooks = false, legacy = false;
 const linked = [], confirmed = [];
 const session = {id: "0123456789abcdef01234567", short: "c0ffee00", started_at: null, source: "resume", title: null,
                  last_active: null, group: "o/g", tool: "claude-code", folder: "/work/g"};
 const preview = () => ({ok: true, token: hooks ? "t2" : "t1", blocked: [], targets: copy(view), sessions: [session],
   letters: [{group: "o/g", filename: "2.md", source: "pending", title: "Title 2.md"}],
   groups: [{group: "o/g", label: "G", workspace: "/work/g", workspace_state: "linked", reviewed_copy: "/data/g/.bridge",
-            running_hooks: hooks, session_hooks: hooks}]});
+            running_hooks: hooks, session_hooks: hooks, legacy_hooks: legacy}]});
 const page = card({handoff_preview: preview,
-  client_link_workdir: (group, folder, confirmed, reminder, on) => {
-    linked.push([group, folder, confirmed, reminder, on]); hooks = on;
+  client_link_workdir: (group, folder, confirmed, reminder, on, ...more) => {
+    linked.push([group, folder, confirmed, reminder, on, ...more]); hooks = on;
     return {ok: true, group, workdir: folder, session_hooks: on, running_hooks: on}; },
   handoff_confirm: (...args) => { confirmed.push(args);
     return {ok: true, target: {id: "claude-cli", label: "Claude Code CLI"}, mode: "running", blocked: [], groups: ["o/g"],
@@ -1305,7 +1305,9 @@ run(async () => {
   assert.deepEqual(linked, [["o/g", "/work/g", true, null, true]]);
   assert.equal(confirm.disabled, false);
   assert.ok(running.querySelector(".handoff-hooks-row input").checked);   // the tick stays where it was
-  // Ticked off again: the reminder was off before, so both go off; then on again for the handoff.
+  // Ticked off again: the reminder was off before, so both go off; then on again for the handoff, now as an old group
+  // whose folder is its own clone: that is said with the tick, or it would be refused.
+  legacy = true;
   running.querySelector(".handoff-hooks-row input").checked = false;
   page.fire(running.querySelector(".handoff-hooks-row input"), "change");
   await page.settle();
@@ -1314,7 +1316,7 @@ run(async () => {
   page.fire(running.querySelector(".handoff-hooks-row input"), "change");
   await page.settle();
   assert.deepEqual(linked, [["o/g", "/work/g", true, null, true], ["o/g", "/work/g", true, false, false],
-                            ["o/g", "/work/g", true, null, true]]);
+                            ["o/g", "/work/g", true, null, true, true]]);
   const sessions = running.querySelector(".handoff-session-row select");
   assert.deepEqual(sessions.options.map(o => [o.value, text(o)]),
                    [["", "The next session to speak in this folder"], [session.id, "Session c0ffee00"]]);

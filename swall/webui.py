@@ -889,12 +889,14 @@ class Api(ClientApi):
             # hooks for running sessions; one taken out by hand, the tick is offered again). session_hooks: the letter
             # reminder's tick as the working folder card has it (hooks.view: the linked folder's reminder; with none
             # usable, whether linking one adds it), for the tick the folder row offers when linking, and which the
-            # running tick turns on as well where it is off.
+            # running tick turns on as well where it is off. legacy_hooks: the folder is an old whole-repository
+            # group's own clone, which is not linked: the ticks go with that said (client_link_workdir).
             on = folder is not None and hooks.takes_handoffs(root, folder)
             groups.append(dict(group=group, label=labels[group], workspace=None if folder is None else str(folder),
                                workspace_state=status, reviewed_copy=str(reviewed_copy(repo)), running_hooks=on,
                                session_hooks=hooks.view(root, repo, self._config, self._store.data,
-                                                        link=folder is None)))
+                                                        link=folder is None),
+                               legacy_hooks=folder is not None and hooks.legacy_hook_target(repo)))
         return letters, blocked, groups, self._target_view(fresh=True, settings=settings)
 
     @staticmethod

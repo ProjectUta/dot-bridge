@@ -495,7 +495,8 @@ class HandoffFlowTests(_Flow):
             with (self.subTest(view[1]), patch.object(handoff, "workspace_view", return_value=view),
                   patch("swall.hooks.wanted", return_value=True)):
                 group, = api.handoff_preview([{"group": GROUP, "filename": A, "blob": None}])["groups"]
-                self.assertEqual((group["workspace_state"], group["session_hooks"]), (view[1], tick))
+                self.assertEqual((group["workspace_state"], group["session_hooks"], group["legacy_hooks"]),
+                                 (view[1], tick, view[0] is not None))   # the ticks change that clone, linking nothing
 
     def test_preview_token_binds_the_letters_and_targets(self):
         self.queue(A)

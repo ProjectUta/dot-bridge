@@ -3713,7 +3713,7 @@
             running_hooks: Boolean(folder && groupObj.session_hooks !== false && groupObj.running_hooks === true),
             // The reminder's tick as the working folder card has it: with no folder, what linking adds (Claude
             // is the sample analysis backend).
-            session_hooks: Boolean(!folder || groupObj.session_hooks !== false) });
+            session_hooks: Boolean(!folder || groupObj.session_hooks !== false), legacy_hooks: false });
         }
       });
       var token = "mock-handoff-" + (++mockHandoffCounter);
