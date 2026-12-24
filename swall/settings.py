@@ -83,7 +83,10 @@ SCHEMA = {
     "tray_enabled": Key(bool, False),
     # None: never saved, the installer places the shortcut (install_snapshot.shortcut_choice).
     "desktop_shortcut": Key(bool, None),
-    "drawer_on_top": Key(bool, True),
+    # The sidebar's pin. On: it stays out at its edge and above other windows. Off: docked, it tucks itself away once
+    # the pointer has left it (swall.dock); floating, it is a window like any other. Never saved: webui._saved_pin.
+    "drawer_pinned": Key(bool, False),
+    "drawer_on_top": Key(bool, True, legacy=True),   # the pin of the versions that knew no tucking away
     # Whether the sidebar's "quiet for a while" fold of the group list is open (clientapi.group_order).
     "group_list_quiet_open": Key(bool, False),
     # Groups found on this device that the user does not want listed (swall.discovery): key, casefolded → key.
@@ -92,8 +95,6 @@ SCHEMA = {
     "drawer_bounds": Key(list, None),
     "drawer_docked": Key((dict, bool), None),
     "drawer_side": Key(str, None),
-    # Docked, whether the sidebar tucks itself away at its edge once the pointer has left it (swall.dock).
-    "drawer_auto_hide": Key(bool, True),
     "chat_bounds": Key(list, None),
     "chat_size": Key(list, None, legacy=True),
 }

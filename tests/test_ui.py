@@ -1155,8 +1155,7 @@ class ReviewTests(unittest.TestCase):
                     "client_scan_now", "client_open_group", "client_chat_target", "client_chat_focus", "client_open_review",
                     "client_mark_seen", "client_mark_shown", "client_mark_read", "client_compose_preview", "client_compose_send",
                     "drawer_data", "chat_data", "open_chat", "close_chat", "toggle_drawer", "star_topic",
-                    "client_window_drag", "client_window_moved", "client_drawer_on_top", "set_drawer_on_top",
-                    "client_drawer_auto_hide", "set_drawer_auto_hide",
+                    "client_window_drag", "client_window_moved", "client_drawer_pinned", "set_drawer_pinned",
                     "client_drawer_minimize", "client_drawer_close", "client_chat_minimize", "client_drawer_hold"}
 
         def start(worker, **options):
@@ -1184,7 +1183,7 @@ class ReviewTests(unittest.TestCase):
                     self.assertTrue(args[1].startswith("file:") and args[1].split("#")[0].endswith("/v2/" + name + ".html"))
                     self.assertTrue(kw["frameless"])
                     self.assertEqual(kw["transparent"], kw["vibrancy"])
-                    if name == "drawer":  # floating where it was left, on the display to the left
+                    if name == "drawer":  # floating where it was left, on the display to the left; on top as before
                         self.assertEqual((kw["x"], kw["y"], kw["width"], kw["height"]), (-900, 200, 320, 700))
                     else:  # beside it, in the size kept before positions were
                         self.assertEqual((kw["x"], kw["y"], kw["width"], kw["height"], kw["min_size"]),
@@ -1203,7 +1202,8 @@ class ReviewTests(unittest.TestCase):
                     methods = {f.__name__: getfullargspec(f).args for f in window.expose.call_args.args}
                     self.assertEqual(set(methods), expected)
                     self.assertEqual(methods["send"], ["key", "body", "reply_all", "mention"])
-            webui.backends.update_setting(self.store.data, "drawer_on_top", False)  # unpinned last time
+            self.assertIs(webui.backends.read_settings(self.store.data)["drawer_pinned"], True)   # it was so: kept
+            webui.backends.update_setting(self.store.data, "drawer_pinned", False)  # unpinned last time
             binding.create_window.side_effect = [MagicMock(), MagicMock()]
             binding.create_window.reset_mock()
             self.assertEqual(main.main(["ui"], config=self.config, store=self.store), 0)
@@ -2024,26 +2024,62 @@ function run(hash) {
 
     def test_pin_switches_the_open_sidebar_in_place_and_is_kept(self):
         from types import SimpleNamespace as NS
-        self.assertEqual(self.api.client_drawer_on_top(), {"ok": True, "on_top": True})   # on by default
-        self.assertEqual(self.api.set_drawer_on_top(False), {"ok": True, "on_top": False})  # no window yet
-        self.assertIs(webui.backends.read_settings(self.store.data)["drawer_on_top"], False)
-        self.assertEqual(self.api.client_drawer_on_top(), {"ok": True, "on_top": False})
+        api = self.api
+        self.assertEqual(api.client_drawer_pinned(), {"ok": True, "pinned": False})   # off by default
+        self.assertEqual(api.set_drawer_pinned(True), {"ok": True, "pinned": True})   # no window yet
+        self.assertIs(webui.backends.read_settings(self.store.data)["drawer_pinned"], True)
+        self.assertEqual(api.client_drawer_pinned(), {"ok": True, "pinned": True})
         for bad in ("false", 0, None):
-            self.assertFalse(self.api.set_drawer_on_top(bad)["ok"])
-        self.assertIs(webui.backends.read_settings(self.store.data)["drawer_on_top"], False)
-        form = Mock(TopMost=False)
+            self.assertFalse(api.set_drawer_pinned(bad)["ok"])
+        self.assertIs(webui.backends.read_settings(self.store.data)["drawer_pinned"], True)
+        form = Mock(TopMost=True)
         form.Invoke.side_effect = lambda action: action()
-        self.api._window, self.api._drawer_card = Mock(native=form), Mock()
-        with patch.object(sys, "platform", "win32"), patch.dict(sys.modules, {"System": NS(Action=lambda fn: fn)}):
-            self.assertTrue(self.api.set_drawer_on_top(True)["ok"])
-        self.assertIs(form.TopMost, True)  # on the form's UI thread, the window is not recreated
-        form.Invoke.assert_called_once()
-        card = self.api._drawer_card
+        api._window, api._drawer_card = Mock(native=form), Mock()
+        windows = [patch.object(sys, "platform", "win32"), patch.dict(sys.modules, {"System": NS(Action=lambda fn: fn)})]
+        with windows[0], windows[1]:
+            self.assertTrue(api.set_drawer_pinned(False)["ok"])   # floating: a window like any other
+            self.assertIs(form.TopMost, False)   # on the form's UI thread, the window is not recreated
+            form.Invoke.assert_called_once()
+            self.assertTrue(api.set_drawer_pinned(True)["ok"])
+            self.assertIs(form.TopMost, True)
+            api._drawer_dock = [0, 0, 1280, 800]
+            self.assertTrue(api.set_drawer_pinned(False)["ok"])
+            self.assertIs(form.TopMost, True)    # docked it stays above: what slides out at the edge must be seen
+        card = api._drawer_card
         with patch.object(sys, "platform", "darwin"):
-            self.assertTrue(self.api.set_drawer_on_top(False)["ok"])
-        card.queue.put.assert_called_once_with((card.motion.pin, (False,)))
-        self.assertIs(form.TopMost, True)
-        self.assertEqual(self.api.client_drawer_on_top(), {"ok": True, "on_top": False})
+            api._drawer_dock = None
+            self.assertTrue(api.set_drawer_pinned(True)["ok"])
+            card.queue.put.assert_called_once_with((card.motion.pin, (True,)))
+            self.assertTrue(api.set_drawer_pinned(False)["ok"])
+        self.assertEqual(card.queue.put.call_args.args, ((card.motion.pin, (False,)),))
+        self.assertEqual(api.client_drawer_pinned(), {"ok": True, "pinned": False})
+
+    def test_unpinned_the_sidebar_is_above_other_windows_only_while_it_is_docked(self):
+        api = self.api
+        displays = [((0, 0, 1280, 800), (0, 0, 1280, 752))]
+        docked, floating = [960, 0, 320, 752], [500, 100, 320, 600]
+        for pinned, levels in ((False, [False, True]), (True, [])):   # one change each way; none for a pinned one
+            with self.subTest(pinned=pinned):
+                api._drawer_pinned, api._drawer_side, api._drawer_inner = pinned, "right", None
+                api._drawer_rect, api._drawer_dock = docked, [0, 0, 1280, 800]
+                seen = []
+                with patch.object(webui, "_apply_on_top", side_effect=lambda a: seen.append(webui._drawer_on_top(a))):
+                    for rect in (docked, floating, [520, 90, 320, 600], docked, docked):
+                        webui._drawer_dropped(api, rect, Mock(), displays)
+                self.assertEqual(seen, levels)
+
+    def test_the_pin_never_saved_is_as_the_sidebar_was_before(self):
+        # Before the pin kept the sidebar out it only kept it above other windows (drawer_on_top, on by default).
+        docked = {"monitor": [0, 0, 1280, 800], "side": "right"}
+        for saved, pinned in (({}, False), ({"drawer_docked": docked}, False), ({"drawer_docked": True}, False),
+                              ({"drawer_docked": docked, "drawer_on_top": True}, False),
+                              ({"drawer_docked": False}, True), ({"drawer_docked": False, "drawer_on_top": False}, False),
+                              ({"drawer_docked": False, "drawer_pinned": False}, False),
+                              ({"drawer_docked": docked, "drawer_pinned": True}, True),
+                              ({"drawer_docked": False, "drawer_on_top": False, "drawer_pinned": True}, True),
+                              ({"drawer_docked": docked, "drawer_pinned": "yes"}, False)):
+            with self.subTest(saved=saved):
+                self.assertIs(webui._saved_pin(saved), pinned)
 
     @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
     def test_pin_button_shows_the_saved_state_and_reverts_a_failed_switch(self):
@@ -2071,17 +2107,17 @@ global.document = {getElementById: get, createElement: element, documentElement:
   querySelectorAll: () => []};
 global.window = {location: {protocol: "file:", search: "", hash: "#drawer"},
   addEventListener(name, fn) { this["on" + name] = fn; }};
-let onTop = false, fail = false;
+let pinned = false, fail = false;
 const calls = [];
 window.pywebview = {api: {
   client_handshake: () => ({ok: true, language: "ja"}),
-  client_drawer_on_top: () => ({ok: true, on_top: onTop}),
+  client_drawer_pinned: () => ({ok: true, pinned}),
   set_language: () => ({ok: true}),
-  set_drawer_on_top(value) {
+  set_drawer_pinned(value) {
     calls.push(value);
     if (fail) return {ok: false, error: "busy"};
-    onTop = value;
-    return {ok: true, on_top: value};
+    pinned = value;
+    return {ok: true, pinned: value};
   }
 }};
 require("./mock.js");
@@ -2094,9 +2130,9 @@ require("./drawer.js");
 (async () => {
   await tick();
   const pin = get("drawer-pin-btn");
-  assert.equal(pin.classes.has("is-pinned"), false);       // the saved state, not the page default
+  assert.equal(pin.classes.has("is-pinned"), false);
   assert.equal(pin.attrs["aria-checked"], "false");
-  assert.equal(pin.attrs["aria-label"], "サイドバーを最前面に固定");
+  assert.equal(pin.attrs["aria-label"], "サイドバーを固定");
   assert.match(pin.title, /^固定していません/);
   pin.onclick();
   assert.equal(pin.attrs["aria-checked"], "true");           // at once, before the answer
@@ -2112,7 +2148,7 @@ require("./drawer.js");
   assert.equal(pin.attrs["aria-checked"], "true");
   assert.equal(get("toast").textContent, "busy");
   const language = get("setting-language");                  // the settings panel's language switch
-  for (const [lang, label, title] of [["en", "Keep sidebar on top", /^Pinned: /], ["zh", "置顶侧边栏", /^已置顶：/]]) {
+  for (const [lang, label, title] of [["en", "Pin the sidebar", /^Pinned: /], ["zh", "钉住侧边栏", /^已钉住：/]]) {
     language.value = lang;
     language.onchange();
     await tick();
@@ -2283,7 +2319,7 @@ let fail = false;
 const calls = [];
 window.pywebview = {api: {
   client_handshake: () => ({ok: true, language: "ja"}),
-  client_drawer_on_top: () => ({ok: true, on_top: true}),
+  client_drawer_pinned: () => ({ok: true, pinned: true}),
   set_language: () => ({ok: true}),
   client_drawer_minimize() { calls.push("minimize"); return fail ? {ok: false, error: "busy"} : {ok: true, minimizing: true}; },
   client_drawer_close() { calls.push("close"); return fail ? {ok: false} : {ok: true, quit: false}; }
@@ -3682,7 +3718,7 @@ function load(platform, hash, search = "") {
                 self.assertEqual(card.motion.docked(), "right")
                 self.api._drawer_side = "left"     # it slides past the edge it is docked to
                 self.assertEqual(card.motion.docked(), "left")
-                self.api._drawer_auto_hide = False  # also where it does not tuck itself away
+                self.api._drawer_pinned = True     # also where it does not tuck itself away
                 self.assertEqual(card.motion.docked(), "left")
                 card.name = "chat"
                 webui._windows_surface(window, self.api, card)
@@ -4551,26 +4587,26 @@ function load(platform, hash, search = "") {
             return api._dock.phase
         return card, native, displays, leave
 
-    def test_auto_hide_is_a_switch_that_is_kept_and_applies_at_once(self):
+    def test_the_pin_keeps_a_docked_sidebar_out_at_once(self):
         api = self.api
-        self.assertEqual(api.client_drawer_auto_hide(), {"ok": True, "auto_hide": True})   # on by default
+        self.assertEqual(api.client_drawer_pinned(), {"ok": True, "pinned": False})   # off by default
         for bad in ("false", 0, None):
-            self.assertFalse(api.set_drawer_auto_hide(bad)["ok"])
-        self.assertNotIn("drawer_auto_hide", webui.backends.read_settings(self.store.data))
+            self.assertFalse(api.set_drawer_pinned(bad)["ok"])
+        self.assertNotIn("drawer_pinned", webui.backends.read_settings(self.store.data))
         for side in ("right", "left"):
             with self.subTest(side=side):
-                self.assertTrue(api.set_drawer_auto_hide(True)["ok"])
+                self.assertTrue(api.set_drawer_pinned(False)["ok"])
                 card, native, displays, leave = self._docked_at(side)
-                self.assertEqual(leave(10.), "collapsing")          # on: as before there was a switch
+                self.assertEqual(leave(10.), "collapsing")          # not pinned
                 card.visible = False
                 with patch.object(webui, "_monitors", return_value=displays):
                     webui._dock_step(api, 12.)
                 self.assertEqual((api._dock.phase, len(native.tabs)), ("collapsed", 1))
                 card.request.reset_mock()
-                # Off while it is tucked away: it comes out, without the keyboard, and stays.
-                self.assertEqual(api.set_drawer_auto_hide(False), {"ok": True, "auto_hide": False})
-                self.assertIs(webui.backends.read_settings(self.store.data)["drawer_auto_hide"], False)
-                self.assertEqual(api.client_drawer_auto_hide(), {"ok": True, "auto_hide": False})
+                # Pinned while it is tucked away: it comes out, without the keyboard, and stays.
+                self.assertEqual(api.set_drawer_pinned(True), {"ok": True, "pinned": True})
+                self.assertIs(webui.backends.read_settings(self.store.data)["drawer_pinned"], True)
+                self.assertEqual(api.client_drawer_pinned(), {"ok": True, "pinned": True})
                 card.request.assert_called_once_with(True, started_ms=None)
                 self.assertEqual((native.tabs[-1], api._drawer_quiet, api._dock.phase), (None, True, "expanding"))
                 card.visible = True
@@ -4579,8 +4615,8 @@ function load(platform, hash, search = "") {
                 self.assertEqual(webui._dock_step(api, 16.), webui._DOCK_IDLE)   # the pointer is not looked at
                 self.assertEqual(webui._docked_side(api), side)     # it still opens and closes past its edge
                 card.request.assert_called_once()
-                # On again, docked: it waits for the pointer to come onto it and leave, then it goes.
-                self.assertEqual(api.set_drawer_auto_hide(True), {"ok": True, "auto_hide": True})
+                # Unpinned again, docked: it waits for the pointer to come onto it and leave, then it goes.
+                self.assertEqual(api.set_drawer_pinned(False), {"ok": True, "pinned": False})
                 native.samples = [(False, False, False)] * 9
                 with patch.object(webui, "_monitors", return_value=displays):
                     for step in range(9):
@@ -4589,27 +4625,27 @@ function load(platform, hash, search = "") {
                 self.assertEqual(leave(30.), "collapsing")
                 # Set to what it is: a sidebar tucked away stays so.
                 card.request.reset_mock()
-                self.assertTrue(api.set_drawer_auto_hide(True)["ok"])
+                self.assertTrue(api.set_drawer_pinned(False)["ok"])
                 self.assertEqual(api._dock.phase, "collapsing")
                 card.request.assert_not_called()
 
-    def test_auto_hide_that_cannot_be_saved_stays_as_it_was(self):
+    def test_a_pin_that_cannot_be_saved_stays_as_it_was(self):
         _, _, _, leave = self._docked_at("right")
         with patch.object(webui.backends, "update_setting", side_effect=OSError("disk")):
-            self.assertFalse(self.api.set_drawer_auto_hide(False)["ok"])
-        self.assertEqual(self.api.client_drawer_auto_hide(), {"ok": True, "auto_hide": True})
+            self.assertFalse(self.api.set_drawer_pinned(True)["ok"])
+        self.assertEqual(self.api.client_drawer_pinned(), {"ok": True, "pinned": False})
         self.assertEqual(leave(10.), "collapsing")
 
-    def test_with_auto_hide_off_the_tray_and_the_shortcuts_close_a_docked_sidebar_as_a_floating_one(self):
+    def test_pinned_the_tray_and_the_shortcuts_close_a_docked_sidebar_as_a_floating_one(self):
         api = self.api
         toggles = {"tray": lambda: webui._toggle_requested(api, None),
                    "hotkey": lambda: webui._toggle_requested(api, None, hotkey=True),
                    "page": api.toggle_drawer}
-        for on, after in ((True, (True, True, "collapsing")), (False, (False, False, "closed"))):
+        for pinned, after in ((False, (True, True, "collapsing")), (True, (False, False, "closed"))):
             for name, toggle in toggles.items():
-                with self.subTest(auto_hide=on, toggle=name), patch.object(webui, "_drawer_buried", return_value=False), \
+                with self.subTest(pinned=pinned, toggle=name), patch.object(webui, "_drawer_buried", return_value=False), \
                         patch.object(webui, "_drawer_elsewhere", return_value=False):
-                    self.assertTrue(api.set_drawer_auto_hide(on)["ok"])
+                    self.assertTrue(api.set_drawer_pinned(pinned)["ok"])
                     self._docked_at("left")
                     self.assertTrue(toggle()["ok"])
                     self.assertEqual((api._drawer_open, api._chat_open, api._dock.phase), after)
@@ -4618,11 +4654,11 @@ function load(platform, hash, search = "") {
                     self.assertTrue(api._drawer_open)
                     self.assertNotIn(api._dock.phase, ("closed", "collapsing"))
 
-    def test_no_drag_changes_auto_hide(self):
+    def test_no_drag_changes_the_pin(self):
         # The place where it is let go decides the side it docks to, however far it was dragged out, and nothing else.
         api = self.api
         start = {"right": [960, 0, 320, 752], "left": [0, 0, 320, 752]}
-        for on, after in ((True, "collapsing"), (False, "shown")):
+        for pinned, after in ((False, "collapsing"), (True, "shown")):
             for side, home in start.items():
                 other = start["left" if side == "right" else "right"]
                 out = 1 if side == "right" else -1
@@ -4631,8 +4667,8 @@ function load(platform, hash, search = "") {
                         "far out": [[home[0] + out * 200, 0, 320, 752]],
                         "away and back": [[500, 100, 320, 600], home], "other side and back": [other, home]}
                 for name, places in ends.items():
-                    with self.subTest(auto_hide=on, side=side, drag=name):
-                        self.assertTrue(api.set_drawer_auto_hide(on)["ok"])
+                    with self.subTest(pinned=pinned, side=side, drag=name):
+                        self.assertTrue(api.set_drawer_pinned(pinned)["ok"])
                         card, _, displays, leave = self._docked_at(side)
                         form = self._Form()
                         with patch.object(webui, "_form_rect", side_effect=lambda form: list(form.rect)), \
@@ -4644,38 +4680,40 @@ function load(platform, hash, search = "") {
                                 form.drag(place)
                         self.assertEqual((api._drawer_dock, api._drawer_side, api._drawer_rect),
                                          ([0, 0, 1280, 800], side, home))
-                        self.assertIs(webui.backends.read_settings(self.store.data)["drawer_auto_hide"], on)
+                        self.assertIs(webui.backends.read_settings(self.store.data)["drawer_pinned"], pinned)
                         self.assertEqual(leave(10.), after)
 
-    def test_a_start_takes_the_saved_auto_hide_on_both_sides(self):
-        # drawer_auto_hide may also have been written by the versions that set it with each drag: it counts as it is.
+    def test_a_start_takes_the_saved_pin_on_both_sides(self):
         import json
         from unittest.mock import MagicMock
         displays = [((0, 0, 1280, 800), (0, 0, 1280, 752))]
         for side in ("right", "left"):
-            for saved, after in (({}, "collapsing"), ({"drawer_auto_hide": True}, "collapsing"),
-                                 ({"drawer_auto_hide": False}, "shown"), ({"drawer_auto_hide": "off"}, "collapsing")):
+            for saved, after in (({}, "collapsing"), ({"drawer_pinned": False}, "collapsing"),
+                                 ({"drawer_pinned": True}, "shown"), ({"drawer_on_top": True}, "collapsing")):
                 with self.subTest(side=side, saved=saved):
                     settings = {"drawer_docked": {"monitor": [0, 0, 1280, 800], "side": side}, **saved}
                     (self.store.data / "settings.json").write_text(json.dumps(settings), "utf-8")
-                    self.api._drawer_auto_hide = after == "shown"      # what must not be left from before
+                    self.api._drawer_pinned = after != "shown"      # what must not be left from before
                     binding = Mock(screens=[])
                     binding.create_window.side_effect = [MagicMock(), MagicMock()]
                     with FileLock(self.store.data / "ui.lock", None) as lock, patch.object(sys, "platform", "linux"), \
                             patch.object(webui, "_monitors", return_value=displays):
                         webui._start_shell(binding, self.api, lock.token, None, None)
+                    self.assertIs(webui.backends.read_settings(self.store.data)["drawer_pinned"], after == "shown")
+                    self.assertEqual([kw["on_top"] for _, kw in binding.create_window.call_args_list], [True, False])
                     self.assertEqual((self.api._drawer_dock, self.api._drawer_side), ([0, 0, 1280, 800], side))
                     self.assertEqual(self._docked_at(side)[3](10.), after)
 
-    def test_a_display_that_comes_and_goes_leaves_auto_hide_as_it_is(self):
+    def test_a_display_that_comes_and_goes_leaves_the_pin_as_it_is(self):
         from types import SimpleNamespace as NS
         api = self.api
         beside = {"right": ((1280, 0, 2560, 1024), (1280, 0, 2560, 976)),
                   "left": ((-1920, 0, 0, 1080), (-1920, 0, 0, 1040))}
-        for on, after in ((True, "collapsing"), (False, "shown")):
+        for pinned, after in ((False, "collapsing"), (True, "shown")):
             for side, display in beside.items():
-                with self.subTest(auto_hide=on, side=side):
-                    self.assertTrue(api.set_drawer_auto_hide(on)["ok"])
+                with self.subTest(pinned=pinned, side=side):
+                    api._window = None
+                    self.assertTrue(api.set_drawer_pinned(pinned)["ok"])
                     card, _, displays, leave = self._docked_at(side)
                     api._window = Mock()
                     api._window.native.WindowState = "Normal"
@@ -4686,9 +4724,21 @@ function load(platform, hash, search = "") {
                         displays.append(display)
                         webui._redock(api)
                         self.assertEqual((api._drawer_dock, api._drawer_inner), (None, [0, 0, 1280, 800]))
+                        level = lambda: api._window.native.TopMost
+                        if not pinned:
+                            self.assertIs(level(), False)                   # and below other windows, as one that floats
                         self.assertEqual(leave(10.), "shown")               # floating beside it
                         displays.remove(display)
                         webui._redock(api)
+                        if not pinned:
+                            self.assertIs(level(), True)
+                        # Closed while the display comes and goes: the next show finds it out.
+                        window = Mock()
+                        for there, on_top in (([display], False), ([], True)):
+                            webui._fit_drawer(api, window, [*displays, *there])
+                            self.assertIs(api._drawer_dock is None, bool(there))
+                            if not pinned:
+                                self.assertIs(level(), on_top)
                     self.assertEqual((api._drawer_dock, api._drawer_side), ([0, 0, 1280, 800], side))
                     self.assertEqual(leave(20.), after)
 

@@ -18,7 +18,7 @@
   // What the preview takes for a setting that is not saved: the defaults of swall/settings.py (tests.test_settings
   // checks they are the same, and the two lists above too).
   var SETTING_DEFAULTS = {"theme": "system", "reminder_mode": "normal", "hotkey": "Alt+Z", "tray_enabled": false,
-                          "close_action": null, "drawer_on_top": true, "drawer_auto_hide": true};
+                          "close_action": null, "drawer_pinned": false};
   var MOD_ORDER = ["Ctrl", "Alt", "Shift"];
   var MOD_ALIASES = {
     ctrl: "Ctrl",
@@ -843,8 +843,7 @@
       })(),
       tray_enabled: Boolean(readStorage(TRAY_KEY, SETTING_DEFAULTS.tray_enabled)),
       close_action: readStorage(CLOSE_KEY, SETTING_DEFAULTS.close_action),
-      drawer_on_top: SETTING_DEFAULTS.drawer_on_top,
-      drawer_auto_hide: SETTING_DEFAULTS.drawer_auto_hide,
+      drawer_pinned: SETTING_DEFAULTS.drawer_pinned,
       drawer_open: true,
       chat_open: getQueryParam("chat_open") !== "0",
       // syncMockCounts() (second half of this file) writes the status line before every fetch.
@@ -3900,28 +3899,13 @@
       return Promise.resolve({ ok: true });
     },
 
-    // The sidebar's pin: whether it stays above other windows (on unless switched off).
-    drawerOnTop: function () {
+    // The sidebar's pin. On: it stays out, above other windows. Off: docked, it tucks itself away at the edge once
+    // the pointer has left it.
+    drawerPinned: function () {
       if (isPywebviewPresent()) {
-        return callApi("client_drawer_on_top", []);
+        return callApi("client_drawer_pinned", []);
       }
-      return Promise.resolve({ ok: true, on_top: mockState.drawer_on_top !== false });
-    },
-
-    // Whether a docked sidebar tucks itself away at the edge once the pointer has left it (on unless switched off).
-    drawerAutoHide: function () {
-      if (isPywebviewPresent()) {
-        return callApi("client_drawer_auto_hide", []);
-      }
-      return Promise.resolve({ ok: true, auto_hide: mockState.drawer_auto_hide });
-    },
-
-    setDrawerAutoHide: function (autoHide) {
-      if (isPywebviewPresent()) {
-        return callApi("set_drawer_auto_hide", [autoHide]);
-      }
-      mockState.drawer_auto_hide = autoHide;
-      return Promise.resolve({ ok: true, auto_hide: autoHide });
+      return Promise.resolve({ ok: true, pinned: mockState.drawer_pinned });
     },
 
     // What keeps a docked sidebar out while the pointer is away, all of it (reasons) for the page loaded at
@@ -3942,13 +3926,12 @@
       return Promise.resolve({ ok: true, current: true });
     },
 
-    setDrawerOnTop: function (onTop) {
-      var flag = onTop === true;
+    setDrawerPinned: function (pinned) {
       if (isPywebviewPresent()) {
-        return callApi("set_drawer_on_top", [flag]);
+        return callApi("set_drawer_pinned", [pinned]);
       }
-      mockState.drawer_on_top = flag;
-      return Promise.resolve({ ok: true, on_top: flag });
+      mockState.drawer_pinned = pinned;
+      return Promise.resolve({ ok: true, pinned: pinned });
     },
 
     // The sidebar's window buttons: minimize only the sidebar; close it. Closing puts both windows away in the tray
