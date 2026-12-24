@@ -7,8 +7,8 @@ in one signed file of its own (live_wire), replaced as a whole whenever somethin
   [[who, at, text], …]}. said is what the user and the AI said in it, the last of it, and nothing else: no commands, no
   files, nothing they gave back; tokens and keys are masked, and so is where the folder is on this computer. A group's
   setting on a computer (share) leaves said out.
-- ask: what Claude Code asks there and waits for (session_ask): {"id", "group", "session", "tool", "at", "text", "cut",
-  "questions"}.
+- ask: what Claude Code asks there and waits for (session_ask): {"id", "group", "session", "tool", "at", "until" ("": as
+  long as it takes), "text", "cut", "questions"}.
 - reply: the user's answer to the ask of another computer: {"ask", "of": the ask's digest, "to", "do", "text",
   "answers"}. It counts for that one ask, as it was shown (of), and only from a computer on the signed list.
 
@@ -171,8 +171,8 @@ def shown_ask(row, gid):
                           *(f"{key}: {value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)}"
                             for key, value in rest.items())])
     text, cut = _clean(text, ASK_TEXT)
-    return dict(id=row["id"], group=gid, session=row["session"], tool=tool[:120], at=_iso(row["at"]), text=text,
-                cut=cut, questions=questions[:8])
+    return dict(id=row["id"], group=gid, session=row["session"], tool=tool[:120], at=_iso(row["at"]),
+                until=_iso(row["until"]) if row.get("until") else "", text=text, cut=cut, questions=questions[:8])
 
 
 def _iso(at):
@@ -195,13 +195,15 @@ def _rows(value, limit):
 
 def _check_ask(ask, gids):
     p.require(isinstance(ask, dict)
-              and set(ask) == {"id", "group", "session", "tool", "at", "text", "cut", "questions"})
+              and set(ask) == {"id", "group", "session", "tool", "at", "until", "text", "cut", "questions"})
     for key, pattern in (("id", p.ID), ("group", p.ID), ("session", session_inbox.SESSION)):
         p.require(isinstance(ask[key], str) and pattern.fullmatch(ask[key]))
     p.require(ask["group"] in gids and type(ask["cut"]) is int)
     _text(ask["tool"], 120)
     _text(ask["text"], ASK_TEXT)
     p.timestamp(ask["at"])
+    if ask["until"] != "":
+        p.timestamp(ask["until"])
     for question in _rows(ask["questions"], 8):
         p.require(set(question) == {"question", "header", "multi", "options"} and type(question["multi"]) is bool)
         _text(question["question"], TEXT)

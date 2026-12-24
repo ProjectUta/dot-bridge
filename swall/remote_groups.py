@@ -25,7 +25,7 @@ import time
 from pathlib import Path
 
 from . import (device_protocol as p, device_repo as remote, handoff, hooks, i18n, locations, outbox, send as letters,
-               session_inbox)
+               session_ask, session_inbox)
 from .state import write_text_atomic
 
 TOP = ".remote"
@@ -969,6 +969,8 @@ def _open(config, store, item, binding):
     target, extra = _target(config, store, binding)
     if target is None:
         return dict(state="failed", code="no_ai")
-    result = handoff.open_handoff(dict(kind="devices"), note(store, item), target, config=config, data=store.data,
-                                  workspace=folder, available=[target], arguments=extra, env=NO_TIME_LIMIT)
+    path = note(store, item)
+    result = handoff.open_handoff(dict(kind="devices"), path, target, config=config, data=store.data, workspace=folder,
+                                  available=[target], arguments=extra,
+                                  env=NO_TIME_LIMIT | {session_ask.OPENED: path.name})
     return dict(state="started") if result["outcome"] == "started" else dict(state="failed", code="open_failed")

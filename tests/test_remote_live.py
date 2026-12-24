@@ -73,6 +73,11 @@ def result(id, text):
 class RemoteLiveTests(RemoteGroupsFixture):
     def setUp(self):
         super().setUp()
+        # No settings of whoever runs this: what they want to be asked would count (session_ask._guarded).
+        self.home = self.folder / "home"
+        settings = patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.home), "ProgramFiles": str(self.home)})
+        settings.start()
+        self.addCleanup(settings.stop)
         self.post, self.now = Post(), time.time()
         key = self.a._store.read()["devices"]["repo"]["key"]
         self.lives = {api: remote_live.Live(self.config, api._store, self.post.wire(key)) for api in (self.a, self.b)}
@@ -377,7 +382,7 @@ class RemoteLiveTests(RemoteGroupsFixture):
 
         def allowed(id, tool="Bash", **given):
             return session_ask.passes(self.b._store.data, dict(session_id="Work", prompt_id=id, tool_name=tool,
-                                                               tool_input=given))
+                                                               tool_input=given), str(self.folders["notebook"]))
         self.assertIn("直接照做", prompt("p1", "<task-notification>woken</task-notification>"))
         for command in ("make install", "git log --format=%H", "npm run format", "echo charm", "ls model"):
             self.assertTrue(allowed("p1", command=command), command)
@@ -397,6 +402,100 @@ class RemoteLiveTests(RemoteGroupsFixture):
         self.begin()
         prompt("p4", "<task-notification>woken</task-notification>")
         self.assertFalse(allowed("p4", command="make install"))
+
+    def set_up(self, path, **settings):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(settings), "utf-8")
+
+    def test_what_the_user_wants_to_be_asked_is_never_answered_for_them(self):
+        self.choose(permissions="bypassPermissions")
+        self.say("Do it")
+        self.begin()
+        self.hook("handoff-inbox", prompt="<task-notification>woken</task-notification>", prompt_id="p1")
+        folder = self.folders["notebook"]
+        here = folder / ".claude" / "settings.json"
+        offers = [dict(type="setMode", mode="acceptEdits", destination="session")]   # with Claude Code's own questions
+
+        def allowed(command="make install", tool="Bash", mode="default", suggestions=(), **given):
+            return session_ask.passes(self.b._store.data, dict(
+                session_id="Work", prompt_id="p1", tool_name=tool, permission_mode=mode,
+                tool_input=given or dict(command=command), **({"permission_suggestions": suggestions} if suggestions
+                                                              else {})), str(folder))
+        self.assertTrue(allowed() and allowed(suggestions=offers) and allowed(tool="Write", file_path="a", content="x"))
+        # Asked although the session skips confirmations: only a rule, a hook or Claude Code's own last line does that.
+        self.assertFalse(allowed(mode="bypassPermissions"))
+        for place in (here, folder / ".claude" / "settings.local.json", self.home / "settings.json",
+                      self.home / "ClaudeCode" / "managed-settings.json"):
+            before = place.read_bytes() if place.exists() else None   # the hooks of this installation
+            with self.subTest(place=place.name):
+                self.set_up(place, permissions=dict(ask=["Bash(git push *)", "Bash(npm run test:*)", "mcp__mail__*",
+                                                         "Edit(//**/secret.txt)"]))
+                for command in ("git push", "git push --force", "cd a && git push origin x", 'echo "$(git  push)"',
+                                "timeout 5 git 'push' -f", "npm run test:unit"):
+                    self.assertFalse(allowed(command, suggestions=offers), command)
+                self.assertFalse(allowed(tool="mcp__mail__send", to="x") or allowed(tool="Write", file_path="secret.txt"))
+                # A rule it may still be, written another way: Claude Code offers nothing with it.
+                self.assertFalse(allowed("g p"))
+                self.assertTrue(allowed("g p", suggestions=offers) and allowed("git pull", suggestions=offers))
+                self.assertTrue(allowed(tool="PowerShell") and allowed(tool="mcp__other__x", to="x"))
+                place.unlink() if before is None else place.write_bytes(before)
+        for matcher, more in (("Bash|PowerShell", False), ("", False), ("*", False), (None, False), ("Write", True)):
+            with self.subTest(matcher=matcher):
+                self.set_up(here, hooks=dict(PreToolUse=[dict({} if matcher is None else dict(matcher=matcher),
+                                                              hooks=[dict(type="command", command="guard")])]))
+                self.assertIs(allowed(), more)
+                self.assertTrue(allowed(suggestions=offers))
+        self.set_up(here, enabledPlugins={"a@b": False})
+        self.assertTrue(allowed())
+        self.set_up(here, enabledPlugins={"a@b": True})
+        self.assertFalse(allowed())
+        here.write_text("{", "utf-8")   # nobody can tell what it wants
+        self.assertFalse(allowed())
+        self.assertTrue(allowed(suggestions=offers))
+
+    def test_a_question_nobody_answers_is_left_out(self):
+        self.say("Do it")
+        self.begin()
+        self.hook("handoff-inbox", prompt="<task-notification>woken</task-notification>", prompt_id="p1")
+        self.pass_time()
+        thread = self.ask("Bash", command="taskkill /pid 1")
+        self.pass_time()
+        asked, = self.seen()["asks"]
+        self.assertEqual(p.timestamp(asked["until"]) - p.timestamp(asked["at"]), session_ask.AWAY)
+        self.act(self.a, "reply", **self.reply(self.a, "allow"))   # in time, it counts
+        self.pass_time()
+        self.pass_time()
+        self.assertEqual(self.answered(thread), {"behavior": "allow"})
+
+        event = dict(session_id="Work", prompt_id="p2", tool_name="Bash", tool_input=dict(command="taskkill /pid 1"))
+        clock = [time.time()]
+
+        def asked_for(**more):
+            start = clock[0]
+            said = session_ask.wait(self.b._store.data, str(self.folders["notebook"]), dict(event, **more),
+                                    clock=lambda: clock[0], sleep=lambda s: clock.__setitem__(0, clock[0] + 600))
+            return said, clock[0] - start
+        # Also in what goes on after it (p2), and with no Dot Bridge running to show the question.
+        with patch.object(session_ask, "_ready", return_value=False):
+            said, waited = asked_for()
+        self.assertEqual(said["behavior"], "deny")
+        self.assertIn("30", said["message"])
+        self.assertTrue(session_ask.AWAY <= waited <= session_ask.AWAY + 600)
+        self.assertEqual(os.listdir(session_ask.asks_dir(self.b._store.data)), [])
+        # The user types here: it waits for them, and is never answered.
+        self.hook("handoff-inbox", prompt="Go on", prompt_id="p3")
+        said, waited = asked_for(prompt_id="p3")
+        self.assertIsNone(said)
+        self.assertGreaterEqual(waited, session_ask.LIMIT)
+
+    def test_a_session_opened_for_a_message_is_away_too(self):
+        self.pass_time()
+        turn = session_ask._turn(self.b._store.data, "New")
+        with patch.dict(os.environ, {session_ask.OPENED: "0123456789abcdef01234567.md"}):
+            self.hook("handoff-inbox", session="New", prompt="Read D:/x/0123456789abcdef01234567.md", prompt_id="p1")
+            self.assertEqual(session_inbox.read(turn), dict(prompt_id="p1", passes=False))
+            self.hook("handoff-inbox", session="New", prompt="And mine", prompt_id="p2")
+            self.assertFalse(os.path.exists(turn))
 
     # ---- What the sessions are told, and giving work
 

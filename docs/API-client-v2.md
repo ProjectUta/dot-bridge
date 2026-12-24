@@ -2370,10 +2370,10 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 
 - `messages`：群组里的全部消息，别的电脑之间的也在内。`delivery` 为 pending、failed 或 published。`answers` 是所答消息的 ID，只有结果才有。`by` 只有 AI 写的消息才有，`id` 是它的会话。`to` 是目标列表，空列表是留言。每个目标的 `id` 是设备 ID，或 `<设备 ID>/<会话 ID>`；`state` 来自收件电脑签名的回执，没有回执时为 null：`queued`（会话在忙，一直等它）、`closed`（指名的会话关着，再打开时送到）、`started`（已开新会话）、`taken`（开着的会话已领走）、`withdrawn`（用户撤回了）、`unsure`（可能已经开始，不会重试）或 `failed`，失败时 `code` 为 `no_ai`、`no_folder`、`open_failed` 或 `left`。前两种之后会被别的状态换掉。`order` 是用户对它的吩咐（`withdraw` 或 `open`），`run` 是本机收到后的处理进度，没有时为 null。
 - `sessions`：各台电脑在群组文件夹里开着的会话。`target` 可直接用作 `send` 的目标，`state` 为 `busy`、`idle`、`asking`（在等用户回答）或 `away`（那台电脑十分钟没有消息了），`said` 是最近说的话，每条是 `[user 或 ai, 时刻, 文字]`。
-- `asks`：等用户回答的问题。`text` 是要运行的命令、要写的内容或计划全文，令牌和密钥已遮住，`cut` 是没显示的字数。`questions` 只有 AI 的选择题才有。`answered` 是本机已送出、对方还没收到的回答。
+- `asks`：等用户回答的问题。`text` 是要运行的命令、要写的内容或计划全文，令牌和密钥已遮住，`cut` 是没显示的字数。`until` 是没人回答就跳过那一步的时刻，空字符串表示一直等。`questions` 只有 AI 的选择题才有。`answered` 是本机已送出、对方还没收到的回答。
 
 ```json
-{"args":["<群组 ID>"],"result":{"ok":true,"messages":[{"id":"<消息 ID>","group":"<群组 ID>","from":"<本机 ID>","at":"2026-01-02T12:05:00Z","seq":7,"ai":0,"body":"列出交付清单","from_name":"Desk","mine":true,"delivery":"published","to":[{"id":"<对端 ID>","device":"<对端 ID>","session":"","name":"Notebook","state":"started","code":"","order":null,"run":null}]}],"sessions":[{"id":"0123456789abcdef01234567","target":"<对端 ID>/0123456789abcdef01234567","device":"<对端 ID>","name":"Notebook","local":false,"title":"整理素材","state":"asking","at":"2026-01-02T12:05:20Z","said":[["ai","2026-01-02T12:05:20Z","先看素材文件夹。"]]}],"asks":[{"id":"<问题 ID>","group":"<群组 ID>","session":"0123456789abcdef01234567","tool":"Bash","at":"2026-01-02T12:05:30Z","text":"npm install","cut":0,"questions":[],"device":"<对端 ID>","name":"Notebook","local":false,"title":"整理素材","of":"<问题摘要>","answered":null}]}}
+{"args":["<群组 ID>"],"result":{"ok":true,"messages":[{"id":"<消息 ID>","group":"<群组 ID>","from":"<本机 ID>","at":"2026-01-02T12:05:00Z","seq":7,"ai":0,"body":"列出交付清单","from_name":"Desk","mine":true,"delivery":"published","to":[{"id":"<对端 ID>","device":"<对端 ID>","session":"","name":"Notebook","state":"started","code":"","order":null,"run":null}]}],"sessions":[{"id":"0123456789abcdef01234567","target":"<对端 ID>/0123456789abcdef01234567","device":"<对端 ID>","name":"Notebook","local":false,"title":"整理素材","state":"asking","at":"2026-01-02T12:05:20Z","said":[["ai","2026-01-02T12:05:20Z","先看素材文件夹。"]]}],"asks":[{"id":"<问题 ID>","group":"<群组 ID>","session":"0123456789abcdef01234567","tool":"Bash","at":"2026-01-02T12:05:30Z","until":"2026-01-02T12:35:30Z","text":"npm install","cut":0,"questions":[],"device":"<对端 ID>","name":"Notebook","local":false,"title":"整理素材","of":"<问题摘要>","answered":null}]}}
 ```
 
 #### `client_remote_sessions(group)`
@@ -2386,7 +2386,7 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 
 #### `client_remote_change(action, values)`
 
-对应 `remoteChange(action, values)`。`values` 的字段必须正好是下表所列。`permissions` 为空字符串时照平时的设置，另可为 `acceptEdits`、`auto`、`bypassPermissions`。`bypassPermissions` 也管交给已开着的会话的那一回合，但常见的删除命令、AI 的选择题和计划仍会问用户。
+对应 `remoteChange(action, values)`。`values` 的字段必须正好是下表所列。`permissions` 为空字符串时照平时的设置，另可为 `acceptEdits`、`auto`、`bypassPermissions`。`bypassPermissions` 也管交给已开着的会话的那一回合，但常见的删除命令、AI 的选择题和计划，以及用户自己的询问规则或钩子要问的，仍会问用户。
 
 | action | values | 作用 |
 | --- | --- | --- |

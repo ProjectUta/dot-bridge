@@ -836,8 +836,8 @@ def queue_for_session(store, folder, note, *, session=None, lang="zh", origin="c
     user just handed off, "auto", letters that went on their own and are not marked as read (swall.autohandoff),
     "device", a message from another device of theirs, or, of a remote group (remote_groups), to be done without asking,
     "remote", one of the user's, "remote_ai", work another AI session gives, "remote_result", what came of work this
-    session gave. passes: the turn it wakes the session for is allowed everything (session_ask.begin_turn). Returns the
-    delivery's name (records keep it)."""
+    session gave. passes: the turn it wakes the session for, of a remote group's, is allowed everything
+    (session_ask.begin_turn). Returns the delivery's name (records keep it)."""
     one, many, wake = TOLD[origin]
     line = t(one if count == 1 else many, lang, path=Path(note), n=count)
     try:
@@ -845,7 +845,7 @@ def queue_for_session(store, folder, note, *, session=None, lang="zh", origin="c
     except (OSError, ValueError):
         inside = None
     return session_inbox.deliver(store.data, folder, line, session=session, note=str(note), note_in_data=inside,
-                                 wake=t(wake, lang), **({"passes": True} if passes else {}))
+                                 wake=t(wake, lang), **({"passes": passes} if origin.startswith("remote") else {}))
 
 
 def push_to_session(store, folder, note, *, session=None, lang="zh", origin="clicked", count=1, passes=False):

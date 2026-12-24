@@ -68,6 +68,11 @@ MESSAGES = {
         'The user refused this step from another computer of their own, and said: {text}',
         'ユーザーが自分の別の PC からこの操作を拒否し、次のように言いました：{text}',
     ),
+    "remote_ask_skipped": (
+        '用户 {minutes} 分钟内没有回答，这一步先不做，也不要换别的办法做成同一件事。不靠它的部分接着做完，最后写明哪一步没做、为什么，用户看到后会决定。',
+        'The user did not answer within {minutes} minutes. Leave this step for now, and do not reach the same end in another way. Go on with everything that does not need it, and say at the end which step was left and why, so that the user can decide.',
+        '{minutes} 分以内にユーザーの回答がありませんでした。この操作は今は行わず、別の方法で同じことをしないでください。これに依存しない作業は最後まで進め、どの操作をなぜ行わなかったかを最後に書いてください。ユーザーがそれを見て決めます。',
+    ),
     "remote_brief_group": (
         '[Dot Bridge] 这个文件夹在用户的远程群组 {group} 里，群组里还有用户自己的电脑：{names}。',
         '[Dot Bridge] This folder is in the user\'s remote group {group}, with other computers of their own: {names}.',

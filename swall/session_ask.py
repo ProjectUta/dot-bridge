@@ -8,7 +8,12 @@ computer itself, so it looks for that in the session's own transcript (Transcrip
 
 A message of the user's to a remote group may be allowed everything ("bypassPermissions", the group's setting): in a
 session that was open already, that holds for the turn the message woke it for (begin_turn), and no other. What Claude
-Code asks even in that mode is asked here too: a choice, a plan, deleting."""
+Code asks even in that mode is asked here too: a choice, a plan, deleting, and whatever a rule or a hook of the user's
+own wants to be asked (_guarded).
+
+Nobody may be there to answer what a message to the group brought about, so such a question waits AWAY seconds, and the
+AI is then told to leave that step and go on. Nothing is ever allowed because time has passed."""
+import fnmatch
 import json
 import os
 import re
@@ -17,6 +22,8 @@ import time
 from . import session_inbox
 
 LIMIT = 86000        # seconds a question waits; the hook's own timeout (install_snapshot.ASK_SECONDS) is a little more
+AWAY = 1800          # and one that a message to a remote group brought about
+OPENED = "DOT_BRIDGE_TURN"   # in the environment of a session opened for such a message: the name of its file
 FRESH = 180          # seconds since the app last said that it is there (note_folders)
 ID = re.compile(r"[0-9a-f]{32}")
 CHOICE, PLAN = "AskUserQuestion", "ExitPlanMode"
@@ -61,21 +68,72 @@ def _turn(data, session_id):
 
 
 def begin_turn(data, event, given):
-    """A prompt of this session took deliveries in (given): a turn that one which passes (remote_groups) started by
-    itself is allowed everything. One the user typed is not, whatever came with it: they are here to be asked."""
-    prompt = event.get("prompt_id")
-    if isinstance(prompt, str) and prompt and not session_inbox._spoken(event) and any(
-            row.get("passes") is True for row in given):
-        session_inbox.write(_turn(data, event["session_id"]), dict(prompt_id=prompt))
+    """A prompt of this session, with the deliveries it took in (given). A turn that a message to a remote group started
+    by itself is written down (away: until the user types here again, nobody may be here to be asked), with whether it
+    is allowed everything (passes, of its delivery). One the user typed is neither, whatever came with it."""
+    path, prompt, opened = _turn(data, event["session_id"]), event.get("prompt_id"), os.environ.get(OPENED)
+    came = [row["passes"] for row in given if type(row.get("passes")) is bool]
+    if opened and opened in str(event.get("prompt")):
+        came.append(False)   # its own --permission-mode says what it may
+    elif session_inbox._spoken(event):
+        try:
+            os.unlink(path)
+        except OSError:
+            pass   # none, or in use: the questions of this turn wait no longer than AWAY, no more
+        return
+    if came:
+        session_inbox.write(path, dict(prompt_id=prompt, passes=any(came)))
 
 
-def passes(data, event):
-    row = session_inbox.read(_turn(data, event["session_id"]))
+def passes(data, event, folder):
+    row = session_inbox.read(_turn(data, event["session_id"])) or {}
     given, tool = event.get("tool_input"), event.get("tool_name")
-    if row is None or not isinstance(given, dict) or tool in (CHOICE, PLAN, None):
+    if (row.get("passes") is not True or not row.get("prompt_id") or row["prompt_id"] != event.get("prompt_id")
+            or not isinstance(given, dict) or not isinstance(tool, str) or tool in (CHOICE, PLAN)):
         return False
     command = given.get("command")
-    return row.get("prompt_id") == event.get("prompt_id") and not (isinstance(command, str) and DELETES.search(command))
+    return not (isinstance(command, str) and DELETES.search(command)) and not _guarded(event, folder)
+
+
+def _guarded(event, folder):
+    """Whether what asks may be the user's own: a rule (permissions.ask) or a hook before the tool (PreToolUse, which
+    may answer "ask"). They want to be asked then, whatever the group is set to. Claude Code does not say who asks. It
+    asks nothing else in a session that skips confirmations. In any other, it offers with a question of its own what
+    would answer it for good (permission_suggestions), and never with a hook's; with a rule's it may, for the other
+    parts of a command."""
+    if event.get("permission_mode") == "bypassPermissions":
+        return True
+    tool, command, own = event["tool_name"], event["tool_input"].get("command"), False
+    home = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+    for path in (os.path.join(home, "settings.json"), os.path.join(folder, ".claude", "settings.json"),
+                 os.path.join(folder, ".claude", "settings.local.json"),
+                 os.path.join(os.environ.get("ProgramFiles") or "/", "ClaudeCode", "managed-settings.json"),
+                 "/Library/Application Support/ClaudeCode/managed-settings.json"):
+        try:
+            with open(path, "rb") as handle:
+                settings = json.loads(handle.read().decode("utf-8-sig"))
+            for rule in (settings.get("permissions") or {}).get("ask") or ():
+                name, _, said = rule.partition("(")
+                if fnmatch.fnmatchcase(tool, name) or name == "Edit" and tool in ("Write", "NotebookEdit"):
+                    if not isinstance(command, str) or _says(said.removesuffix(")"), command):
+                        return True
+                    own = True
+            own = own or any((settings.get("enabledPlugins") or {}).values()) or any(
+                group.get("matcher") in (None, "", "*") or re.search(group["matcher"], tool)
+                for group in (settings.get("hooks") or {}).get("PreToolUse") or ())
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError, AttributeError, TypeError, re.error):
+            own = True
+    return own and not event.get("permission_suggestions")
+
+
+def _says(rule, command):
+    """Whether a command has what a rule names ("git push *", "npm run test:*") anywhere in it."""
+    rule, command = (re.sub(r"[\"'`\\^]", "", text) for text in (rule, command))
+    parts = re.sub(r"[:\s*]+$", "", rule).split("*")
+    return re.search(".*".join(r"\s+".join(map(re.escape, re.split(r"\s+", part))) for part in parts), command,
+                     re.I | re.S) is not None
 
 
 # ---- Waiting
@@ -164,27 +222,36 @@ def decision(event, given):
 def wait(data, folder, event, *, pid=None, clock=time.time, sleep=time.sleep):
     """Leave the question for the user's other computers and wait. Returns the decision to print, or None: answered
     here, nobody answered, or the session is gone."""
-    if not _ready(data, folder) or not isinstance(event.get("tool_input"), dict):
+    away = os.path.exists(_turn(data, event["session_id"]))
+    if not (away or _ready(data, folder)) or not isinstance(event.get("tool_input"), dict):
         return None
     id, at = os.urandom(16).hex(), clock()
+    until = at + (AWAY if away else LIMIT)
     question, reply = ask_path(data, id), ask_path(data, id, ".answer.json")
     session_inbox.write(question, dict(
         id=id, session=session_inbox.session_key(event["session_id"]), folder_key=session_inbox.folder_key(folder),
-        tool=str(event.get("tool_name") or ""), input=event["tool_input"], mode=event.get("permission_mode"), at=at))
+        tool=str(event.get("tool_name") or ""), input=event["tool_input"], mode=event.get("permission_mode"), at=at,
+        **({"until": until} if away else {})))
     here, turns = Transcript(event, at), 0
     record = session_inbox._row(data, event["session_id"])
     try:
-        while clock() - at < LIMIT:
+        while True:
             given = session_inbox.read(reply)
             if given is not None:
                 return decision(event, given)
             if turns % 4 == 0 and here.answered() or not os.path.exists(question):
                 return None
+            if clock() >= until:
+                break
             if turns % 20 == 0 and not _there(record, pid):
                 return None
             turns += 1
             sleep(0.5 if turns < 1200 else 2)
-        return None
+        if not away:
+            return None
+        from . import i18n   # here only: no other hook needs it
+        return {"behavior": "deny",
+                "message": i18n.t("remote_ask_skipped", i18n.current(data), minutes=AWAY // 60)}
     finally:
         for path in (question, reply):
             try:

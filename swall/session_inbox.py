@@ -586,7 +586,7 @@ def run(args, data, stdin=None, stdout=None, stderr=None):
             forget(data, session_id)
         elif command == PERMIT:
             from . import session_ask
-            said = ({"behavior": "allow"} if permits(data, event, folder) or session_ask.passes(data, event)
+            said = ({"behavior": "allow"} if permits(data, event, folder) or session_ask.passes(data, event, folder)
                     else session_ask.wait(data, folder, event, pid=_pid()))
             if said is not None:
                 json.dump({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": said}},
@@ -614,11 +614,9 @@ def run(args, data, stdin=None, stdout=None, stderr=None):
                       transcript=written)
             except OSError:
                 pass
-            if given:
-                from . import session_ask
+            if given or os.path.isdir(os.path.join(os.fspath(data), "remote")):   # this computer is in a remote group
+                from . import session_ask, session_brief
                 session_ask.begin_turn(data, event, given)
-            if os.path.isdir(os.path.join(os.fspath(data), "remote")):   # this computer is in a remote group
-                from . import session_brief
                 session_brief.tell(data, folder, session_id, out, spoken=_spoken(event))
     except BaseException:   # a hook never fails: whatever went wrong, the prompt goes through as typed
         pass
