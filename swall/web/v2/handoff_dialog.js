@@ -9,9 +9,13 @@
  *   ("api"): it is only sent the handoff file for advice, as its hint says before anything is sent.
  * Once an AI has got a letter (opened with it, or taken in by a running session), the backend marks it as read, as
  * "Mark as read" does. The handoff folder or a copied prompt does not: nobody knows whether an AI got it, so the
- * letter stays. Either way it can go again, elsewhere. A group letter can also go to a Claude Code
- * session already running in its working folder (the next one to speak there, or one chosen): only where the user
- * ticked the hooks that take it in. Linking a folder from here offers the working folder card's reminder tick.
+ * letter stays. Either way it can go again, elsewhere. A group letter can also go to a Claude Code session already
+ * running in its working folder: only where the user ticked the hooks that take it in. One press goes to the group's
+ * default session, if there is one (the backend decides); the button's menu and the dialog list them all. The record's
+ * line then says how it stands, for as long as it takes, and after a while offers another session or a new one
+ * (recordLine). A letter Dot Bridge sent by itself (the record's origin "auto") has that line too, without those two
+ * ways, and stays unread; one that did not go by itself says why there. Linking a folder from here offers the working
+ * folder card's reminder tick.
  * Copied for letters of several repositories, each repository's prompt has its own button: they never go into one
  * session together. In the dialog of letters and of a device message, "Always hand off here" saves the target it went
  * to as the default (alwaysTick). Every text from the backend (titles, labels, folders, errors) is put on the page
@@ -45,49 +49,130 @@
     return pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " + hm;
   }
 
-  // One line for a letter's handoff record: where it went (or what was done instead of going to an AI: the folder
-  // opened, the prompt copied, handed to a running session), and when (for one a session took, when it took it).
-  // target null: an older version did not say where.
-  function recordText(record) {
-    if (!record) return "";
+  // A running session's name: its title, else its short ID; "" where it is not known (the next one to speak there).
+  function sessionName(session) {
+    return session ? String(session.title || session.short || "").replace(/\s+/g, " ").trim() : "";
+  }
+
+  // Seconds after which a session that was reached (rung_at) and has not taken the letter is said to be busy, and
+  // after which a letter still waiting has the two ways on beside it.
+  var BUSY_AFTER = 3;
+  var OFFER_AFTER = 10;
+
+  // A letter waiting for a running session: that it waits, and why it may take long. Never that it did not arrive:
+  // the session may be at work, or be asking the user something.
+  function waitKey(record, now) {
+    if (!sessionName(record.session)) return "handoff.record_queued";
+    var waiting = isAuto(record) ? "handoff.record_auto_waiting" : "handoff.record_waiting";
+    if (record.rung_at) return now - record.rung_at >= BUSY_AFTER ? "handoff.record_busy" : waiting;
+    return record.can_wake === false ? "handoff.record_speak" : waiting;
+  }
+
+  // Sent by Dot Bridge itself (the group's "Hand to AI automatically"), not by a press of the user's: its line says so.
+  function isAuto(record) {
+    return record.origin === "auto";
+  }
+
+  // What a letter's handoff record says: where it went (or what was done instead of going to an AI: the folder
+  // opened, the prompt copied, handed to a running session). target null: an older version did not say where.
+  function recordKey(record, now) {
     var target = record.target;
-    var key;
-    var at = record.at;
-    if (record.outcome === "queued_for_session") {
-      key = "handoff.record_queued";
-    } else if (record.outcome === "claimed") {
-      key = "handoff.record_claimed";
-      at = record.claimed_at || record.at;
-    } else if (record.outcome === "unclaimed") {
+    if (record.outcome === "queued_for_session") return waitKey(record, now);
+    if (record.outcome === "claimed") {
+      return !sessionName(record.session) ? "handoff.record_claimed"
+        : isAuto(record) ? "handoff.record_auto_claimed" : "handoff.record_claimed_by";
+    }
+    if (record.outcome === "unclaimed") {
       // Taken back before a session took it: this letter went elsewhere or was dealt with, or another one of the
       // same handoff file was (this one can go again), or the working folder no longer takes handoffs in.
-      key = record.code === "session_ended" ? "handoff.record_session_ended"
+      return record.code === "session_ended"
+        ? (sessionName(record.session) ? "handoff.record_closed" : "handoff.record_session_ended")
         : record.code === "withdrawn" ? "handoff.record_withdrawn"
+        : record.code === "withdrawn_off" ? "handoff.record_withdrawn_off"
         : record.code === "withdrawn_other" ? "handoff.record_withdrawn_other"
         : record.code === "withdrawn_folder" ? "handoff.record_withdrawn_folder" : "handoff.record_unclaimed";
-    } else if (record.outcome === "legacy") {
-      key = !target ? "handoff.record_legacy_unknown"
-        : target === "file" ? "handoff.record_legacy_folder" : "handoff.record_legacy";
-    } else if (record.outcome === "failed") {
-      key = target === "file" ? "handoff.record_failed_folder"
-        : target === "clipboard" ? "handoff.record_failed_clipboard" : "handoff.record_failed";
-    } else if (record.outcome === "advised") {
-      key = "handoff.record_advised";
-    } else {
-      key = target === "file" ? "handoff.outcome_folder"
-        : target === "clipboard" ? "handoff.record_clipboard" : "handoff.record";
     }
-    var text = T(key, { label: record.label || "" });
-    var when = timeText(at);
-    return when ? text + " · " + when : text;
+    if (record.outcome === "legacy") {
+      return !target ? "handoff.record_legacy_unknown"
+        : target === "file" ? "handoff.record_legacy_folder" : "handoff.record_legacy";
+    }
+    if (record.outcome === "failed") {
+      return target === "file" ? "handoff.record_failed_folder"
+        : target === "clipboard" ? "handoff.record_failed_clipboard" : "handoff.record_failed";
+    }
+    if (record.outcome === "advised") return "handoff.record_advised";
+    return target === "file" ? "handoff.outcome_folder"
+      : target === "clipboard" ? "handoff.record_clipboard" : "handoff.record";
+  }
+
+  // When, after what a record says (for one a session took, when it took it).
+  function recordWhen(record) {
+    var when = timeText((record.outcome === "claimed" && record.claimed_at) || record.at);
+    return when ? " · " + when : "";
+  }
+
+  // What comes after the time: a letter that went by itself is not read by that, so while it still waits (unread) the
+  // line says that marking it is left to the user.
+  function recordRest(record, unread) {
+    return unread && recordKey(record, 0) === "handoff.record_auto_claimed" ? T("handoff.record_auto_unread") : "";
+  }
+
+  function recordText(record, unread) {
+    if (!record) return "";
+    return T(recordKey(record, Date.now() / 1000), { label: record.label || "", title: sessionName(record.session) })
+      + recordWhen(record) + recordRest(record, unread);
+  }
+
+  // Why a letter from someone the user trusts in this group did not go by itself (auto_held.code). The codes not here
+  // are not said: the letter was there before that was turned on, or Dot Bridge is still at it.
+  var HELD = {
+    pusher_other: "handoff.held_pusher_other",
+    pusher_unknown: "handoff.held_pusher_unknown",
+    risk: "handoff.held_risk",
+    no_analysis: "handoff.held_no_analysis",
+    group_alert: "handoff.held_group_alert",
+    no_session: "handoff.held_no_session",
+    paused: "handoff.held_paused",
+    many: "handoff.held_many"
+  };
+
+  // held: {code, who, sender}. One line (two in a narrow window), the names cut short first, all of it in the title
+  // attribute.
+  function paintHeld(line, held) {
+    var key = Object.prototype.hasOwnProperty.call(HELD, held.code) ? HELD[held.code] : null;
+    if (!key) return;
+    var names = { sender: held.sender || "", who: held.who || "" };
+    line.classList.add("is-held");
+    line.classList.toggle("is-warn", held.code === "pusher_other");
+    line.firstChild.title = T(key, names);
+    line.firstChild.appendChild(wordsOf(key, names));
+  }
+
+  // A sentence of the line with the names in it, each in an element of its own (cut short before the words are).
+  function wordsOf(key, names) {
+    var words = el("span", "msg-handoff-words");
+    var map = {};
+    Object.keys(names).forEach(function (name) { map[name] = names[name] ? el("bdi", "msg-handoff-name", names[name]) : ""; });
+    var named = Object.keys(names).some(function (name) { return names[name]; });
+    DotBridgeI18n.parts(key, map).forEach(function (piece) {
+      words.appendChild(typeof piece === "string" ? el("span", named ? "msg-handoff-rest" : "msg-handoff-name", piece) : piece);
+    });
+    return words;
   }
 
   // The record line under a letter's or a device message's buttons: the last record and a link that opens its
   // handoff file (an API's answer, for advice it gave). record null: the line is kept, empty (reserved, so the
-  // first record moves nothing).
-  function recordLine(record, onError) {
+  // first record moves nothing), or says why the letter did not go by itself (held). So it does for one that did, but
+  // was not taken by a session and may go again: it waits as if it had not gone.
+  // opts, for a letter: key (its split button's), group, unread (it still waits for the user), held (paintHeld), more
+  // (a link of the page's own, after the handoff file's) and onGo(way) (open's way). Then the line of a handoff to a
+  // running session follows it (paintLine).
+  function recordLine(record, onError, opts) {
+    if (record && isAuto(record) && record.outcome === "unclaimed" && opts && opts.held) record = null;
     var line = el("div", "msg-handoff");
-    line.appendChild(el("span", "msg-handoff-text", record ? recordText(record) : ""));
+    var follows = Boolean(opts) && withSession(record);
+    line.appendChild(el("span", "msg-handoff-text", record && !follows ? recordText(record) : ""));
+    if (!record && opts && opts.held) paintHeld(line, opts.held);
     if (record && record.note) {
       var btn = el("button", "link-btn msg-handoff-note",
         T(record.outcome === "advised" ? "handoff.reply_btn" : "handoff.note_btn"));
@@ -102,7 +187,176 @@
       });
       line.appendChild(btn);
     }
+    if (opts && opts.more) line.appendChild(opts.more);
+    if (follows) {
+      line.classList.add("is-session");
+      line.firstChild.dotBridgePart = "text";
+      if (!isAuto(record)) line.appendChild(waysOn(line));
+      line.dotBridgeLine = Object.assign({ record: record }, opts);
+      paintLine(line);
+    }
     return line;
+  }
+
+  // The handoffs whose line follows a running session: waiting for it, taken by it, or it closed before that.
+  function withSession(record) {
+    return Boolean(record) && (record.outcome === "queued_for_session" || record.outcome === "claimed"
+      || (record.outcome === "unclaimed" && record.code === "session_ended"));
+  }
+
+  // The two ways on of a letter the user sent. One that went by itself has none: it is not theirs to look after.
+  function waysOn(line) {
+    var ways = el("span", "msg-handoff-ways");
+    ways.dotBridgePart = "ways";
+    var other = wayButton(line, "other", T("handoff.way_other"), chooseOther);
+    other.setAttribute("aria-haspopup", "menu");
+    ways.appendChild(other);
+    ways.appendChild(wayButton(line, "new", T("handoff.way_new"), function (o) {
+      o.onGo({ target: o.record.target, mode: "new" });
+    }));
+    return ways;
+  }
+
+  function wayButton(line, name, words, press) {
+    var btn = el("button", "link-btn msg-record-link msg-handoff-way", words);
+    btn.type = "button";
+    btn.dotBridgePart = name;
+    btn.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      if (!btn.disabled && !(ev.detail > 1)) press(line.dotBridgeLine, btn);
+    });
+    btn.addEventListener("keydown", pressOnce);
+    return btn;
+  }
+
+  function wayOf(line, name) {
+    return Array.prototype.filter.call(line.querySelectorAll(".msg-handoff-way"), function (btn) {
+      return btn.dotBridgePart === name;
+    })[0];
+  }
+
+  // The words of such a line, all of them in the title attribute as well. Where they do not fit, a long title is cut
+  // short first, though never to nothing, then the time, then what is said after the title (the style sheet). The line
+  // is as wide as the longest it may come to say, so that the links after it stay in place.
+  function paintWords(slot, record, unread) {
+    var says = recordText(record, unread);
+    if (slot.title === says) return;
+    slot.title = says;
+    var name = sessionName(record.session);
+    var when = recordWhen(record);
+    var rest = recordRest(record, unread);
+    var auto = isAuto(record);
+    var keys = !name ? ["handoff.record_queued", "handoff.record_claimed"]
+      : [auto ? "handoff.record_auto_waiting" : "handoff.record_waiting", "handoff.record_busy", "handoff.record_speak",
+        auto ? "handoff.record_auto_claimed" : "handoff.record_claimed_by", "handoff.record_closed"];
+    slot.setAttribute("data-widest", keys.map(function (key) {
+      return T(key, { title: name }) + when + (key === "handoff.record_auto_claimed" ? T("handoff.record_auto_unread") : "");
+    }).join("\n"));
+    while (slot.firstChild) slot.removeChild(slot.firstChild);
+    var words = wordsOf(recordKey(record, Date.now() / 1000), { title: name });
+    if (when) words.appendChild(el("span", "msg-handoff-rest is-when", when));
+    if (rest) words.appendChild(el("span", "msg-handoff-rest", rest));
+    slot.appendChild(words);
+  }
+
+  // A line that follows a session, as it stands now: drawn again by itself when that changes with time only (paintAt),
+  // and nothing else on the card with it. The two ways on have their place from the start, unseen until they are
+  // offered: when the letter has waited a while, or at once when its session has closed.
+  function paintLine(line) {
+    var o = line.dotBridgeLine;
+    var record = o.record;
+    var now = Date.now() / 1000;
+    var waits = record.outcome === "queued_for_session";
+    paintWords(line.firstChild, record, o.unread);
+    if (waits) {
+      [record.rung_at ? record.rung_at + BUSY_AFTER : 0, isAuto(record) ? 0 : record.at + OFFER_AFTER].forEach(function (at) {
+        if (at > now) paintAt(at);
+      });
+    }
+    if (isAuto(record)) return;   // no ways on
+    var known = record.outcome === "unclaimed" || (waits && now - record.at >= OFFER_AFTER) ? othersOf(o) : null;
+    var other = wayOf(line, "other");
+    var anew = wayOf(line, "new");
+    var menuKey = otherKey(o);
+    if (known && known.last && other.nextSibling) other.parentNode.appendChild(other);   // still unseen: nothing moves
+    anew.classList.toggle("is-unseen", !(known && known.told));
+    other.classList.toggle("is-unseen", !(known && known.any));
+    other.disabled = anew.disabled = Boolean(going);
+    follow(menuKey, other);
+    if (menu && menu.key === menuKey && !(known && known.any)) closeMenu();   // taken meanwhile: nothing to change
+    showExpanded(other, Boolean(menu && menu.key === menuKey));
+  }
+
+  function paintLines() {
+    var refocus = keepFocus();
+    document.querySelectorAll(".msg-handoff.is-session").forEach(paintLine);
+    refocus();
+  }
+
+  // One timer for the page, for the next moment any line changes. A line gone meanwhile is not on the page any more.
+  var lineTimer = null;
+  var lineDue = 0;
+  function paintAt(at) {
+    if (lineTimer !== null && lineDue <= at) return;
+    clearTimeout(lineTimer);
+    lineDue = at;
+    lineTimer = setTimeout(function () {
+      lineTimer = null;
+      paintLines();
+    }, Math.max(0, Math.ceil(at * 1000 - Date.now())));
+  }
+
+  // Whether another session is open for a waiting letter, by record: asked when its line offers the ways on, and again
+  // when the user comes back to the window. rows: the sessions as last heard, kept while they cannot be told. told: the
+  // ways on show, both together where the answer comes within a second. last: there was no other session then (or no
+  // answer), so the way to one, should it come, takes the place after the other: that one is not moved.
+  var others = {};
+  function othersOf(o) {
+    var known = others[o.record.id];
+    if (!known) {
+      known = others[o.record.id] = { rows: [], told: false, any: false, last: false };
+      askOthers(o);
+    }
+    return known;
+  }
+
+  function askOthers(o) {
+    var known = others[o.record.id];
+    var asked = sessionsOf(o.group);
+    [asked, inTime(asked)].forEach(function (answer) {   // the answer counts however late it comes
+      answer.then(function (rows) { tellOthers(o, known, rows); });
+    });
+  }
+
+  function tellOthers(o, known, rows) {
+    if (rows) known.rows = rows;
+    known.any = Boolean(sessionTarget()) && known.rows.some(function (s) { return !waitsFor(o.record, s); });
+    if (!known.told) known.last = !known.any;
+    known.told = true;
+    paintLines();
+  }
+
+  function waitsFor(record, session) {
+    return Boolean(record.session && record.session.short === session.short);
+  }
+
+  function otherKey(o) {
+    return "other " + o.key;
+  }
+
+  // "Another session": the menu's list of them alone, at the button.
+  function chooseOther(o, btn) {
+    var known = others[o.record.id];
+    toggleMenu({
+      key: otherKey(o),
+      anchor: btn,
+      group: o.group,
+      only: true,
+      known: known.rows,
+      waiting: function (s) { return waitsFor(o.record, s); },
+      onSessions: function (rows) { tellOthers(o, known, rows); },
+      onWay: o.onGo
+    });
   }
 
   // The target of the last record that reached it: preselected when the letter goes again (a failed try is not, nor
@@ -130,14 +384,35 @@
     if (failed.length) {
       return T("handoff.partial", { done: done, failed: failed.length, error: failed[0].error || "" });
     }
-    var outcome = rows[0].outcome;
+    // Several groups' letters may go different ways: each to its own running session, the rest to new ones.
+    var queued = rows.filter(function (row) { return row.outcome === "queued_for_session"; });
+    var rest = rows.filter(function (row) { return row.outcome !== "queued_for_session"; });
+    if (queued.length) {
+      return rest.length ? T("handoff.outcome_rest", { sent: sentText(queued), rest: outcomeLine(rest[0], res) })
+        : sentText(queued);
+    }
+    return outcomeLine(rows[0], res);
+  }
+
+  // Which running session it went to (a long title is cut short), or how many.
+  function sentText(rows) {
+    var seen = {};
+    rows.forEach(function (row) { seen[JSON.stringify(row.session || null)] = row.session; });
+    var ids = Object.keys(seen);
+    if (ids.length > 1) return T("handoff.outcome_sessions", { n: ids.length });
+    var name = Array.from(sessionName(seen[ids[0]]));
+    if (!name.length) return T("handoff.outcome_queued");
+    return T("handoff.outcome_session", { title: name.length > 40 ? name.slice(0, 39).join("") + "…" : name.join("") });
+  }
+
+  function outcomeLine(row, res) {
+    var outcome = row.outcome;
     var label = (res.target && res.target.label) || "";
     if (outcome === "prefilled") return T("handoff.outcome_prefilled", { label: label });
     if (outcome === "started") return T("handoff.outcome_started", { label: label });
     if (outcome === "folder") return T("handoff.outcome_folder");
     if (outcome === "clipboard") return T("handoff.outcome_clipboard");
     if (outcome === "advised") return T("handoff.outcome_advised", { label: label });
-    if (outcome === "queued_for_session") return T("handoff.outcome_queued");
     return T("handoff.failed");
   }
 
@@ -146,22 +421,51 @@
     compact: "handoff.source_compact", fork: "handoff.source_fork" };
   var MODES = [["new", "handoff.mode_new"], ["running", "handoff.mode_running"]];
 
+  function goes(option, way) {
+    return Boolean(option && Array.isArray(option.modes) && option.modes.indexOf(way) !== -1);
+  }
+
   function canRun(option) {
-    return Boolean(option && Array.isArray(option.modes) && option.modes.indexOf("running") !== -1);
+    return goes(option, "running");
   }
 
   // A running session as the session picker lists it: its short ID, when and how it started, its last prompt.
   function sessionText(s) {
-    var parts = [T("handoff.session_option", { short: s.short || "" })];
+    var name = sessionLabel(s);
+    var parts = [s.default ? T("handoff.session_is_default", { session: name }) : name];
+    if (s.can_wake === false) parts.push(T("handoff.session_speak"));
+    var active = timeText(s.last_active);
+    if (active) parts.push(T("handoff.session_active", { time: active }));
     var started = timeText(s.started_at);
     if (started) {
       parts.push(SOURCES[s.source] ? T("handoff.session_started_how", { time: started, how: T(SOURCES[s.source]) })
         : T("handoff.session_started", { time: started }));
     }
-    var active = timeText(s.last_active);
-    if (active) parts.push(T("handoff.session_active", { time: active }));
-    if (s.title) parts.push(s.title);
+    if (s.title && s.short) parts.push(s.short);
     return parts.join(" · ");
+  }
+
+  function sessionLabel(s) {
+    return s.title ? sessionName(s) : T("handoff.session_option", { short: s.short || "" });
+  }
+
+  // The sessions open in a group's working folder, its default first (handoff_sessions); null when they cannot be told,
+  // which is not the same as none.
+  function sessionsOf(group) {
+    return Promise.resolve().then(function () { return window.DotBridgeData.handoffSessions(group); }).then(function (res) {
+      return res && res.ok && Array.isArray(res.sessions) ? res.sessions : null;
+    }).catch(function () { return null; });
+  }
+
+  // That answer where it comes within a second, else null: for what does not wait longer.
+  function inTime(asked) {
+    return new Promise(function (resolve) {
+      var late = setTimeout(function () { resolve(null); }, 1000);
+      asked.then(function (rows) {
+        clearTimeout(late);
+        resolve(rows);
+      });
+    });
   }
 
   function isAi(option) {
@@ -240,9 +544,10 @@
   }
 
   // "Always hand off here", under the picker of a letter's and a device message's dialog (a card's has none: it always
-  // asks). Never ticked beforehand. off(true) greys it, unticked, while a running session is chosen: the default is a
-  // place, not a way there; the user's tick comes back with another way. keep(target, res), after a confirm: with the
-  // tick, a target that was reached is saved as the default. The handoff stands when that fails, and its text says so.
+  // asks). Never ticked beforehand. off(true) greys it, unticked, while a running session other than the default one is
+  // chosen: the default is a place, and one press goes to its default session, not to that one; the user's tick comes
+  // back with another choice. keep(target, res), after a confirm: with the tick, a target that was reached is saved as
+  // the default. The handoff stands when that fails, and its text says so.
   function alwaysTick() {
     var row = el("label", "sheet-check-row handoff-always");
     var box = el("input", "sheet-checkbox");
@@ -345,6 +650,7 @@
   var going = null;    // the handoff on its way, one at a time: {key, straight, refocus}
   var visits = 0;
   var menu = null;     // the open menu: {key, box, anchor}
+  var asking = null;   // the menu about to open, once the open sessions are known: {key, anchor}
 
   function sameView(a, b) {
     function told(v) {
@@ -362,10 +668,20 @@
     watchers.forEach(function (fn) { fn(); });
   }
 
+  function optionOf(from, id) {
+    return ((from && from.options) || []).filter(function (o) { return o.id === id; })[0] || null;
+  }
+
   // The option saved as the default, while this device has it; null: each handoff asks.
   function defaultTarget(of) {
     var from = of || view;
-    return ((from && from.options) || []).filter(function (o) { return o.id === from.default; })[0] || null;
+    return from ? optionOf(from, from.default) : null;
+  }
+
+  // What reaches a running session: the default when it can, else the first target that can.
+  function sessionTarget() {
+    var now = defaultTarget();
+    return canRun(now) ? now : ((view && view.options) || []).filter(canRun)[0] || null;
   }
 
   // The choices for the default, as every list of them shows it: what this device has, and last "Ask each time"
@@ -414,6 +730,7 @@
     if (going) return false;
     going = { key: key, straight: Boolean(straight), refocus: keepFocus() };
     paintSplits();
+    paintLines();
     return true;
   }
 
@@ -422,21 +739,25 @@
     var refocus = going.refocus;
     going = null;
     paintSplits();
+    paintLines();
     refocus();   // greyed, the button lost the focus: the keyboard goes on from it
   }
 
   // The split button that has the focus may lose it: greyed, or drawn anew once its letter has changed (it was read).
   // The function returned gives it back, to the same part of the button that then stands for the same letter, unless
-  // the focus has gone elsewhere.
+  // the focus has gone elsewhere. So too for a way on in the letter's record line, which goes once it is taken: the
+  // focus goes to the letter's button. The focus in the open menu counts as on the button the menu is at.
   function keepFocus() {
     var at = document.activeElement;
+    if (menu && menu.box.contains(at)) at = menu.anchor;
     var root = at && at.closest ? at.closest(".handoff-split") : null;
-    if (!root) return function () {};
-    var key = root.dotBridgeSplit.key;
-    var part = at === root.lastChild ? "lastChild" : "firstChild";
+    var line = at && at.closest && at.closest(".msg-handoff-way") ? at.closest(".msg-handoff") : null;
+    if (!root && !line) return function () {};
+    var key = root ? root.dotBridgeSplit.key : line.dotBridgeLine.key;
+    var part = root && at === root.lastChild ? "lastChild" : "firstChild";
     return function () {
       var now = document.activeElement;
-      if (now && now !== document.body && now.isConnected) return;
+      if (now && now !== document.body && now.isConnected && !now.classList.contains("is-unseen")) return;
       var split = Array.prototype.filter.call(document.querySelectorAll(".handoff-split"), function (one) {
         return one.dotBridgeSplit.key === key;
       })[0];
@@ -453,14 +774,18 @@
   // every folder it needs is linked. null: the dialog.
   function straightTo(said, now, folders) {
     var target = defaultTarget(now);
-    if (!said || !target || target.id !== said.id) return null;
+    return said && target && target.id === said.id ? ready(target, folders) : null;
+  }
+
+  function ready(target, folders) {
     return !needsFolder(target) || folders.every(function (f) { return f.workspace_state === "linked"; }) ? target : null;
   }
 
   // The button of a letter or a device message, in two parts: the main one goes where it says, the small one opens
   // the menu. opts: key (which one: the button drawn again for the same letter has the same), again (handed off
   // before and no longer waiting), waiting (its analysis is not there yet), disabled, onGo(choose: the dialog even
-  // with a default), onError(text). It draws itself again when the default changes or a handoff is on its way.
+  // with a default, way: open's), onError(text), group (a letter's: its menu lists the sessions open there). It draws
+  // itself again when the default changes or a handoff is on its way.
   function splitButton(opts) {
     var root = el("span", "handoff-split");
     var main = el("button", "btn-soft handoff-split-main");
@@ -483,7 +808,14 @@
       ev.stopPropagation();
       var now = root.dotBridgeSplit;
       if (!more.disabled) {
-        toggleMenu({ key: now.key, anchor: more, onError: now.onError, onChoose: function () { root.dotBridgeSplit.onGo(true); } });
+        toggleMenu({
+          key: now.key,
+          anchor: more,
+          group: now.group,
+          onError: now.onError,
+          onChoose: function () { root.dotBridgeSplit.onGo(true); },
+          onWay: function (way) { root.dotBridgeSplit.onGo(false, way); }
+        });
       }
     });
     paintSplit(root);
@@ -491,8 +823,14 @@
   }
 
   // The button drawn anew for the same letter hands over to the one on the page, which stays (while the letter is the
-  // same: once it has changed its card is drawn anew, and keepFocus finds the new one).
+  // same: once it has changed its card is drawn anew, and keepFocus finds the new one). So does a record line that
+  // follows a session, after what is in it.
   function takeOver(was, fresh) {
+    if (fresh.dotBridgeLine) {
+      was.dotBridgeLine = fresh.dotBridgeLine;
+      paintLine(was);
+      return;
+    }
     was.dotBridgeSplit = fresh.dotBridgeSplit;
     paintSplit(was);
   }
@@ -514,8 +852,13 @@
     main.disabled = more.disabled = Boolean(o.disabled || o.waiting || going);
     main.setAttribute("aria-busy", String(busy));
     more.setAttribute("aria-label", T("shell.settings_handoff_label"));
-    if (menu && menu.key === o.key) menu.anchor = more;
+    follow(o.key, more);
     showExpanded(more, Boolean(menu && menu.key === o.key));
+  }
+
+  // A button drawn anew: the menu that is open at it, or about to, goes with it.
+  function follow(key, anchor) {
+    [menu, asking].forEach(function (one) { if (one && one.key === key) one.anchor = anchor; });
   }
 
   function paintSplits() {
@@ -528,6 +871,7 @@
   }
 
   function closeMenu() {
+    asking = null;
     if (!menu) return;
     var was = menu;
     menu = null;
@@ -552,27 +896,102 @@
   }
 
   // The list of the default, under its button (pressed again, it closes): on a split button with "Somewhere else
-  // this time…" above it while there is a default (without one each press asks anyway). opts: key, anchor,
-  // onChoose (none: only the list), onError.
+  // this time…" above it while there is a default (without one each press asks anyway), and first of all, for a group's
+  // letter, the sessions open in the group's working folder. They are asked for before it opens: once open, the menu
+  // keeps its size. opts: key, anchor, onChoose (none: only the list), onError; for sessions group, onWay(way: open's),
+  // only (nothing but the sessions), known (the ones to list when they cannot be told in time), waiting(session: the
+  // letter waits for it now) and onSessions(rows: as they are, null when they cannot be told).
   function toggleMenu(opts) {
-    var again = Boolean(menu && menu.key === opts.key);
+    var again = [menu, asking].some(function (one) { return Boolean(one && one.key === opts.key); });
     closeMenu();
     if (again || !view) return;
-    var box = el("div", "context-menu handoff-menu");
-    box.setAttribute("role", "menu");
-    box.setAttribute("aria-label", T("shell.settings_handoff_label"));
-    if (opts.onChoose && defaultTarget()) {
-      box.appendChild(menuItem(T("handoff.go_elsewhere"), "menuitem", opts.onChoose));
-      var line = el("div", "group-menu-divider");
-      line.setAttribute("role", "separator");
-      box.appendChild(line);
+    if (!opts.group || !sessionTarget()) {
+      showMenu(opts, opts.anchor, []);
+      return;
     }
+    var mine = asking = { key: opts.key, anchor: opts.anchor };
+    var focused = document.activeElement;
+    var asked = sessionsOf(opts.group);
+    if (opts.onSessions) asked.then(opts.onSessions);
+    inTime(asked).then(function (rows) {
+      if (asking !== mine) return;
+      asking = null;
+      // Nor where the user has gone on to something else meanwhile: the menu takes the focus.
+      var now = document.activeElement;
+      if (!mine.anchor.isConnected || mine.anchor.disabled) return;
+      if (now && now !== document.body && now !== focused && now !== mine.anchor) return;
+      showMenu(opts, mine.anchor, rows || opts.known || []);
+    });
+  }
+
+  // As many sessions as a menu lists; the dialog ("Somewhere else this time…") has them all.
+  var MENU_SESSIONS = 6;
+
+  function menuList(title) {
     var list = el("div", "handoff-menu-list");
     list.setAttribute("role", "group");
-    list.setAttribute("aria-label", T("shell.settings_handoff_label"));
-    var head = el("div", "group-menu-section", T("shell.settings_handoff_label"));
+    list.setAttribute("aria-label", title);
+    var head = el("div", "group-menu-section", title);
     head.setAttribute("aria-hidden", "true");
     list.appendChild(head);
+    return list;
+  }
+
+  // A press on a session sends the letter there now: neither the default target nor the default session changes.
+  function sessionList(opts, sessions) {
+    var list = menuList(T("handoff.menu_sessions"));
+    sessions.slice(0, MENU_SESSIONS).forEach(function (s) {
+      var name = sessionLabel(s);
+      var here = Boolean(opts.waiting && opts.waiting(s));
+      var item = menuItem("", "menuitem", function () {
+        opts.onWay({ target: sessionTarget().id, mode: "running", session: s.id });
+      });
+      item.disabled = here;
+      item.title = name;
+      var active = timeText(s.last_active);
+      var about = [active ? T("handoff.session_active", { time: active }) : "",
+        s.can_wake === false ? T("handoff.session_speak") : ""].filter(Boolean).join(" · ");
+      item.firstChild.appendChild(el("bdi", "handoff-session-name", name));
+      if (about) item.firstChild.appendChild(el("span", "handoff-session-about", about));
+      if (here || s.default) {
+        item.appendChild(el("span", "handoff-session-tag", T(here ? "handoff.session_waiting" : "handoff.session_default")));
+      }
+      list.appendChild(item);
+    });
+    return list;
+  }
+
+  function menuDivider() {
+    var line = el("div", "group-menu-divider");
+    line.setAttribute("role", "separator");
+    return line;
+  }
+
+  function showMenu(opts, anchor, sessions) {
+    if (opts.only && sessions.every(function (s) { return opts.waiting(s); })) return;
+    var box = el("div", "context-menu handoff-menu");
+    box.setAttribute("role", "menu");
+    box.setAttribute("aria-label", T(opts.only ? "handoff.menu_sessions" : "shell.settings_handoff_label"));
+    if (sessions.length) box.appendChild(sessionList(opts, sessions));
+    if (!opts.only) {
+      if (sessions.length) box.appendChild(menuDivider());
+      if (opts.onChoose && defaultTarget()) {
+        box.appendChild(menuItem(T("handoff.go_elsewhere"), "menuitem", opts.onChoose));
+        box.appendChild(menuDivider());
+      }
+      box.appendChild(defaultList(opts));
+    }
+    box.addEventListener("keydown", menuKey);
+    document.body.appendChild(box);
+    menu = { key: opts.key, box: box, anchor: anchor };
+    showExpanded(anchor, true);
+    placeMenu();
+    box.classList.add("is-open");
+    menuItems()[0].focus({ preventScroll: true });
+  }
+
+  function defaultList(opts) {
+    var list = menuList(T("shell.settings_handoff_label"));
     defaultRows().forEach(function (row) {
       var item = menuItem(row.label, "menuitemradio", function () {
         if (!row.current) saveDefault(row.id, opts.onError);
@@ -584,14 +1003,7 @@
       item.appendChild(check);
       list.appendChild(item);
     });
-    box.appendChild(list);
-    box.addEventListener("keydown", menuKey);
-    document.body.appendChild(box);
-    menu = { key: opts.key, box: box, anchor: opts.anchor };
-    showExpanded(opts.anchor, true);
-    placeMenu();
-    box.classList.add("is-open");
-    menuItems()[0].focus({ preventScroll: true });
+    return list;
   }
 
   function menuItems() {
@@ -614,19 +1026,25 @@
     ev.stopPropagation();   // Esc closes the menu and nothing behind it
   }
 
-  // Under its button, their right edges together; above it when there is no room below; never outside the window.
+  // Under its button, their right edges together, or above it where there is more room and it does not fit below; never
+  // outside the window nor over the button, where the press meant to close it would choose something: what does not fit
+  // scrolls.
   function placeMenu() {
     var px = window.DotBridgeData.themePx;
     var pad = px("--menu-pad");
     var gap = px("--menu-anchor-gap");
     var at = menu.anchor.getBoundingClientRect();
-    var width = menu.box.offsetWidth || px("--menu-fallback-width");
     var height = menu.box.offsetHeight || px("--menu-fallback-height");
     var right = (window.innerWidth || px("--menu-viewport-width")) - pad;
     var bottom = (window.innerHeight || px("--menu-viewport-height")) - pad;
-    var below = at.bottom + gap;
+    var under = Math.ceil(at.bottom + gap);
+    var over = Math.floor(Math.min(at.top - gap, bottom));   // where the menu ends when it is above
+    var down = under + height <= bottom || bottom - under >= over - pad;
+    var room = Math.max(0, Math.floor(down ? bottom - under : over - pad));
+    var y = down ? under : over - Math.min(height, room);
+    menu.box.style.setProperty("--menu-room", room + "px");
+    var width = menu.box.offsetWidth || px("--menu-fallback-width");   // with the scroll bar, where it has got one
     var x = Math.max(pad, Math.min(at.right - width, right - width));
-    var y = Math.max(pad, below + height <= bottom ? below : Math.min(at.top - gap, bottom) - height);
     menu.box.style.setProperty("--menu-x", Math.round(x) + "px");
     menu.box.style.setProperty("--menu-y", Math.round(y) + "px");
   }
@@ -635,10 +1053,27 @@
     var at = ev.target;
     if (menu && !(at && at.nodeType === 1 && (menu.box.contains(at) || menu.anchor.contains(at)))) closeMenu();
   }
-  document.addEventListener("pointerdown", closeMenuFor, true);
+  document.addEventListener("pointerdown", function (ev) {
+    if (asking && !asking.anchor.contains(ev.target)) asking = null;
+    closeMenuFor(ev);
+  }, true);
+  // Escape before the menu is there: it does not open, and nothing behind it closes.
+  document.addEventListener("keydown", function (ev) {
+    if (!asking || ev.key !== "Escape") return;
+    asking = null;
+    ev.preventDefault();
+    ev.stopPropagation();
+  }, true);
   document.addEventListener("scroll", closeMenuFor, true);
   window.addEventListener("resize", closeMenu);
   window.addEventListener("blur", closeMenu);
+  // Back from another window, where a session may have been opened or closed.
+  window.addEventListener("focus", function () {
+    document.querySelectorAll(".msg-handoff.is-session").forEach(function (line) {
+      var o = line.dotBridgeLine;
+      if (others[o.record.id] && o.record.outcome !== "claimed") askOthers(o);
+    });
+  });
   DotBridgeI18n.onChange(function () {
     closeMenu();
     paintSplits();
@@ -646,13 +1081,15 @@
 
   // Hands group letters off. refs: [{group, filename, blob}]. One letter goes straight to the default the button
   // named, when nothing is in the way; otherwise, when that fails (with the reason), and with choose, in the dialog.
-  // key: the split button it was pressed on. lastTarget: preselected in the dialog when it is still offered and there
-  // is no default to preselect (handing the same letter off again). onDone(result) after a handoff that reached its
-  // target; onSettled() when an attempt failed or its result is not to be shown here any more (leave), so that the
-  // page refreshes either way: a failed attempt is a record too.
+  // key: the split button it was pressed on. way: {target, mode, session}, a way the user has just chosen for this
+  // letter (a running session, or a new one), gone at once as the default is. lastTarget: preselected in the dialog
+  // when it is still offered and there is no default to preselect (handing the same letter off again). onDone(result)
+  // after a handoff that reached its target; onSettled() when an attempt failed or its result is not to be shown here
+  // any more (leave), so that the page refreshes either way: a failed attempt is a record too.
   function open(opts) {
     var refs = opts.refs || [];
-    var said = opts.choose ? null : defaultTarget();
+    var way = opts.way || null;
+    var said = opts.choose ? null : way ? optionOf(view, way.target) : defaultTarget();
     var key = opts.key || "";
     if (!refs.length || modalHost().isOpen() || !begin(key, said && refs.length === 1)) return Promise.resolve(null);
     var visit = visits;
@@ -661,9 +1098,13 @@
         return { error: (preview && preview.error) || T("handoff.failed") };
       }
       var alone = refs.length === 1 && preview.letters.length === 1 && !(preview.blocked || []).length;
-      var target = alone ? straightTo(said, preview.targets, preview.groups) : null;
+      var there = way ? optionOf(preview.targets, way.target) : null;
+      var target = !alone ? null : way ? there && ready(there, preview.groups)
+        : straightTo(said, preview.targets, preview.groups);
       if (!target) return { preview: preview };
-      return Promise.resolve(window.DotBridgeData.handoffConfirm(preview.token, target.id)).catch(function () {
+      // Without a way, the backend decides for each group: its default session, or a new one.
+      return Promise.resolve(way ? window.DotBridgeData.handoffConfirm(preview.token, target.id, way.mode, way.session)
+        : window.DotBridgeData.handoffConfirm(preview.token, target.id)).catch(function () {
         return null;
       }).then(function (res) {
         return { preview: preview, tried: true, res: res };
@@ -682,7 +1123,7 @@
         if (typeof opts.onDone === "function") opts.onDone(went.res);
         return { ok: true };
       }
-      var saved = opts.choose ? null : defaultTarget(went.preview.targets);
+      var saved = opts.choose ? null : way ? { id: way.target } : defaultTarget(went.preview.targets);
       show(went.preview, Object.assign({}, opts, saved ? { lastTarget: saved.id } : null), went.tried ? { res: went.res } : null);
       return { ok: true };
     });
@@ -699,6 +1140,9 @@
     var modeSelect = null;
     var sessionSelect = null;
     var modeRow = null;
+    // How it goes and to which session, once the user has chosen (here, or by opts.way): not changed for them after.
+    var wantMode = opts.way ? opts.way.mode : null;
+    var wantSession = opts.way && opts.way.session ? opts.way.session : null;
     var always = alwaysTick();
     var copied = {};
     var copyRows = {};
@@ -725,6 +1169,22 @@
       return modeSelect && canRun(picker && picker.option()) && modeSelect.value === "running" ? "running" : null;
     }
 
+    // A group's default session, where its working folder takes handoffs in.
+    function defaultSession(g) {
+      return g.workspace_state === "linked" && g.running_hooks && (preview.sessions || []).filter(function (s) {
+        return s.group === g.group && s.default;
+      })[0] || null;
+    }
+
+    // Whether what is chosen is what one press would do later, with the target as the default: each group's default
+    // session, or a new one where there is none.
+    function asByDefault() {
+      if (chosenMode() !== "running") return !(canRun(picker.option()) && preview.groups.some(defaultSession));
+      if (!sessionSelect) return true;
+      var usual = defaultSession(preview.groups[0]);
+      return Boolean(usual && usual.id === sessionSelect.value);
+    }
+
     // The clipboard holds one repository's prompt at a time: with several, each is copied with its own button.
     function copiesByRepo() {
       var chosen = picker && picker.option();
@@ -734,8 +1194,9 @@
     function canConfirm() {
       var chosen = picker && picker.option();
       if (!chosen || !preview.letters.length || copiesByRepo()) return false;
-      if (chosenMode() === "running") {
-        return preview.groups.every(function (g) { return g.workspace_state === "linked" && g.running_hooks; });
+      // Several groups: each goes to its default session, one without goes to a new one, which needs only the folder.
+      if (chosenMode() === "running" && preview.groups.length === 1) {
+        return preview.groups[0].workspace_state === "linked" && Boolean(preview.groups[0].running_hooks);
       }
       if (!needsFolder(chosen)) return true;
       return preview.groups.every(function (g) { return g.workspace_state === "linked"; });
@@ -744,12 +1205,12 @@
     // How it goes: a new session, or a session already running in the working folder. The row is there whenever a
     // target can go either way, and so is the space of what a running session needs below it (unseen until it is
     // chosen): choosing a target or a way moves nothing. The row is off for the targets that have one way.
+    // Preselected while the user has not chosen: the running session where a group has a default one, and that one.
     function paintMode() {
       if (!modeSelect) return;
       var running = canRun(picker.option());
       modeSelect.disabled = !running;
-      if (!running) modeSelect.value = "new";
-      always.off(chosenMode() === "running");
+      modeSelect.value = running ? wantMode || (preview.groups.some(defaultSession) ? "running" : "new") : "new";
       // An AI that cannot take a handoff into its running session from here (yet): the prompt can be copied.
       modeSelect.title = !running && isAi(picker.option()) ? T("handoff.mode_copy_instead") : "";
       while (runningEl.firstChild) runningEl.removeChild(runningEl.firstChild);
@@ -759,24 +1220,31 @@
         var g = preview.groups[0];
         var row = el("div", "device-handoff-row handoff-session-row");
         row.appendChild(el("span", "device-dialog-label", T("handoff.session_label")));
-        var before = sessionSelect ? sessionSelect.value : "";
         sessionSelect = el("select", "remark-input setting-select device-handoff-select");
         sessionSelect.setAttribute("aria-label", T("handoff.session_label"));
-        var next = el("option", "", T("handoff.session_next"));
-        next.value = "";
-        sessionSelect.appendChild(next);
         (preview.sessions || []).filter(function (s) { return s.group === g.group; }).forEach(function (s) {
           var item = el("option", "", sessionText(s));
           item.value = s.id;
           sessionSelect.appendChild(item);
         });
-        sessionSelect.value = [].some.call(sessionSelect.options, function (o) { return o.value === before; }) ? before : "";
+        var next = el("option", "", T("handoff.session_next"));
+        next.value = "";
+        sessionSelect.appendChild(next);
+        var usual = defaultSession(g);
+        // The one chosen has ended: the default again.
+        sessionSelect.value = [].some.call(sessionSelect.options, function (o) { return o.value === wantSession; })
+          ? wantSession : usual ? usual.id : "";
+        sessionSelect.addEventListener("change", function () {
+          wantSession = sessionSelect.value;
+          always.off(!asByDefault());
+        });
         row.appendChild(sessionSelect);
         runningEl.appendChild(row);
       } else {
         sessionSelect = null;
         runningEl.appendChild(el("div", "device-dialog-hint", T("handoff.running_groups")));
       }
+      always.off(!asByDefault());
       runningEl.appendChild(el("div", "device-dialog-hint", T("handoff.running_hint")));
       // The tick that writes the hooks for running sessions (the working folder card has the same one), for each
       // folder where they are off; kept once shown (so nothing moves). Only the user's tick writes them. Where the
@@ -1008,6 +1476,7 @@
             modeSelect.appendChild(item);
           });
           modeSelect.addEventListener("change", function () {
+            wantMode = modeSelect.value;
             showError("");
             paintMode();
             if (api.confirmBtn) api.confirmBtn.disabled = !canConfirm();
@@ -1041,8 +1510,11 @@
       onConfirm: function (api) {
         var target = picker.value();
         if (!canConfirm()) return;
-        var mode = chosenMode();
-        var session = mode && sessionSelect && sessionSelect.value ? sessionSelect.value : null;
+        // The way chosen goes with it, never left to the backend; only with several groups does it say for each which
+        // is meant by "running" (its default session, or a new one).
+        var mode = chosenMode() === "running" ? (preview.groups.length === 1 ? "running" : null)
+          : goes(picker.option(), "new") ? "new" : null;
+        var session = mode === "running" && sessionSelect.value ? sessionSelect.value : null;
         showError("");
         picker.select.disabled = true;
         if (modeSelect) modeSelect.disabled = true;

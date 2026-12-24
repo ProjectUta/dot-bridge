@@ -3,9 +3,10 @@
 - A group's working folder: its .claude/settings.local.json gets the Claude Code hooks (install_snapshot.HOOK_EVENTS)
   and env.BRIDGE_ME, with two switches: the letter reminder is the session report at SessionStart (with BRIDGE_ME);
   the hooks for running sessions (install_snapshot.RUNNING: recording the session at SessionStart, taking in
-  handoffs at UserPromptSubmit, forgetting the session at SessionEnd, swall.session_inbox) go in only with the
-  reminder, once the user ticks them in the handoff dialog (the working folder card has the same tick, to turn them
-  off), and turning the reminder off takes all of them out (install_snapshot.merge_settings merges them,
+  handoffs at UserPromptSubmit, forgetting the session at SessionEnd, waking it at FileChanged when the folder's bell
+  rings, swall.session_inbox) go in only with the reminder, once the user ticks them in the handoff dialog (the
+  working folder card has the same tick, to turn them off), and turning the reminder off takes all of them out
+  (install_snapshot.merge_settings merges them,
   unmerge_settings and reclaim_identity take them back, with the rules written there). On Windows each is written
   for the shell Claude Code runs it in (install_snapshot.hook_shell: Git Bash where it finds one, else PowerShell;
   where that cannot be told, a hook already there keeps its shell: keeps_shells),
@@ -360,11 +361,12 @@ def present(root, folder, extra=()):
     # instructions had it): a hook of this installation's main.py, under any of the events.
     try:
         hooks = json.loads(text)["hooks"]
-        found = [installer._command_text(entry) for event in EVENTS for group in hooks.get(event, ())
-                 for entry in group["hooks"]]
+        groups = [group for event in EVENTS for group in hooks.get(event, ())]
+        found = [installer._command_text(entry) for group in groups for entry in group["hooks"]]
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return False
-    return any(installer._hook_call(command, roots)[0] in roots for command in found if command)
+    return (any(installer._hook_call(command, roots)[0] in roots for command in found if command)
+            or any(installer._watch_root(group) in roots for group in groups))
 
 
 def active(root, folder, sub=installer.REPORT):
@@ -401,7 +403,7 @@ def takes_handoffs(root, folder):
     second tick): the hooks for running sessions on (the one taking handoffs in, active) with the reminder (the
     session report, active). They go in only with it, and only where it is does starting write them again (Git Bash
     installed or removed, a portable install folder moved): without it they may run a Python or a shell no longer
-    there, so they count as off, and the dialog's tick, offered again, writes all four as they are written now."""
+    there, so they count as off, and the dialog's tick, offered again, writes all of them as they are written now."""
     return active(root, folder) and active(root, folder, installer.HANDOFF)
 
 
@@ -417,8 +419,9 @@ def current(root, folder):
     """Whether each of this installation's hooks in folder's settings (not one the user added commands to) is already
     the one it writes now: this install folder as it is spelled now, the current form, for the shell Claude Code
     would run it in now (install_snapshot.hook_shell: Git Bash installed or removed since makes it another), and none
-    of them missing (the session report; the three for running sessions where the one taking handoffs in is there:
-    a stray one of them without it counts for nothing, as merging leaves it). Then keeping what is there changes
+    of them missing (the session report; the four for running sessions where the one taking handoffs in is there:
+    a stray one of them without it counts for nothing, as merging leaves it), the one that wakes a session under the
+    matcher that names the folder's bell now. Then keeping what is there changes
     nothing in the file (what the user set on the hooks, the groups they are in, their BRIDGE_ME). False when there is
     none, or the settings cannot be read or parsed."""
     path = Path(folder) / FILES[0]
@@ -434,7 +437,18 @@ def current(root, folder):
     shell, keep = installer.hook_shell(), keeps_shells()
     running = installer._running_there(hooks, forms, roots)
     found = set()
+    if running:   # WAKE's groups have matchers: as written now when merging leaves them as they are
+        groups = hooks.get("FileChanged", [])
+        try:
+            merged, _ = _quiet(installer._merge_wake, groups, root, folder, forms, roots, path, shell, keep)
+        except (ValueError, TypeError):
+            return False
+        if merged != groups:
+            return False
+        found.add(installer.WAKE)
     for event, subs in installer.HOOK_EVENTS:
+        if installer.WAKE in subs:
+            continue
         groups = hooks.get(event)
         for group in groups if isinstance(groups, list) else ():
             entries = group.get("hooks") if isinstance(group, dict) else None
@@ -924,7 +938,7 @@ def take_back(root, folder, me, rollback, *, config=None, leaving=None):
 
 
 def drop_running(root, folder, rollback=None):
-    """The user turned the hooks for running sessions off (the tick): this installation's three (install_snapshot.
+    """The user turned the hooks for running sessions off (the tick): this installation's four (install_snapshot.
     RUNNING, any form, any spelling of the install folder recorded, none with commands of the user's after it) go
     from folder's settings, a group or an event they leave empty with them; the session report, BRIDGE_ME and
     everything else stay. No settings: nothing to do. Ones that are a link or cannot be parsed raise (coded
@@ -963,6 +977,9 @@ def drop_running(root, folder, rollback=None):
             continue
         groups, removed = [], False
         for group in hooks[event]:
+            if installer._watch_root(group) in roots:
+                removed = True
+                continue
             if isinstance(group, dict) and isinstance(group.get("hooks"), list):
                 keep = [entry for entry in group["hooks"] if not running(entry)]
                 if len(keep) != len(group["hooks"]):

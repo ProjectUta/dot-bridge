@@ -1115,7 +1115,7 @@ class ReviewTests(unittest.TestCase):
         binding = Mock(screens=[])  # macOS 分支读 webview.screens，替身要像真的一样是列表
         platforms = Mock()
         platforms.winforms.renderer = "edgechromium"
-        expected = {"select", "get_state", "send", "mark_read", "handoff_preview", "handoff_confirm",
+        expected = {"select", "get_state", "send", "mark_read", "handoff_preview", "handoff_confirm", "handoff_sessions",
                     "client_open_handoff_note", "client_set_device_handoff_folder", "set_handoff_default", "ignore",
                     "open_letter", "ack",
                     "mark_read_many", "client_retry_outbox", "client_cancel_outbox", "client_outbox_draft",
@@ -1151,6 +1151,7 @@ class ReviewTests(unittest.TestCase):
                     "admin_groups", "announce_preview", "announce_send",
                     "client_groups", "client_letters", "client_body", "client_search_messages", "client_status", "client_theme",
                     "set_theme", "set_tray_enabled", "client_uninstall", "set_close_action", "set_hotkey", "set_remarks", "set_reminder_mode", "set_group_label",
+                    "client_auto_handoff", "client_set_auto_handoff",
                     "client_link_workdir", "client_unlink_workdir", "client_choose_workdir", "client_workdir_candidates",
                     "client_scan_now", "client_open_group", "client_chat_target", "client_chat_focus", "client_open_review",
                     "client_mark_seen", "client_mark_shown", "client_mark_read", "client_compose_preview", "client_compose_send",
@@ -2966,6 +2967,7 @@ const settle = async () => { for (let i = 0; i < 10; i += 1) await new Promise(r
   assert.equal(open("app-update-modal-backdrop"), false);
   status = {ok: true, current: "1.0.0", available: null, last_check: null};
   await window.DotBridgeV2.show("update");        // nothing new: the settings, where the check says so
+  await settle();                                 // they open once the preferences are here too
   assert.equal(open("app-update-modal-backdrop"), false);
   assert.equal(open("settings-card"), true);
   window.DotBridgeV2.show("notices");             // More settings holds no work: the notices take its place

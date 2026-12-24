@@ -237,7 +237,7 @@ class ClaimTests(_Shells):
 
 
 class EntryTests(_Shells):
-    """r-map step 8: main.py takes the three hooks first, before argparse and config.json (entry) and, run as a
+    """r-map step 8: main.py takes the four hooks first, before argparse and config.json (entry) and, run as a
     script, before the portable layout is prepared (portable.prepare makes folders, sets the environment, takes a lock
     and may write config.json: nothing a prompt should wait for or fail on)."""
 
@@ -295,11 +295,11 @@ class ShellTests(_Shells):
         bash = Path("C:/Program Files/Git/bin/bash.exe")
         for found in (bash, None):
             with self.subTest(git_bash=found), patch.object(installer, "git_bash", return_value=found):
-                entries = installer.hook_entries(self.install.root, self.work)
-                self.assertEqual(list(entries), ["SessionStart", "UserPromptSubmit", "SessionEnd"])
+                entries = installer.hook_groups(self.install.root, self.work)
+                self.assertEqual(list(entries), ["SessionStart", "UserPromptSubmit", "SessionEnd", "FileChanged"])
                 powershell = os.name == "nt" and found is None
-                for event_name, rows in entries.items():
-                    for row in rows:
+                for groups in entries.values():
+                    for row in groups[0]["hooks"]:
                         self.assertEqual(row.get("shell"), "powershell" if powershell else None)
                         self.assertEqual(row["command"].startswith("Set-Alias "), powershell)
                         self.assertEqual(installer._hook_call(row["command"], (self.install.root,))[0],
@@ -396,9 +396,7 @@ def _hooks_on(root, folder):
     """The folder's settings with this installation's hooks, as linking with the reminder writes them."""
     path = folder / ".claude/settings.local.json"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"hooks": {event: [{"hooks": rows}]
-                                          for event, rows in installer.hook_entries(root, folder).items()}}),
-                    encoding="utf-8")
+    path.write_text(json.dumps({"hooks": installer.hook_groups(root, folder)}), encoding="utf-8")
 
 
 class _Running(_Flow):
@@ -406,6 +404,10 @@ class _Running(_Flow):
         super().setUp()
         self.root = self.api._group_config_path().parent.resolve()
         self.work = self.work.resolve()
+        env = patch.dict(os.environ)   # the tests may run in a Claude Code themselves: no session here is that one
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("CLAUDE_PID", None)
 
     def preview(self, *names):
         preview = self.api.handoff_preview([{"group": GROUP, "filename": name, "blob": None} for name in names])
@@ -419,6 +421,10 @@ class _Running(_Flow):
         self.assertEqual(session_inbox.run(["handoff-inbox", "--repo", str(folder or self.work)], self.store.data,
                                            stdin=stdin, stdout=out), 0)
         return out.getvalue()
+
+    def line(self, note, delivery):
+        """What the hook says as a session takes one letter's handoff file in."""
+        return handoff.t("handoff_inbox_line", "zh", path=note) + "\n"
 
     def records(self, name=A):
         return [r for key, rows in self.store.read().get("handoffs", {}).items() if json.loads(key)[1] == name
@@ -480,7 +486,7 @@ class DeliveryTests(_Running):
         self.assertEqual(self.prompt("other-session", self.folder / "elsewhere"), "")
         said = self.prompt("this-session")
         note = self.store.handoff_path(next(i for i in self.store.pending() if i["filename"] == A))
-        self.assertEqual(said, f"[Dot Bridge] 新交接单：请读 {note}（编号 {record['delivery'].split('-')[-1][:8]}）\n")
+        self.assertEqual(said, self.line(note, record["delivery"]))
         self.assertEqual(self.prompt("this-session"), "")
         self.assertTrue(handoff.settle_sessions(self.store, self.config))
         record, = self.records()
@@ -500,7 +506,7 @@ class DeliveryTests(_Running):
         # Review N1 (round 4): the handoff file goes with the data folder of a portable install folder moved since;
         # the hook, run from where the folder is now, names it there. Not moved: the line as it was written.
         self.assertTrue(self.api.handoff_confirm(self.preview(A)["token"], "claude-cli", "running")["ok"])
-        tag = self.records()[0]["delivery"].split("-")[-1][:8]
+        delivery = self.records()[0]["delivery"]
         note = self.store.handoff_path(next(i for i in self.store.pending() if i["filename"] == A))
         moved = self.folder / "moved" / "data"
         shutil.copytree(self.store.data / "handoff", moved / "handoff")
@@ -514,8 +520,8 @@ class DeliveryTests(_Running):
         finally:
             os.replace(gone, note)
         there = moved / note.relative_to(self.store.data)
-        self.assertEqual(out.getvalue(), f"[Dot Bridge] 新交接单：请读 {there}（编号 {tag}）\n")
-        self.assertEqual(self.prompt("this-session"), f"[Dot Bridge] 新交接单：请读 {note}（编号 {tag}）\n")
+        self.assertEqual(out.getvalue(), self.line(there, delivery))
+        self.assertEqual(self.prompt("this-session"), self.line(note, delivery))
 
     def test_a_chosen_session_only(self):
         session_inbox.register(self.store.data, self.work, "chosen-session")
@@ -870,10 +876,10 @@ class SettleTests(_On):
             return original(store, records, **kwargs)
 
         with patch.object(handoff, "add_records", racing):
-            self.running()
-        self.assertTrue(handoff.settle_sessions(self.store, self.config))
+            self.running()   # which settles it itself once its record is there
         record, = self.records()
         self.assertEqual((record["outcome"], record["claimed_by"]), ("claimed", session_inbox.session_key("fast-session")))
+        self.assertFalse(handoff.settle_sessions(self.store, self.config))
         self.assertEqual(self.files(session_inbox.claimed_dir), [])
         # One no record ever names goes after a week (sweep).
         session_inbox.deliver(self.store.data, self.work, "[Dot Bridge] x")
@@ -1007,9 +1013,9 @@ class GateTests(_On):
         self.assertTrue(self.preview(A)["groups"][0]["running_hooks"])
 
     def test_without_the_session_report_or_in_settings_that_do_not_parse_they_are_off(self):
-        # Review S1 (round 4): the three go only with the reminder, and starting writes them again only where the
+        # Review S1 (round 4): the four go only with the reminder, and starting writes them again only where the
         # session report is (Git Bash installed or removed, a portable install folder moved): with the report taken
-        # out by hand they may run nothing, so the dialog offers the tick again (it writes all four). Settings Claude
+        # out by hand they may run nothing, so the dialog offers the tick again (it writes them all). Settings Claude
         # Code cannot parse run no hook. Positive control: the one taking handoffs in is there all the same (all the
         # gate looked at before).
         path = self.work / ".claude/settings.local.json"
@@ -1151,7 +1157,7 @@ class UninstallTests(unittest.TestCase):
             # Positive control: taking back only the session report's event, as before, leaves the others running.
             with patch.object(installer, "HOOK_EVENTS", installer.HOOK_EVENTS[:1]):
                 partial, _ = installer.strip_settings(merged, installer._hook_commands(root, work), False)
-            self.assertEqual(sorted(partial["hooks"]), ["SessionEnd", "UserPromptSubmit"])
+            self.assertEqual(sorted(partial["hooks"]), ["FileChanged", "SessionEnd", "UserPromptSubmit"])
             with redirect():
                 installer.unmerge_all(root, False)
             self.assertEqual(json.loads(settings.read_text("utf-8")),

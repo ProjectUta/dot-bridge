@@ -260,7 +260,8 @@ class CatalogTests(unittest.TestCase):
         # list / リスト, not roster / 名簿; 本机 is this device / この端末; 终端 is a terminal; a device is 端末 (GitHub's
         # device flow is デバイス認証); Git worktree / Git ワークツリー; 升级 is 更新 in Japanese; read access; clone
         # folder; a handoff file is 引き継ぎファイル.
-        for_ai = {"device_brief", "batch_handoff_header", "handoff_meta", "handoff_id_hint"}   # only the AI reads these
+        # Only the AI reads these.
+        for_ai = {"device_brief", "batch_handoff_header", "batch_handoff_header_auto", "handoff_meta", "handoff_id_hint"}
         self.assertEqual(for_ai - i18n.CATALOGS["zh"].keys(), set())
         problems = []
         for key in i18n.CATALOGS["zh"]:

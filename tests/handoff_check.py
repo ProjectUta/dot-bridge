@@ -299,10 +299,10 @@ class HandoffJourney(RepositoryFixture):
         self.assertEqual((record["mode"], record["session"], record["claimed_by"]),
                          ("running", session_inbox.session_key(SESSION), session_inbox.session_key(SESSION)))
         settings = json.loads((self.work / ".claude/settings.local.json").read_text("utf-8"))
-        self.assertEqual(sorted(settings["hooks"]), ["SessionEnd", "SessionStart", "UserPromptSubmit"])
+        self.assertEqual(sorted(settings["hooks"]), ["FileChanged", "SessionEnd", "SessionStart", "UserPromptSubmit"])
         note = self.store.handoff_dir(GROUP) / record["note"].split("/")[-1]
-        self.assertEqual([line.strip() for line in self.said], [f"[Dot Bridge] 新交接单：请读 {note}（编号 "
-                                                                f"{record['delivery'][-13:-5]}）"])
+        self.assertEqual([line.strip() for line in self.said],
+                         [handoff.t("handoff_inbox_line", "zh", path=note)])
         # The read letter went again with its own handoff file, from the group's folder, as one prompt.
         prompt, = self.copied
         self.assertIn(str(self.store.handoff_path(dict(repo=GROUP, filename=THIRD,

@@ -413,14 +413,23 @@ def quote_path(path):
 
 REPORT = "session-report"
 HANDOFF = "handoff-inbox"
+WAKE = "handoff-wake"
 # The Claude Code hooks this installation writes into a working folder, by event, each as its main.py subcommand, in
-# their order: the session report, and the three that hand letters to a running session (swall.session_inbox).
+# their order: the session report, and the four that hand letters to a running session (swall.session_inbox). Each
+# event's go into a group without a matcher, but for WAKE, whose groups name the folder's bell (_wake_groups).
 HOOK_EVENTS = (("SessionStart", (REPORT, "session-start")), ("UserPromptSubmit", (HANDOFF,)),
-               ("SessionEnd", ("session-end",)))
+               ("SessionEnd", ("session-end",)), ("FileChanged", (WAKE,)))
 HOOK_SUBCOMMANDS = tuple(sub for _, subs in HOOK_EVENTS for sub in subs)
 # The letter reminder is the session report. The hooks for running sessions go in only once the user ticks them
 # (swall.hooks), and stay as long as the one that takes handoffs in (HANDOFF) is there.
-RUNNING = ("session-start", HANDOFF, "session-end")
+RUNNING = ("session-start", HANDOFF, "session-end", WAKE)
+# How WAKE's command ends, in sh and in PowerShell: a FileChanged hook in the background (asyncRewake) that exits 2
+# wakes the session, and so would Python (no such file) and an older main.py (no such subcommand), which exit 2 on
+# their own errors. So WAKE exits 75 (session_inbox.RUNG) for that, only 75 becomes 2, and everything else 0. In
+# PowerShell the test is inside a quoted word: sh, too, parses it then and exits 0 (_ps_command); written out, sh
+# exits 2 on it, a syntax error.
+_SH_RUNG = "; [ $? -eq 75 ] && exit 2; exit 0"
+_PS_RUNG = "; Invoke-Expression 'if ($LASTEXITCODE -eq 75) { exit 2 }'"
 _PS_QUOTES = "'‘’‚‛"   # PowerShell takes the typographic single quotes for quotes as well
 # Where Claude Code looks for Git Bash when CLAUDE_CODE_GIT_BASH_PATH names none (its install troubleshooting page):
 # Git for Windows' default folders, then the Git installation of the git on PATH.
@@ -498,7 +507,8 @@ def hook_command(root, folder, sub=REPORT, shell=None):
     in (shell: hook_shell's, found now when not given): PowerShell's (hook_entry names it), else sh's. It runs the
     installation's own Python (venv_python: the bundled one of a portable install). It never exits 2, with which a
     UserPromptSubmit hook blocks the prompt: with this installation's folder deleted by hand it does nothing; with a
-    main.py that does not know sub (an older version after a downgrade), or none, it exits 0 all the same."""
+    main.py that does not know sub (an older version after a downgrade), or none, it exits 0 all the same. Only
+    WAKE's exits 2, when WAKE says to wake the session (_SH_RUNG)."""
     if (shell or hook_shell()) == "powershell":
         return _ps_command(root, folder, sub)
     return _sh_command(root, folder, sub)
@@ -506,7 +516,7 @@ def hook_command(root, folder, sub=REPORT, shell=None):
 
 def _sh_command(root, folder, sub=REPORT, python=None):
     # Run only while this installation is there; a session report always exits 0 by itself (and was written so before).
-    tail = "" if sub == REPORT else " || exit 0"
+    tail = "" if sub == REPORT else _SH_RUNG if sub == WAKE else " || exit 0"
     return f"[ -f {quote_path(root / 'main.py')} ] || exit 0; {_unguarded_command(root, folder, sub, python)}{tail}"
 
 
@@ -520,9 +530,10 @@ def _unguarded_command(root, folder, sub=REPORT, python=None):
 def _ps_command(root, folder, sub=REPORT, python=None):
     # PowerShell that sh, too, parses and exits 0 with (should an older Claude Code run it in Git Bash after all): no
     # call operator, braces or parentheses, every path one quoted word, an alias naming the interpreter. A missing
-    # interpreter or main.py, or any exit code of it, ends in exit 0.
+    # interpreter or main.py, or any exit code of it, ends in exit 0 (but for WAKE's one: _PS_RUNG).
     return (f"Set-Alias dotbridge-python {_ps_quote((python or venv_python(root)).as_posix())}; dotbridge-python -I "
-            f"{_ps_quote((root / 'main.py').as_posix())} {sub} --repo {_ps_quote(Path(folder).as_posix())}; exit 0")
+            f"{_ps_quote((root / 'main.py').as_posix())} {sub} --repo {_ps_quote(Path(folder).as_posix())}"
+            f"{_PS_RUNG if sub == WAKE else ''}; exit 0")
 
 
 def hook_entry(root, folder, sub=REPORT, shell=None):
@@ -531,21 +542,69 @@ def hook_entry(root, folder, sub=REPORT, shell=None):
     Windows always did), where the sh form runs, as this installation's session report always has; on Windows without
     Git Bash it would run it in PowerShell, but "shell": "powershell" says so for any version that knows the field.
     (Before Claude Code 2.1.310 that field started PowerShell 7 only, with no fallback to Windows PowerShell: so it is
-    not written where Git Bash is.)"""
+    not written where Git Bash is.) WAKE runs in the background and wakes the session when it exits 2."""
     shell = shell or hook_shell()
     entry = {"type": "command", "command": hook_command(root, folder, sub, shell)}
     if shell == "powershell":
         entry["shell"] = "powershell"
+    if sub == WAKE:
+        entry["asyncRewake"] = True
     return entry
 
 
-def hook_entries(root, folder, *, running=True, shell=None):
-    """{event: [entry, ...]} of the hooks this installation writes into folder: the session report, and with running
-    the three for running sessions; an event with none of them is left out."""
-    shell = shell or hook_shell()
-    rows = {event: [hook_entry(root, folder, sub, shell) for sub in subs if running or sub not in RUNNING]
-            for event, subs in HOOK_EVENTS}
-    return {event: entries for event, entries in rows.items() if entries}
+def hook_groups(root, folder, *, running=True, shell=None):
+    """{event: [group, ...]} of the hooks this installation writes into folder: the session report, and with running
+    the four for running sessions; an event with none of them is left out."""
+    rows = {}
+    for event, subs in HOOK_EVENTS:
+        entries = [hook_entry(root, folder, sub, shell) for sub in subs if running or sub not in RUNNING]
+        if entries:
+            rows[event] = _wake_groups(root, folder, *entries) if WAKE in subs else [{"hooks": entries}]
+    return {event: groups for event, groups in rows.items() if groups}
+
+
+def _wake_groups(root, folder, entry):
+    """The FileChanged groups with WAKE's entry. A matcher there does two things (Claude Code's hooks page): its parts
+    between | are the files to watch, and the whole, a regular expression, picks the hooks to run by the name of the
+    file that changed: the bell's path, then its name. (Named with watchPaths instead, the bell is watched no more
+    once the session has been in another folder.) A path a regular expression would read otherwise (C++) makes the
+    matcher none at all: then one group names the path, with a hook that does nothing, and WAKE's has no matcher, which
+    runs for every file watched. One with a | (macOS) cannot be named: no WAKE there, and handoffs are taken in at the
+    next prompt."""
+    bell = _bell(root, folder)
+    if "|" in bell:
+        return []
+    if re.search(r"[\\^$*+?()\[\]{}]", bell):
+        return [{"matcher": bell, "hooks": [{"type": "command", "command": "exit 0"}]}, {"hooks": [entry]}]
+    return [{"matcher": f"{bell}|{bell.rpartition('/')[2]}", "hooks": [entry]}]
+
+
+def _bell(root, folder):
+    """The bell of folder in the installation at root (swall.session_inbox.bell_path), as a matcher names it."""
+    data = _locations().data_dir(root)
+    from swall import session_inbox
+    return Path(session_inbox.bell_path(data, folder)).as_posix()
+
+
+_BELL = re.compile(r"(.+)/handoff/bells/[0-9a-f]{16}/dot-bridge\.bell")
+
+
+def _bell_root(path):
+    """The installation whose bell (_bell) path is, or None. Spelled out here: uninstalling knows its own without
+    swall."""
+    found = _BELL.fullmatch(path)
+    data = Path(found[1]) if found else None
+    return data.parent if found and data == _locations().data_dir(data.parent) else None
+
+
+def _watch_root(group):
+    """The installation whose group that only names the bell to watch this is (_wake_groups: a matcher that is nothing
+    but its path, a hook that does nothing), or None: a user's own exit 0 under any other matcher is none."""
+    matcher, entries = (group.get("matcher"), group.get("hooks")) if isinstance(group, dict) else (None, None)
+    if (not isinstance(matcher, str) or not isinstance(entries, list) or not entries
+            or any(_command_text(entry) != "exit 0" for entry in entries)):
+        return None
+    return _bell_root(matcher)
 
 
 def _hook_forms(root, folder, aliases=()):
@@ -571,7 +630,7 @@ def _command_text(entry):
 
 _PS_WORD = f"'((?:[^{_PS_QUOTES}]|" + "|".join(q + q for q in _PS_QUOTES) + ")*)'"
 _PS_HOOK = re.compile(f"Set-Alias dotbridge-python {_PS_WORD}; dotbridge-python -I {_PS_WORD} ([a-z-]+) --repo "
-                      f"{_PS_WORD}; exit 0")
+                      f"{_PS_WORD}(?:{re.escape(_PS_RUNG)})?; exit 0")
 _PYTHON_NAME = r"(?:py|pythonw?(?:\d+(?:\.\d+)*)?)(?:\.exe)?"
 
 
@@ -589,11 +648,8 @@ def _hook_call(command, roots):
                 or not re.fullmatch(_PYTHON_NAME, os.path.normcase(Path(python).name))):
             return None, None, False
         return path.parent, sub, found.end() != len(command)
-    lexer = shlex.shlex(command, posix=True, punctuation_chars="();<>|&`")
-    lexer.whitespace_split = True
-    lexer.commenters = ""
     try:
-        args = list(lexer)
+        args = _sh_words(command)
     except ValueError:
         return None, None, False
     guard = None
@@ -618,9 +674,16 @@ def _hook_call(command, roots):
         return None, None, False
     if tail[:1] == ["--repo"] and len(tail) >= 2:
         tail = tail[2:]
-    if sub != REPORT and tail == ["||", "exit", "0"]:
-        tail = []   # _sh_command's "never exit 2"
+    if sub != REPORT and tail == (_sh_words(_SH_RUNG) if sub == WAKE else ["||", "exit", "0"]):
+        tail = []   # _sh_command's "never exit 2", and WAKE's one way to
     return path.parent, sub, bool(tail)
+
+
+def _sh_words(command):
+    lexer = shlex.shlex(command, posix=True, punctuation_chars="();<>|&`")
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    return list(lexer)
 
 
 def _report_hook(command, roots):
@@ -731,6 +794,51 @@ def _merge_event(event, groups, entries, forms, roots, path, kept=None):
     return merged, ours
 
 
+def _merge_wake(groups, root, folder, forms, roots, path, shell, keep_shells=False):
+    """The FileChanged groups with WAKE in the current form (_wake_groups), as _merge_event does the other events: its
+    groups have matchers of their own, so it stays where it is only in the right one, and is written again there (what
+    the user set on it stays; in its own shell's form with keep_shells), else where the first of them was. Hooks the
+    user put into one of those groups stay in it, its matcher naming the bell as it is now; no other is touched."""
+    groups, _ = _merge_event("FileChanged", groups, {}, forms, roots, path)   # another installation's, as elsewhere
+
+    def mine(entry):
+        command = _command_text(entry)
+        target, sub, extended = _hook_call(command, roots)
+        return _same_command(command, forms[WAKE]) or (sub == WAKE and target in roots and not extended)
+
+    found = next((entry for group in groups for entry in group["hooks"] if mine(entry)), None)
+    entry = hook_entry(root, folder, WAKE, entry_shell(found) if keep_shells and found else shell)
+    if found:
+        entry = dict({key: value for key, value in found.items() if key != "shell"}, **entry)
+    missing, merged, place = _wake_groups(root, folder, entry), [], None
+    for group in groups:
+        watched = _watch_root(group)
+        first = next((index for index, row in enumerate(group["hooks"]) if mine(row)), None)
+        if watched in roots or first is not None:
+            place = len(merged) if place is None else place
+        if watched is not None:   # this installation's while it is the one written now, another's while that is there
+            if group in missing:
+                missing.remove(group)
+            elif watched in roots or _missing_report(watched):
+                continue
+        elif first is not None:
+            hooks = [row for row in group["hooks"] if not mine(row)]
+            right = {"hooks": [entry]} if not group.get("matcher") else {"matcher": group["matcher"], "hooks": [entry]}
+            if right in missing:
+                missing.remove(right)
+                hooks.insert(first, entry)
+            elif group.get("matcher"):
+                group = dict(group, matcher="|".join(_bell(root, folder) if _bell_root(part) in roots else part
+                                                     for part in str(group["matcher"]).split("|")))
+            if not hooks:
+                continue
+            group = dict(group, hooks=hooks)
+        merged.append(group)
+    place = len(merged) if place is None else place
+    merged[place:place] = missing
+    return merged
+
+
 def _running_there(hooks, forms, roots):
     """Whether settings' hooks have this installation's hook that takes handoffs in (HANDOFF, any form of it, no
     command of the user's after it): then the hooks for running sessions are on."""
@@ -747,7 +855,8 @@ def _running_there(hooks, forms, roots):
 def _only_ours(settings, root, folder, aliases, me):
     """Whether Claude settings (as read) hold this installation's hooks (any spelling of root: aliases) and nothing
     else of anyone's but a BRIDGE_ME of me."""
-    stripped, removed = strip_settings(settings, _hook_commands(root, folder, aliases), False)
+    stripped, removed = strip_settings(settings, _hook_commands(root, folder, aliases), False,
+                                       roots=(root, root.resolve(), *aliases))
     env = stripped.get("env")
     if isinstance(env, dict) and env.get("BRIDGE_ME") == me:
         stripped = dict(stripped, env={k: v for k, v in env.items() if k != "BRIDGE_ME"})
@@ -757,7 +866,7 @@ def _only_ours(settings, root, folder, aliases, me):
 
 
 def merge_settings(root, folder, me, preview, *, keep_me=False, running=None, aliases=(), keep_shells=False):
-    """Merges this installation's hooks (the session report; with running the three for running sessions) in the
+    """Merges this installation's hooks (the session report; with running the four for running sessions) in the
     current form (hook_shell; what the user set on an entry, a timeout, stays) and env.BRIDGE_ME into folder's Claude
     settings. keep_me: a BRIDGE_ME of another value already there stays as it is (rewriting the hooks to keep what is
     there). running: the hooks for running sessions too (the user ticked them); None keeps them as they are, written
@@ -769,8 +878,7 @@ def merge_settings(root, folder, me, preview, *, keep_me=False, running=None, al
     the new ones follow hook_shell (swall.hooks: where Git Bash cannot be told)."""
     path = folder / ".claude/settings.local.json"
     shell = hook_shell()
-    snippet = {"env": {"BRIDGE_ME": me}, "hooks": {event: [{"hooks": rows}] for event, rows in
-                                                   hook_entries(root, folder, running=bool(running), shell=shell).items()}}
+    snippet = {"env": {"BRIDGE_ME": me}, "hooks": hook_groups(root, folder, running=bool(running), shell=shell)}
     original = None
     try:
         for item in (path.parent, path):
@@ -787,17 +895,16 @@ def merge_settings(root, folder, me, preview, *, keep_me=False, running=None, al
                     json.loads(original.decode("utf-8-sig"), parse_constant=invalid_constant))
         if not isinstance(settings, dict):
             raise ValueError(_installer_text("需要 JSON 对象", "Expected a JSON object", "JSON オブジェクトが必要です"))
-        before = _identity_before(settings, me, folder, _hook_commands(root, folder, aliases))
+        roots = (root, root.resolve(), *aliases)
+        before = _identity_before(settings, me, folder, _hook_commands(root, folder, aliases), roots)
         env = settings.setdefault("env", {})
         hooks = settings.setdefault("hooks", {})
         if not isinstance(env, dict) or not isinstance(hooks, dict):
             raise ValueError(_installer_text("env 和 hooks 必须是对象", "env and hooks must be objects",
                                              "env と hooks はオブジェクトにしてください"))
         forms = _hook_forms(root, folder, aliases)
-        roots = (root, root.resolve(), *aliases)
         running = bool(running) or (running is None and _running_there(hooks, forms, roots))
-        snippet["hooks"] = {event: [{"hooks": rows}] for event, rows in
-                            hook_entries(root, folder, running=running, shell=shell).items()}
+        snippet["hooks"] = hook_groups(root, folder, running=running, shell=shell)
         for event, subs in HOOK_EVENTS:
             subs = [sub for sub in subs if running or sub not in RUNNING]
             if not subs:
@@ -806,6 +913,11 @@ def merge_settings(root, folder, me, preview, *, keep_me=False, running=None, al
             if not isinstance(groups, list):
                 raise ValueError(_installer_text(f"{event} 必须是数组", f"{event} must be an array",
                                                  f"{event} は配列にしてください"))
+            if WAKE in subs:
+                hooks[event] = _merge_wake(groups, root, folder, forms, roots, path, shell, keep_shells)
+                if not hooks[event]:
+                    del hooks[event]   # a bell that cannot be named (_wake_groups), and nothing else there
+                continue
             entries = {sub: hook_entry(root, folder, sub, shell) for sub in subs}
             by_shell = ({form: {sub: hook_entry(root, folder, sub, form) for sub in subs}
                          for form in ("bash", "powershell")} if keep_shells else None)
@@ -829,6 +941,11 @@ def merge_settings(root, folder, me, preview, *, keep_me=False, running=None, al
         return _installer_text("已预览 Claude 设置", "Previewed the Claude settings", "Claude 設定をプレビューしました")
     if not kept:
         _remember_identity(root, folder, before, me)
+    if running:
+        try:
+            Path(_bell(root, folder)).parent.mkdir(parents=True, exist_ok=True)   # there for a session that opens next
+        except OSError:
+            pass   # made when the bell rings (session_inbox.ring)
     if original is None or settings != json.loads(original.decode("utf-8-sig")):
         path.parent.mkdir(exist_ok=True)
         backup = path.with_suffix(".json.bak")
@@ -851,9 +968,10 @@ def _same_command(command, ours):
     return command in ours
 
 
-def strip_settings(settings, commands, drop_identity, *, notice_roots=()):
+def strip_settings(settings, commands, drop_identity, *, notice_roots=(), roots=()):
     """去掉本安装合并的钩子（HOOK_EVENTS 里的每一类）：命令与安装器生成的那条（commands 之一）完全相同才算；
-    用户在后面接了自己的操作的，原样保留。可选去掉 env.BRIDGE_ME。
+    用户在后面接了自己的操作的，原样保留。roots（安装目录的各种写法）：只写铃的路径的那一组（_watch_root）也去掉。
+    可选去掉 env.BRIDGE_ME。
     只整理因此变空的容器；用户自己的其他设置原样保留。返回 (新设置, 是否改动)。"""
     data = json.loads(json.dumps(settings))
     changed = False
@@ -863,6 +981,9 @@ def strip_settings(settings, commands, drop_identity, *, notice_roots=()):
             continue
         groups, removed = [], False
         for group in hooks[event]:
+            if _watch_root(group) in roots:
+                removed = True
+                continue
             if isinstance(group, dict) and isinstance(group.get("hooks"), list):
                 keep = []
                 for entry in group["hooks"]:
@@ -1011,7 +1132,7 @@ def _added_here(settings, removed, me, folder):
     return isinstance(env, dict) and env.get("BRIDGE_ME") != me
 
 
-def _identity_before(settings, me, folder, commands):
+def _identity_before(settings, me, folder, commands, roots):
     """merge_settings 写入之前，这个文件夹里 BRIDGE_ME 的状态。已经等于 me、又带着本安装的钩子时，
     多半是以前的版本写的：能确定是本安装加的记成原来没有，否则记成不知道，不当成原来就有。"""
     env = settings.get("env")
@@ -1019,7 +1140,7 @@ def _identity_before(settings, me, folder, commands):
         return {"before": "absent"}
     if env["BRIDGE_ME"] != me:
         return {"before": "other", "value": env["BRIDGE_ME"]}
-    stripped, removed = strip_settings(settings, commands, False)
+    stripped, removed = strip_settings(settings, commands, False, roots=roots)
     if not removed:
         return {"before": "same"}
     return {"before": "absent" if _added_here(stripped, removed, me, folder) else "unknown"}
@@ -1080,7 +1201,7 @@ def unmerge_settings(root, folder, me, preview, *, aliases=()):
     aliases：安装目录的其他写法（例如解析链接前的路径），安装时可能用它生成了钩子命令。"""
     path = folder / ".claude/settings.local.json"
     backup = path.with_suffix(".json.bak")
-    commands = _hook_commands(root, folder, aliases)
+    commands, roots = _hook_commands(root, folder, aliases), (root, root.resolve(), *aliases)
     for item in (path.parent, path, backup):
         if os.path.lexists(item):
             info = item.lstat()
@@ -1100,16 +1221,16 @@ def unmerge_settings(root, folder, me, preview, *, aliases=()):
                 raise ValueError(_installer_text("需要 JSON 对象", "Expected a JSON object", "JSON オブジェクトが必要です"))
         except (ValueError, OSError) as error:
             return _installer_text(f"警告：{path} 无法解析（{error}），未自动清理；请手动删掉其中指向 {root} 的钩子"
-                                   "（SessionStart、UserPromptSubmit、SessionEnd 下的）",
+                                   f"（{'、'.join(event for event, _ in HOOK_EVENTS)} 下的）",
                                    f"Warning: {path} cannot be parsed ({error}) and was not cleaned up automatically. "
-                                   f"Delete the hooks in it that point to {root} (under SessionStart, UserPromptSubmit "
-                                   "and SessionEnd) by hand",
+                                   f"Delete the hooks in it that point to {root} (under "
+                                   f"{', '.join(event for event, _ in HOOK_EVENTS)}) by hand",
                                    f"警告：{path} を解析できないため（{error}）、自動では片付けていません。"
-                                   f"その中の {root} を指すフック（SessionStart、UserPromptSubmit、SessionEnd の下）を"
+                                   f"その中の {root} を指すフック（{'、'.join(event for event, _ in HOOK_EVENTS)} の下）を"
                                    "手動で削除してください"
                                    ) + _identity_hint(root, folder, path)
         installed_me = _identity(settings)
-        current, removed = strip_settings(settings, commands, False, notice_roots=(root, root.resolve(), *aliases))
+        current, removed = strip_settings(settings, commands, False, notice_roots=roots, roots=roots)
         current, action = reclaim_identity(root, folder, current, me, removed)
         if not removed and action in (None, "uncertain"):
             notes.append(_installer_text(f"{path}：没有本安装合并的项", f"{path} · nothing merged by this installation",
@@ -1160,8 +1281,8 @@ def unmerge_settings(root, folder, me, preview, *, aliases=()):
         try:
             saved = json.loads(backup.read_bytes().decode("utf-8-sig"), parse_constant=invalid_constant)
             # 身份也要对得上：安装前若是别的 BRIDGE_ME、收回后又没改回它，这份备份是唯一的记录，不能删。
-            redundant = (isinstance(saved, dict) and strip_settings(saved, commands, True)[0]
-                         == strip_settings(current or {}, commands, True)[0]
+            redundant = (isinstance(saved, dict) and strip_settings(saved, commands, True, roots=roots)[0]
+                         == strip_settings(current or {}, commands, True, roots=roots)[0]
                          and _identity(saved) in (None, installed_me, _identity(current)))
         except (ValueError, OSError):
             redundant = False
@@ -1269,7 +1390,7 @@ def _hook_left(root, folder, aliases):
     except (ValueError, RecursionError):
         settings = None
     if isinstance(settings, dict) and not linked:
-        return remains if strip_settings(settings, commands, False)[1] else None
+        return remains if strip_settings(settings, commands, False, roots=(root, root.resolve(), *aliases))[1] else None
     text = raw.decode("utf-8-sig", "replace").replace("\\/", "/")
     forms = {form for command in commands
              for form in (command, json.dumps(command)[1:-1], json.dumps(command, ensure_ascii=False)[1:-1])}

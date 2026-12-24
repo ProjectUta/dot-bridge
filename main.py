@@ -571,17 +571,19 @@ def _unasked_scan():
     return sys.platform == "win32" and sys.stdin is None and sys.stdout is None and sys.stderr is None
 
 
-SESSION_HOOKS = ("session-start", "handoff-inbox", "session-end")
+SESSION_HOOKS = ("session-start", "handoff-inbox", "session-end", "handoff-wake")
 
 
 def _session_hook(args, data):
     """The Claude Code hooks of a working folder that hand letters to a running session (swall.session_inbox): taken
     here, before argparse and config.json (and, run as a script, before the portable layout is prepared), and always
-    0, whatever goes wrong (an exit code 2 of the UserPromptSubmit hook would block what the user is sending).
+    0, whatever goes wrong (an exit code 2 of the UserPromptSubmit hook would block what the user is sending), but for
+    handoff-wake with a handoff for this session: 75, which its hook command turns into the 2 that wakes the session.
     Standard library only."""
     try:
         from swall import session_inbox
-        return session_inbox.run(args, data)
+        code = session_inbox.run(args, data)
+        return code if args[0] == session_inbox.WAKE and code == session_inbox.RUNG else 0
     except BaseException:
         return 0
 
@@ -590,7 +592,7 @@ def entry(argv=None, *, data=None, config=None, store=None, gh_runner=None):
     """命令行入口。scan 在导入其他 swall 模块、读 config 前记录开始，持扫描锁发布结束结果。
 
     health 判定独立于 config。session-report 先匹配项目，再用 health 和 verdict 生成首行，配置读不出时只报本体。
-    会话钩子（session-start、handoff-inbox、session-end）最先分流，不经 argparse，一律以 0 退出。"""
+    会话钩子（SESSION_HOOKS）最先分流，不经 argparse，一律以 0 退出（只有 handoff-wake 要叫醒会话时是 75）。"""
     args = sys.argv[1:] if argv is None else list(argv)
     if data is None:
         data = store.data if store is not None else ROOT / "data"

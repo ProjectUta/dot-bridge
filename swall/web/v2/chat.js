@@ -196,7 +196,7 @@
       window.DotBridgeHandoff.takeOver(was, node);
       return;
     }
-    ["class", "title", "aria-expanded", "aria-controls", "aria-selected"].forEach(function (name) {
+    ["class", "title", "data-widest", "aria-expanded", "aria-controls", "aria-selected"].forEach(function (name) {
       var value = node.getAttribute(name);
       if (value === was.getAttribute(name)) return;
       if (value === null) was.removeAttribute(name);
@@ -204,6 +204,7 @@
     });
     was.disabled = node.disabled;
     patchChildren(was, Array.prototype.slice.call(node.childNodes));
+    if (node.dotBridgeLine) window.DotBridgeHandoff.takeOver(was, node);   // from here on it follows its session itself
   }
 
   function part(el, name) {
@@ -722,14 +723,16 @@
     return (msg.group || state.groupId || "") + "/" + msg.filename;
   }
 
-  // Hands this letter off (handoff_dialog.js): straight to the default the button names, or in the dialog (always with
-  // choose), where without a default the last target it reached is preselected again.
-  function handOff(msg, choose) {
+  // Hands this letter off (handoff_dialog.js): straight to the default the button names, or the way just chosen for it
+  // (a running session, a new one), or in the dialog (always with choose), where without a default the last target it
+  // reached is preselected again.
+  function handOff(msg, choose, way) {
     var ref = { group: msg.group || state.groupId, filename: msg.filename, blob: msg.blob || null };
     window.DotBridgeHandoff.open({
       key: handoffKey(msg),
       refs: [ref],
       choose: choose,
+      way: way,
       lastTarget: window.DotBridgeHandoff.lastTarget(msg.handoffs),
       onDone: function (res) {
         refreshLocal();
@@ -1427,7 +1430,7 @@
           state.focusWarningSha = wSha;
           state.lastAppliedFocus = "warning:" + wSha;
           if (wGroup) {
-            window.DotBridgeData.chatFocus(wGroup, "warning:" + wSha);
+            tellFocus(wGroup, "warning:" + wSha);
           }
         }
         loadWarningChange(wGroup, wSha, f.path);
@@ -1436,7 +1439,7 @@
           state.focusWarningSha = null;
           state.lastAppliedFocus = null;
           if (wGroup) {
-            window.DotBridgeData.chatFocus(wGroup, null);
+            tellFocus(wGroup, null);
           }
         }
         renderFeed({ preserveAnim: true });
@@ -1520,7 +1523,7 @@
         state.lastAppliedFocus = null;
         renderFeed({ preserveAnim: true });
         if (wGroup) {
-          window.DotBridgeData.chatFocus(wGroup, null);
+          tellFocus(wGroup, null);
         }
       } else {
         if (state.expandedId !== null) {
@@ -1532,7 +1535,7 @@
         state.lastAppliedFocus = wSha ? ("warning:" + wSha) : null;
         renderFeed({ preserveAnim: true });
         if (wGroup && wSha) {
-          window.DotBridgeData.chatFocus(wGroup, "warning:" + wSha);
+          tellFocus(wGroup, "warning:" + wSha);
         }
       }
     });
@@ -2276,7 +2279,8 @@
     function handoffButton(opts) {
       return part(window.DotBridgeHandoff.splitButton(Object.assign({
         key: handoffKey(msg),
-        onGo: function (choose) { handOff(msg, choose); },
+        group: msg.group || state.groupId,
+        onGo: function (choose, way) { handOff(msg, choose, way); },
         onError: function (text) { showToast(text); }
       }, opts)), "handoff-split");
     }
@@ -2304,16 +2308,11 @@
           state.expandedId = null;
           state.focusId = null;
           clearReplyTarget(true);
-          // The letter open here is the window's target in the backend too. A refresh that reads it there before it is
-          // cleared would open the letter again: until then it counts as the one shown last. Closed here and now: the
-          // refresh ignoring brings may be over already, and one that finds nothing new draws nothing.
-          state.lastAppliedFocus = msgKey;
+          // Closed here and now: the refresh ignoring brings may be over already, and one that finds nothing new draws
+          // nothing.
+          state.lastAppliedFocus = null;
           renderFeed({ preserveAnim: true });
-          Promise.resolve(window.DotBridgeData.chatFocus(state.groupId, null)).catch(function () {
-            return null;
-          }).then(refreshLocal).then(function () {
-            if (state.lastAppliedFocus === msgKey && state.expandedId !== msgKey) state.lastAppliedFocus = null;
-          });
+          tellFocus(state.groupId, null).catch(function () { return null; }).then(refreshLocal);
         });
       });
       offer("ignore", ignoreBtn, "chat.ignore_btn");
@@ -2446,10 +2445,10 @@
     }
     if (fresh ? Boolean(lastHandoff || (msg.pending && msg.queue_key)) : offered.handoffLine) {
       offered.handoffLine = true;
-      var handoffLine = window.DotBridgeHandoff.recordLine(lastHandoff, function (text) { showToast(text); });
+      var earlier = null;
       if (handoffs.length > 1) {
         // Every handoff before the last, on request (a new one changes this line only).
-        var earlier = document.createElement("button");
+        earlier = document.createElement("button");
         earlier.type = "button";
         earlier.className = "link-btn msg-record-link";
         earlier.textContent = T("chat.earlier_records", { n: handoffs.length - 1 });
@@ -2459,8 +2458,15 @@
           state.recordsOpen[msgKey] = !state.recordsOpen[msgKey];
           renderFeed({ preserveAnim: true });
         });
-        handoffLine.appendChild(earlier);
       }
+      var handoffLine = window.DotBridgeHandoff.recordLine(lastHandoff, function (text) { showToast(text); }, {
+        key: handoffKey(msg),
+        group: msg.group || state.groupId,
+        unread: Boolean(msg.pending),
+        held: msg.auto_held ? { code: msg.auto_held.code, who: msg.auto_held.who, sender: formatMessageSender(msg, false) } : null,
+        more: earlier,
+        onGo: function (way) { handOff(msg, false, way); }
+      });
       part(handoffLine, "handoff");
       dig.appendChild(handoffLine);
       if (handoffs.length > 1 && state.recordsOpen[msgKey]) {
@@ -2995,9 +3001,14 @@
       var isMine = Boolean(state.me && senderId && senderId === state.me);
       var starKey = state.groupId + "/" + msgKey;
       var starred = Object.prototype.hasOwnProperty.call(starPending, starKey) ? starPending[starKey] : Boolean(m.starred);
-      // What the card is made from. Not in it: the star, which changes in place, and "seen", which only takes the
-      // New badge away.
-      var source = JSON.stringify([Object.assign({}, m, { starred: null, seen: null }), titleByFilename[m.reply_to], state.me,
+      // What the card is made from. Not in it: the star, which changes in place, "seen", which only takes the New
+      // badge away, and what only the record line says: when a running session was reached (rung_at), and why the
+      // letter did not go to the AI by itself (auto_held).
+      var unrung = { starred: null, seen: null, auto_held: null };
+      if (Array.isArray(m.handoffs)) {
+        unrung.handoffs = m.handoffs.map(function (r) { return Object.assign({}, r, { rung_at: null }); });
+      }
+      var source = JSON.stringify([Object.assign({}, m, unrung), titleByFilename[m.reply_to], state.me,
         formatMessageSender(m, isMine), isMemberDeparted(senderId, m), formatRecipients(m), formatTimeLabel(m.time || ""),
         DotBridgeI18n.lang()]);
       var signature = source + JSON.stringify([state.focusId === msgKey, state.expandedId === msgKey,
@@ -3249,7 +3260,7 @@
           clearReplyTarget(true);
           renderFeed({ preserveAnim: true });
           if (state.groupId) {
-            window.DotBridgeData.chatFocus(state.groupId, null);
+            tellFocus(state.groupId, null);
           }
         } else {
           state.expandedId = msgKey;
@@ -3257,7 +3268,7 @@
           state.lastAppliedFocus = msgKey;
           activateReplyForMessage(m);
           var focusCall = state.groupId
-            ? window.DotBridgeData.chatFocus(state.groupId, msgKey)
+            ? tellFocus(state.groupId, msgKey)
             : Promise.resolve(null);
           drawOpened(m, focusCall, { preserveAnim: true });
           markMessageSeen(m, true);
@@ -3720,8 +3731,9 @@
         quiet: Boolean(m.quiet),
         // Every handoff record shows on the card: a new one (handed off again) or a handoff file gone redraws it.
         handoffs: (Array.isArray(m.handoffs) ? m.handoffs : []).map(function (r) {
-          return [r.id, r.outcome, r.note, r.label];
+          return [r.id, r.outcome, r.note, r.label, r.rung_at];
         }),
+        auto_held: m.auto_held ? [m.auto_held.code, m.auto_held.who] : null,   // why it did not go to the AI by itself
         starred: Boolean(m.starred),
         risk_level: m.risk_level || null,
         suspicious_instructions: m.suspicious_instructions || [],
@@ -3868,9 +3880,25 @@
       })
     : null;
 
+  // What is open here is this window's target in the backend too, and a refresh opens what it finds there (a notice, a
+  // letter chosen in the sidebar). What a refresh asked for before the backend had noted what was just opened or closed
+  // here is out of date: it would close the letter again and bring the one before back. told: how often something was
+  // opened or closed here; telling: how many of these the backend has yet to note.
+  var told = 0;
+  var telling = 0;
+  function tellFocus(group, focus) {
+    told += 1;
+    telling += 1;
+    function noted() { telling -= 1; }
+    var answer = Promise.resolve(window.DotBridgeData.chatFocus(group, focus));
+    answer.then(noted, noted);
+    return answer;
+  }
+
   var recentGroups = new Map();
   var refreshVersion = 0;
   function doRefresh(opts) {
+    var askedAt = telling ? -1 : told;
     var event = opts && opts.event;
     var groups = event && event.version === refreshVersion + 1 ? event.groups : null;
     var version = event && event.version;
@@ -4023,7 +4051,8 @@
         var nextReviewState = reviewState && reviewState.ok !== false ? reviewState : null;
         var nextSig = computeChatSignature(chatData, nextReviewState);
 
-        var incomingFocus = overrideFocus || chatData.focus || targetFocus || null;
+        var outOfDate = askedAt !== told && !groupChanged;   // tellFocus
+        var incomingFocus = overrideFocus || (outOfDate ? null : chatData.focus || targetFocus) || null;
         var parsedFocus = parseFocusValue(incomingFocus);
         var focusDidChange = false;
         if (parsedFocus.kind === "warning") {
@@ -4387,7 +4416,7 @@
     findDialog.close();
     if (changed) {
       // Passing a filename to chatFocus would select a review item.
-      var target = await window.DotBridgeData.chatFocus(row.group, null);
+      var target = await tellFocus(row.group, null);
       if (!target.ok) return showToast(target.error || T("chat.ux_stale"));
       await refreshLocal();
       if (row.group !== state.groupId) return showToast(T("chat.ux_stale"));
@@ -4602,7 +4631,7 @@
         clearReplyTarget(true);
         renderFeed({ preserveAnim: true });
         if (state.groupId) {
-          window.DotBridgeData.chatFocus(state.groupId, null);
+          tellFocus(state.groupId, null);
         }
       }
       scrollToEnd();

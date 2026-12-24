@@ -94,7 +94,10 @@ class HandoffTests(unittest.TestCase):
                 instructions = note.read_text("utf-8").split("\n## ")[1]
                 self.assertIn("team/letters", instructions)
                 self.assertIn("PROTOCOL.md", instructions)
-                self.assertNotRegex(instructions, r"\bmain\b(?!\.py)")
+                # The commands name this checkout's folder, whatever it is called.
+                said = instructions.replace(str(Path(__file__).resolve().parents[1]), "")
+                self.assertNotEqual(said, instructions)
+                self.assertNotRegex(said, r"\bmain\b(?!\.py)")
 
     def test_handoff_uses_configured_branch_and_dotbridge_confirmation(self):
         repo = dict(self.repo, branch="team/letters", scope="bridge")

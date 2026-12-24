@@ -614,7 +614,7 @@ run(async () => {
     const shown = () => [always().checked, always().disabled, always().closest("label").title];
     tickAlways(page);
     choose("running");
-    assert.deepEqual(shown(), [false, true, "The default keeps only where to hand off, not a running session"]);
+    assert.deepEqual(shown(), [false, true, "Later, one press goes to the default session (or a new one), not the one chosen here"]);
     choose("new");
     assert.deepEqual(shown(), [true, false, ""]);
     choose(way);

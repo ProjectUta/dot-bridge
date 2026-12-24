@@ -760,7 +760,7 @@ class ClientApiTests(unittest.TestCase):
             from datetime import datetime
             self.assertEqual(data["groups"], [dict(group="chat", label="chat", me="Me", unread=2, new=2, pending=1,
                                                     scanned_at=None, not_scanned=False, scope="repo",
-                                                    awaiting_write=False,
+                                                    awaiting_write=False, auto_handoff=False,
                                                     last_activity="2026-12-02T09:30:00", reminder_mode="dnd",
                                                     reminder_follow=True, alarm=False, band="active", shown_name="chat",
                                                     exposure="unknown", group_name="chat",
@@ -1041,8 +1041,13 @@ class ClientApiTests(unittest.TestCase):
                 self.assertEqual(self.api._current, self.store.item_key(self.api._checked_queue()[1][0]))
             drawer.run_js.assert_called_once()
             drawer.reset_mock()
+        # Something is being written (a letter handed off, say): what is open is noted all the same.
         with self.api._write_lock:
-            self.assertFalse(self.api.client_chat_focus("chat")["ok"])
+            self.assertTrue(self.api.client_chat_focus("chat", "bad.md")["ok"])
+            self.assertEqual(self.api.client_chat_target()["filename"], "bad.md")
+            self.assertTrue(self.api.client_chat_focus("chat")["ok"])
+            self.assertFalse(self.api.star_topic("chat", "bad.md", True)["ok"])
+        drawer.reset_mock()
         for group, focus in (("other", "bad.md"), ("chat", "warning:" + "b" * 40), ("absent", None)):
             self.assertFalse(self.api.client_chat_focus(group, focus)["ok"])
         self.assertEqual(self.api.client_chat_target(), dict(group="chat", label="chat", filename=None, chat_open=True))

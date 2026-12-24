@@ -170,7 +170,7 @@ class SupportedListTests(unittest.TestCase):
         listed = {place.partition(":")[0] for place in places() if place.endswith("(a list of the ids)")}
         self.assertLessEqual(WITH_LISTS, listed)
         named = {place.partition(":")[0] for place in sentences()}
-        self.assertLessEqual({"SPEC.md", *READMES}, named)
+        self.assertLessEqual(set(READMES), named)   # the interface and SPEC.md list them nowhere now
         for name in READMES:   # the sentence about sessions that are running, with a word after "Claude"
             self.assertTrue(any(text.startswith("- **") for place, text in sentences().items()
                                 if place.startswith(name + ":")), name)

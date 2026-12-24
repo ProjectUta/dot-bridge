@@ -1288,7 +1288,7 @@ run(async () => {
   mode.value = "running";
   page.fire(mode, "change");
   assert.equal(running.classList.contains("is-unseen"), false);
-  assert.ok(text(running).includes("An idle session does not wake up by itself"));
+  assert.ok(text(running).includes("An idle session wakes up and reads it"));
   assert.ok(confirm.disabled);                                        // the folder's hooks are off
   const tick = running.querySelector(".handoff-hooks-row input");
   assert.equal(text(tick.closest("label")), window.DotBridgeI18n.T("groupadmin.workdir_running_label"));
@@ -1314,7 +1314,8 @@ run(async () => {
                             ["o/g", "/work/g", true, null, true, true]]);
   const sessions = running.querySelector(".handoff-session-row select");
   assert.deepEqual(sessions.options.map(o => [o.value, text(o)]),
-                   [["", "The next session to speak in this folder"], [session.id, "Session c0ffee00"]]);
+                   [[session.id, "Session c0ffee00"], ["", "The next session to speak in this folder"]]);
+  assert.equal(sessions.value, "");                                   // none of them is the default
   sessions.value = session.id;
   page.fire(sessions, "change");
   page.fire(confirm, "click");
@@ -1715,6 +1716,46 @@ run(async () => {
     assert.equal(toast(), said);
     assert.ok(one(".ai-digest") && !all(".msg-actions .btn-soft").some(el => el.disabled));
   }
+});
+""")
+
+    def test_a_refresh_that_asked_too_early_leaves_the_letter_just_opened_or_closed(self):
+        # Opening a letter marks it as seen, which brings a refresh at once: it may ask which letter is this window's
+        # before the backend has noted the click, and closed it again, with the one before back in its place.
+        # Positive control: a target the backend gives later (a notice) opens its letter.
+        self.node(CHAT + r"""
+const ticks = async n => { for (let i = 0; i < n; i += 1) await new Promise(done => setImmediate(done)); };
+const opened = () => cards().filter(c => c.querySelector(".ai-digest")).map(c => text(c.querySelector(".msg-title")));
+run(async () => {
+  let focus = "1.md", at = 0;
+  const change = () => { chat.messages[2].title = "Title 3.md, " + (at += 1); };                 // something to draw
+  const page = card({
+    client_chat_target: async () => {
+      const now = focus;
+      await ticks(3);
+      return {ok: true, group: "o/g", chat_open: true, focus: now};
+    },
+    client_chat_focus: async (_group, name) => { await ticks(20); focus = name; return {ok: true}; }});
+  await page.ready;
+  await page.settle(60);
+  assert.deepEqual(opened(), ["Title 1.md"]);
+  for (const [press, then] of [["Title 2.md", ["Title 2.md"]], ["Title 2.md", []]]) {            // opened; closed again
+    change();
+    const before = window.DotBridgeV2.refresh();                                                // asked before the click
+    page.fire(all(".msg-title").find(el => text(el) === press), "click");
+    await before;
+    change();
+    await window.DotBridgeV2.refresh();                                                         // and one after it
+    assert.deepEqual(opened(), then);
+    await page.settle(60);
+    await window.DotBridgeV2.refresh();                                                         // noted by now
+    await page.settle(60);
+    assert.deepEqual([opened(), focus], [then, then.length ? "2.md" : null]);
+  }
+  focus = "1.md";
+  await window.DotBridgeV2.refresh();
+  await page.settle(60);
+  assert.deepEqual(opened(), ["Title 1.md"]);
 });
 """)
 

@@ -75,6 +75,9 @@ ALLOWED = {
     ("install_snapshot.py", "root",
      "subprocess.run([*powershell, str(Path(__file__).resolve().parent / tray_script),"):
         "not an installation: the release this script came with (its own tray script)",
+    ("install_snapshot.py", "root",
+     "return data.parent if found and data == _locations().data_dir(data.parent) else None"):
+        "not ours to work out: whose installation a bell's path in a folder's settings names, checked by data_dir",
     ("install_snapshot.py", "root", 'ico = (Path(__file__).parent / "swall/web/app.ico").read_bytes()'):
         "not an installation: the release this script came with (its icon for Dot Bridge.app)",
     ("install_snapshot.py", "root",
@@ -132,6 +135,10 @@ ALLOWED = {
     ("swall/session_inbox.py", "handoff", 'return os.path.join(os.fspath(data), "handoff", "claimed")'):
         "as above",
     ("swall/session_inbox.py", "handoff", 'return os.path.join(os.fspath(data), "handoff", "expired")'):
+        "as above",
+    ("swall/session_inbox.py", "handoff", 'return os.path.join(os.fspath(data), "handoff", "rung")'):
+        "as above",
+    ("swall/session_inbox.py", "handoff", 'return os.path.join(os.fspath(data), "handoff", "bells")'):
         "as above",
     ("swall/replace_portable.py", "runtime", "if (stage / VERSIONS).is_file():"):
         "the update worker (as above), with its own VERSIONS; tests.test_locations checks it is locations.VERSIONS",
