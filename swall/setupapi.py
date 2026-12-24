@@ -10,6 +10,7 @@ import sys
 import time
 from threading import Event, Lock, Thread
 import uuid
+import webbrowser
 
 from install_snapshot import install_command
 
@@ -20,6 +21,9 @@ from .state import FileLock, _mutex
 
 SETUP_STEPS = ("prefs", "tools", "github", "ai", "finish")
 HEALTH_TTL = 30
+DESKTOP_DOWNLOADS = {"claude": "https://claude.com/download",
+                     "codex": "https://chatgpt.com/codex/download/",
+                     "agy": "https://antigravity.google/download/"}
 GUIDES = {"codex": "https://developers.openai.com/codex/cli/",
           "claude": "https://code.claude.com/docs/en/setup",
           "agy": "https://antigravity.google/cli"}
@@ -128,8 +132,10 @@ def required_ready(root, config=None):
 
 def summary(root, config):
     return dict(_required_status(root, config, initialize=True),
-                cli=[cli_status(config, name) for name in backends.LABELS],
-                api=[apibackends.status(config, name) for name in apibackends.LABELS])
+                cli=[dict(cli_status(config, name), desktop_installed=ai_tools.app_installed(name))
+                     for name in backends.LABELS],
+                catalog=apibackends.CATALOG,
+                api=[apibackends.status(config, name) for name in apibackends.entries(config)])
 
 
 class Job:
@@ -208,10 +214,10 @@ class SetupApi:
             if all(tool["available"] for tool in tools.values()):
                 login = ghauth.status(toolrun.Tools(self._config, root=root), timeout=2)
             problems = self._cache_health(tools, login, cli_status(self._config, cli) if cli else None)
-        if backend in apibackends.LABELS and not apibackends.status(self._config, backend)["configured"]:
+        if apibackends.is_entry_id(backend) and not apibackends.status(self._config, backend)["configured"]:
             problems.append(("ai", "key_missing"))
         lang = self._lang()
-        label = backends.label(backend, lang)
+        label = backends.label(backend, lang, self._config)
         return [dict(step=step, code=code, message=i18n.t("health_" + code, lang, label=label))
                 for step, code in problems]
 
@@ -339,6 +345,12 @@ class SetupApi:
     def client_setup_gh_cancel(self):
         """Not an error when no sign-in runs: it may have ended a moment ago, or been cancelled already."""
         return dict(ok=True, running=self._stop_sign_in())
+
+    def client_setup_open_desktop(self, backend):
+        """Only open a known product download page. The renderer never supplies a URL."""
+        if not isinstance(backend, str) or backend not in DESKTOP_DOWNLOADS:
+            return dict(ok=False)
+        return dict(ok=webbrowser.open(DESKTOP_DOWNLOADS[backend]))
 
     def client_setup_open_cli(self, backend, action, confirmed=False, expected=None):
         with self._leaving.work("client_setup_open_cli") as running:

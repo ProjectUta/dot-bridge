@@ -3738,9 +3738,6 @@
         "codex-cli": "card_target_codex",
         "agy": "card_target_agy",
         "antigravity": "card_target_agy",
-        "api-openai": "card_target_api_openai",
-        "api-anthropic": "card_target_api_anthropic",
-        "api-gemini": "card_target_api_gemini",
         "manual": "card_target_manual"
       };
       return map[id] ? t(map[id]) : id;

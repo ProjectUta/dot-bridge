@@ -213,7 +213,7 @@ def copy_reviews(destination, source):
         current.update({k: v for k, v in item.items() if k.startswith("analysis") or k == "prior_risk"})
 
 
-def messages(store, peer, project="all"):
+def messages(store, peer, project="all", *, config=None):
     state = store.read()
     data = state.get("devices", {})
     p.require(data.get("status") == "active", data.get("warning") or STALE)
@@ -242,7 +242,7 @@ def messages(store, peer, project="all"):
                         # Read or not: marked as read by mistake, it can still go to an AI.
                         handoff_ready=manual or bool(report and not error))
             if records[item["id"]]:
-                view["handoffs"] = [handoff.record_view(store, r, lang) for r in records[item["id"]]]
+                view["handoffs"] = [handoff.record_view(store, r, lang, config) for r in records[item["id"]]]
         rows.append(view)
     for task in state["outbox"].values():
         if (task["group"] != repo["key"] or task["kind"] != "device" or task["identity"] != outbox._identity(repo)):

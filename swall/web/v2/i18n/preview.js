@@ -1,6 +1,5 @@
 DotBridgeI18n.add("preview", {
   "zh": {
-    "provider_openai": "OpenAI 兼容 API",
     "setup_git_missing": "找不到可用的 git（需要 2.32 及以上）",
     "setup_gh_missing": "找不到可用的 gh",
     "gh_auth_timeout": "等待 GitHub 授权超时。请重新登录，在浏览器中输入新验证码并完成授权。",
@@ -137,7 +136,6 @@ DotBridgeI18n.add("preview", {
     "update_preview_changed": "更新不可用或预览已变化"
   },
   "en": {
-    "provider_openai": "OpenAI-compatible API",
     "setup_git_missing": "No usable git found (2.32 or later required).",
     "setup_gh_missing": "No usable gh found.",
     "gh_auth_timeout": "GitHub authorization timed out. Sign in again and enter the new code in your browser to finish.",
@@ -274,7 +272,6 @@ DotBridgeI18n.add("preview", {
     "update_preview_changed": "Update unavailable or preview changed"
   },
   "ja": {
-    "provider_openai": "OpenAI 互換 API",
     "setup_git_missing": "git が見つかりません（2.32 以降が必要です）。",
     "setup_gh_missing": "gh が見つかりません。",
     "gh_auth_timeout": "GitHub の認証がタイムアウトしました。再度ログインし、ブラウザで新しいコードを入力して認証を完了してください。",

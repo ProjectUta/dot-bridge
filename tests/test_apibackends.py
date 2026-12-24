@@ -2,7 +2,6 @@ import io
 import json
 import os
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 
@@ -46,8 +45,6 @@ class ApiBackendTests(unittest.TestCase):
         return result
 
     def test_requests(self):
-        config = json.loads((Path(__file__).parents[1] / "config.example.json").read_text("utf-8"))
-        self.assertEqual(config["api_backends"], self.config["api_backends"])
         self.config["api_backends"]["api-openai"] = dict(model="custom/model", base_url="https://example.invalid/v2")
         for name in apibackends.LABELS:
             with self.subTest(provider=name):
@@ -104,7 +101,8 @@ class ApiBackendTests(unittest.TestCase):
                 self.config["api_backends"][name] = dict(model="custom", base_url=base)
                 self.http.reset_mock()
                 self.http.side_effect = [response(envelope(name, "OK")), response(envelope(name, json.dumps(REPORT)))]
-                apibackends.test_connection(self.config, name, base_url=base + "/")
+                entry = dict(apibackends.entries(self.config)[name], id=name, base_url=base + "/")
+                apibackends.test_connection(self.config, entry)
                 self.assertEqual(self.letter(name), (REPORT, None))
                 self.assertEqual(self.http.call_count, 2)
                 for call in self.http.call_args_list:
@@ -200,13 +198,16 @@ class ApiBackendTests(unittest.TestCase):
     def test_minimal_probes_and_no_environment_fallback(self):
         for name in apibackends.LABELS:
             self.http.return_value = response(envelope(name, "OK"))
-            self.assertIsNone(apibackends.test_connection({}, name, KEY, base_url=apibackends.DEFAULTS[name]["base_url"]))
+            entry = dict(apibackends.DEFAULTS[name], provider=name.removeprefix("api-"))
+            entry["models"] = [entry["model"]]
+            self.assertIsNone(apibackends.test_connection({}, entry, KEY))
             req = self.http.call_args.args[0]
             self.assertNotIn(KEY, req.full_url)
             self.assertIn(b"Reply OK.", req.data)
             self.assertNotIn(b"LETTER", req.data)
         self.load.assert_not_called()
         self.http.reset_mock()
+        apibackends.migrate(self.config)
         self.load.return_value = None
         with patch.dict(os.environ, OPENAI_API_KEY=KEY):
             self.assertIn("密钥", self.letter()[1])
@@ -215,6 +216,100 @@ class ApiBackendTests(unittest.TestCase):
     def test_sensitive_transport_exception_cannot_escape(self):
         self.http.side_effect = URLError(KEY)
         with self.assertRaises(ValueError) as caught:
-            apibackends.test_connection({}, "api-openai", KEY, base_url=apibackends.DEFAULTS["api-openai"]["base_url"])
+            apibackends.test_connection({}, dict(provider="openai", model="m", models=["m"],
+                                                  base_url="https://example.invalid"), KEY)
         self.assertNotIn(KEY, repr(caught.exception))
         self.assertIsNone(caught.exception.__context__)
+
+    def test_catalog(self):
+        ids = set()
+        for row in apibackends.CATALOG:
+            with self.subTest(provider=row["id"]):
+                self.assertNotIn(row["id"], ids)
+                ids.add(row["id"])
+                self.assertTrue(row["label"])
+                self.assertIn(row["format"], ("openai", "anthropic", "gemini"))
+                self.assertTrue(row["base_url"].startswith("https://"))
+                models = row["models"] or ["sample"]
+                draft = dict(row, id=None, provider=row["id"], models=models, model=models[0])
+                self.assertEqual(apibackends.proposed({}, draft, KEY)["base_url"], row["base_url"])
+        self.assertTrue(ids.issuperset({"openai", "anthropic", "gemini"}))
+
+    def test_unused_defaults_dropped_and_custom_fields_preserved(self):
+        self.load.return_value = None
+        self.config["api_backends"]["api-gemini"] = dict(model="custom", old_field={"other": 1})
+        apibackends.migrate(self.config)
+        rows = self.config["api_backends"]
+        self.assertEqual(list(rows), ["api-gemini"])
+        self.assertEqual(rows["api-gemini"]["old_field"], {"other": 1})
+        self.assertEqual(rows["api-gemini"]["models"], ["custom"])
+        self.assertNotIn("old_field", apibackends.status(self.config, "api-gemini"))
+        self.assertEqual(self.load.call_count, 3)
+        apibackends.migrate(self.config)
+        self.assertEqual(self.load.call_count, 3)
+        self.assertIs(self.config["api_backends"], rows)
+
+    def test_fetch_models_auth_and_filters(self):
+        for protocol, header, expected in (
+                ("openai", "Authorization", "Bearer " + KEY),
+                ("anthropic", "X-api-key", KEY),
+                ("gemini", "X-goog-api-key", KEY)):
+            with self.subTest(protocol=protocol):
+                base = "https://gateway.invalid/v1"
+                draft = dict(provider="custom", format=protocol, base_url=base + "/")
+                if protocol == "gemini":
+                    rows = [{"name": "models/a"}, {"name": "models/b", "supportedGenerationMethods": ["generateContent"]},
+                            {"name": "models/c", "supportedGenerationMethods": ["embedContent"]},
+                            {"name": "models/invalid/name"}, {"name": "models/" + KEY}]
+                    self.http.return_value = response({"models": rows})
+                else:
+                    self.http.return_value = response({"data": [dict(id=i) for i in ("a", "b", "a", "bad?", KEY)]})
+                self.assertEqual(apibackends.fetch_models({}, draft, KEY), ["a", "b"])
+                request = self.http.call_args.args[0]
+                self.assertEqual(request.full_url, base + "/models")
+                self.assertEqual(request.get_method(), "GET")
+                self.assertIsNone(request.data)
+                self.assertEqual(request.unredirected_hdrs[header], expected)
+                if protocol == "anthropic":
+                    self.assertEqual(request.unredirected_hdrs["Anthropic-version"], "2023-06-01")
+        self.load.assert_not_called()
+
+    def test_fetch_errors_never_return_server_detail(self):
+        draft = dict(provider="openai", base_url="https://example.invalid")
+        for issues, message in (
+                ([failure(401)], "认证"), ([failure(307)], "重定向"), ([failure(429)], "频繁"),
+                ([failure(503), failure(502)], "502"), ([URLError(KEY)], "网络"),
+                ([TimeoutError(KEY)], "超时"), ([response({"data": [dict(id=KEY)]})], "获取"),
+                ([response({"error": KEY})], "获取"), ([io.BytesIO(b"x" * (apibackends._LIMIT + 1))], "获取")):
+            with self.subTest(message=message):
+                self.http.side_effect = issues
+                with self.assertRaisesRegex(ValueError, message) as caught:
+                    apibackends.fetch_models({}, draft, KEY)
+                self.assertNotIn(KEY, str(caught.exception))
+
+    def test_dynamic_entry_analysis_saved_fetch_and_binding(self):
+        name = "api-1a2b3c4d"
+        base = "https://gateway.invalid/v1"
+        fields = dict(label="Demo", provider="custom", format="anthropic", model="b", models=["a", "b"], base_url=base)
+        self.config["api_backends"] = {name: fields}
+        draft = dict(fields, id=name)
+        self.http.side_effect = [response(envelope("api-anthropic", json.dumps(REPORT))),
+                                 response({"data": [dict(id="a")]})]
+        self.assertEqual(self.letter(name), (REPORT, None))
+        request = self.http.call_args.args[0]
+        self.assertEqual(request.full_url, base + "/messages")
+        self.assertEqual(json.loads(request.data)["model"], "b")
+        self.assertEqual(apibackends.fetch_models(self.config, draft), ["a"])
+        self.load.assert_called_with(name, base)
+        self.assertEqual(self.http.call_args.args[0].unredirected_hdrs["X-api-key"], KEY)
+        self.http.reset_mock()
+        for operation in (apibackends.proposed, apibackends.test_connection, apibackends.fetch_models):
+            with self.assertRaisesRegex(ValueError, "地址"):
+                operation(self.config, dict(draft, base_url=base + "/moved"))
+        self.http.assert_not_called()
+        for bad in (dict(label=KEY), dict(models=["b", KEY]), dict(model="a", models=[]),
+                    dict(model="c"), dict(models=["b", {}]), dict(label="x\ny"), dict(format="unknown")):
+            with self.assertRaises(ValueError):
+                apibackends.proposed(self.config, dict(draft, **bad))
+        fields["label"] = KEY
+        self.assertNotIn(KEY, str(apibackends.status(self.config, name)))

@@ -1,12 +1,13 @@
 import base64
 import ctypes as ct
+import json
 from pathlib import Path
 import subprocess
 import unittest
 import tempfile
 from unittest.mock import Mock, patch
 
-from swall import credstore
+from swall import apibackends, credstore, locations
 
 
 KEY = "canary-'\"\\secret-1234"
@@ -65,13 +66,66 @@ class CredentialTests(unittest.TestCase):
     def test_full_uninstall_deletes_both_names_for_only_the_selected_install(self):
         root = credstore.ROOT.resolve() / "other"
         root.mkdir()
+        name = "api-0123abcd"
+        (root / "config.json").write_text(json.dumps({"api_backends": {name: {}, "api-bad": {}}}), "utf-8")
         with patch("sys.platform", "win32"), patch.object(credstore, "_windows") as vault:
             credstore.remove_install_credentials(root)
         expected = {credstore._target(provider, brand, root=root)
-                    for brand in ("Dot Bridge", "Sage") for provider in credstore.PROVIDERS}
+                    for brand in ("Dot Bridge", "Sage") for provider in (*credstore.PROVIDERS, name)}
         self.assertEqual({call.args for call in vault.call_args_list},
                          {("delete", name, None) for name in expected})
         self.assertNotIn(credstore._target(PROVIDER), expected)
+
+    def test_upgrade_keeps_key_id_binding_and_selection_without_touching_native_store(self):
+        url = apibackends.DEFAULTS[PROVIDER]["base_url"]
+        blob = credstore._binding(url) + b"." + base64.b64encode(KEY.encode())
+        for brand in ("Dot Bridge", "Sage"):
+            config = dict(api_backends=apibackends.DEFAULTS.copy(), ai_backend=PROVIDER)
+            vault = {credstore._target(PROVIDER, brand): blob}
+
+            def read_only(action, target, value):
+                self.assertEqual(action, "load")
+                return vault.get(target)
+
+            with patch("sys.platform", "win32"), patch.object(credstore, "_windows", side_effect=read_only) as store:
+                path = credstore.ROOT / "config.json"
+                path.write_text(json.dumps(config), encoding="utf-8")
+                config = locations.read_config(path)
+                migrated = json.dumps(config)
+                store.reset_mock()
+                apibackends.migrate(config)
+                store.assert_not_called()
+                self.assertEqual(json.dumps(config), migrated)
+                self.assertEqual(config["ai_backend"], PROVIDER)
+                self.assertEqual(config["api_backends"], {
+                    PROVIDER: dict(apibackends.DEFAULTS[PROVIDER], provider="openai", format="openai",
+                                   models=[apibackends.DEFAULTS[PROVIDER]["model"]], label=apibackends.LABELS[PROVIDER])})
+                self.assertEqual(credstore._load(PROVIDER, url, migrate=False), KEY)
+                with self.assertRaisesRegex(ValueError, "地址"):
+                    credstore._load(PROVIDER, url + "/moved", migrate=False)
+
+    def test_explicit_repair_or_removal_of_unreadable_portable_key(self):
+        name = "api-a1b2c3d4"
+        with patch("sys.platform", "win32"), patch.object(credstore, "bundled", return_value=True), \
+                patch.object(credstore, "_dpapi", side_effect=lambda data, encrypt: data[::-1]):
+            path = credstore._file(credstore.ROOT, name)
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(b"unreadable")
+            with self.assertRaisesRegex(OSError, "config"), credstore.deleting(name):
+                self.assertFalse(path.exists())
+                raise OSError("config")
+            self.assertEqual(path.read_bytes(), b"unreadable")
+            with credstore.replacing(name, KEY, "https://example.invalid"):
+                self.assertEqual(credstore._load(name, "https://example.invalid"), KEY)
+            with credstore.deleting(name):
+                self.assertFalse(path.exists())
+
+    def test_entry_names_are_restricted(self):
+        for name in ("api-00000000", "api-ffffffff", PROVIDER):
+            self.assertIn(name, credstore._target(name))
+        for name in ("api-../escape", "api-123", "api-AAAAAAAA", "api-12345678\n", "github", None, {}):
+            with self.assertRaises(ValueError):
+                credstore._target(name)
 
     def test_keychain_old_account_and_service(self):
         target = credstore._target(PROVIDER).replace("Dot Bridge", "Sage")

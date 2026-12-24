@@ -527,9 +527,9 @@ class ReviewTests(unittest.TestCase):
             settings = webui.Api(self.config, self.store).get_settings()
             self.assertEqual({call.args[1] for call in resolve.call_args_list}, set(webui.backends.LABELS))
         self.assertEqual(settings["backend"], "codex")
-        # Backends that are not installed are not listed at all.
-        self.assertEqual([o["id"] for o in settings["options"]], ["codex", "none"])
-        self.assertTrue(settings["options"][0]["available"])
+        # Desktop-only tools explain why they cannot analyse. Only Codex and skipping are selectable.
+        self.assertEqual([o["id"] for o in settings["options"] if o["available"]], ["codex", "none"])
+        self.assertEqual([o["id"] for o in settings["options"] if not o["available"]], ["claude", "agy"])
         targets = settings["handoff_targets"]
         self.assertEqual(targets["suggested"], "codex")
         self.assertEqual([o["id"] for o in targets["options"]], ["claude", "codex", "agy", "codex-cli", "file", "clipboard"])
@@ -672,7 +672,7 @@ class ReviewTests(unittest.TestCase):
             "client_handshake", "client_preferences", "client_set_preferences", "client_set_backend",
             "set_handoff_default", "client_setup_status", "client_setup_install", "client_setup_install_poll",
             "client_setup_gh_login", "client_setup_gh_poll", "client_setup_gh_cancel", "client_setup_open_cli",
-            "client_api_providers", "client_api_save", "client_api_delete", "client_api_test",
+            "client_setup_open_desktop", "client_api_list", "client_api_fetch_models", "client_api_save", "client_api_delete", "client_api_test",
             "client_devices_status", "client_devices_discover", "client_devices_start_preview", "client_devices_start_confirm",
             "setup_choose_folder", "setup_finish", "setup_later", "setup_minimize",
             "client_group_project_folders", "client_open_project_folder", "client_link_workdir",
@@ -1131,7 +1131,7 @@ class ReviewTests(unittest.TestCase):
                     "client_group_info_preview", "client_group_info_confirm", "client_mute_preview", "client_mute_confirm",
                     "client_setup_status", "client_setup_install", "client_setup_install_poll",
                     "client_setup_gh_login", "client_setup_gh_poll", "client_setup_gh_cancel", "client_setup_open_cli",
-                    "client_api_providers", "client_api_save", "client_api_delete", "client_api_test",
+                    "client_setup_open_desktop", "client_api_list", "client_api_fetch_models", "client_api_save", "client_api_delete", "client_api_test",
                     "client_notices", "client_mark_notices_read", "client_notice_history", "client_pending_invites",
                     "client_devices_status", "client_devices_discover", "client_devices_start_preview", "client_devices_start_confirm",
                     "client_devices_messages", "client_devices_preview", "client_devices_confirm", "open_device_chat",
@@ -1324,9 +1324,15 @@ const assert = require("node:assert/strict");
     assert.equal((await api.preferences()).global_instructions, true);
     assert.equal((await api.setPreferences({project_instructions: false, global_instructions: false})).ok, true);
     const options = await api.deviceCardContinueOptions(pending.id);
-    assert.deepEqual(options.targets.options.map(o => o.kind).slice(-3), ["file", "clipboard", "api"]);
-    for (const [target, outcome, records] of [["file", "folder", 1], ["file", "folder", 2], ["api-openai", "advised", 3]]) {
-      const args = [pending.id, target, target === "api-openai" ? null : options.workspace];
+    assert.deepEqual(options.targets.options.map(o => o.kind).slice(-2), ["file", "clipboard"]);
+    assert.ok(!options.targets.options.some(o => o.kind === "api"));
+    const saved = await api.apiSave({format: "openai", provider: "custom", model: "demo",
+      models: ["demo"], base_url: "https://example.invalid/v1"}, "canary-demo");
+    assert.equal(saved.ok, true);
+    const configured = await api.deviceCardContinueOptions(pending.id);
+    assert.deepEqual(configured.targets.options.filter(o => o.kind === "api").map(o => o.id), [saved.id]);
+    for (const [target, outcome, records] of [["file", "folder", 1], ["file", "folder", 2], [saved.id, "advised", 3]]) {
+      const args = [pending.id, target, target === saved.id ? null : options.workspace];
       const plan = await api.deviceCardContinue(...args);
       const done = await api.deviceCardContinue(...args, plan.preview_hash, true);
       assert.deepEqual([done.ok, done.outcome, done.queued], [true, outcome, false]);
@@ -2922,6 +2928,7 @@ function element() {
     removeAttribute(name) { delete this.attrs[name]; },
     querySelector(selector) { return selector === ".sheet-checkbox" ? element() : undefined; },   // a group to announce to
     get childNodes() { return this.children; },
+    append(...children) { this.children.push(...children); },
     querySelectorAll() { return []; }, appendChild(child) { this.children.push(child); },
     removeChild() {}, insertBefore() {}, contains() { return false; }, focus() {}
   };
@@ -3243,9 +3250,11 @@ const assert = require("node:assert/strict");
     assert.equal(added.project_folder.path, "/demo/project");
     assert.deepEqual((await api.setupStatus()).project_folders, await api.groupProjectFolders());
     assert.deepEqual((await api.setupFinish()).project_folders, await api.groupProjectFolders());
-    const saved = await api.apiSave("api-openai", "canary-demo-3421", "demo", "https://example.invalid/v1");
-    assert.deepEqual(saved, {ok: true, configured: true});
-    assert.ok(!JSON.stringify(await api.apiProviders()).includes("3421"));
+    const saved = await api.apiSave({format: "openai", provider: "custom", label: "Demo", model: "demo",
+        models: ["demo"], base_url: "https://example.invalid/v1"}, "canary-demo-3421");
+    assert.equal(saved.ok, true);
+    assert.match(saved.id, /^api-[a-f0-9]{8}$/);
+    assert.ok(!JSON.stringify(await api.apiList()).includes("3421"));
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
@@ -5470,10 +5479,14 @@ run(async () => {
         for page in ("signin", "general", "about"):
             self.assertRegex(card, f'<button [^>]*id="settings-open-{page}"[^>]*aria-controls="settings-{page}"')
         ids = ["settings-home", "setting-health-list", "settings-open-signin", "settings-open-general",
-               "settings-open-about", "settings-signin", "setting-gh-status", "setting-backend", "setting-handoff",
-               "setting-auto-pause", "setting-proj-rules-box", "setting-proj-rules-btn", "setting-global-rules-btn",
-               "settings-general", "setting-language", "open-hotkey-btn", "setting-close", "setting-tray-btn",
-               "setting-found-ignored", "settings-about", "setting-update-box", "setting-uninstall"]
+               "settings-open-about", "settings-signin", "setting-gh-status", "setting-backend", "setting-api-add",
+               "setting-ai-list", "setting-handoff", "setting-auto-pause", "setting-proj-rules-box", "setting-proj-rules-btn",
+               "setting-global-rules-btn", "settings-api", "setting-api-provider-tab",
+               "setting-api-custom-tab", "setting-api-provider", "setting-api-protocol", "setting-api-key",
+               "setting-api-fetch", "setting-api-add-model", "setting-api-models", "setting-api-advanced",
+               "setting-api-name", "setting-api-url", "setting-api-test", "setting-api-cancel", "setting-api-save",
+               "settings-general", "setting-language", "open-hotkey-btn", "setting-close",
+               "setting-tray-btn", "setting-found-ignored", "settings-about", "setting-update-box", "setting-uninstall"]
         positions = [card.index(f'id="{name}"') for name in ids]
         self.assertEqual(positions, sorted(positions))
 

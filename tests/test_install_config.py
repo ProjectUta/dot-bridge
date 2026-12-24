@@ -930,7 +930,7 @@ class InstallConfigTests(unittest.TestCase):
 
     def test_configured_backend(self):
         (self.root / "data").mkdir(exist_ok=True)
-        for backend in BACKENDS:
+        for backend in (*BACKENDS, "api-openai", "api-000abcde"):
             with self.subTest(backend=backend):
                 self.config.write_text(json.dumps({"ai_backend": backend}), "utf-8-sig")
                 settings = self.root / "data/settings.json"
@@ -947,7 +947,7 @@ class InstallConfigTests(unittest.TestCase):
         self.assertIsNone(configured_backend(self.root))
         (self.root / "main.py").touch()
         (self.root / "installed_commit.txt").touch()
-        for backend in BACKENDS:
+        for backend in (*BACKENDS, "api-openai", "api-000abcde"):
             with self.subTest(backend=backend):
                 self.config.write_text(json.dumps({"ai_backend": backend}))
                 self.assertEqual(configured_backend(self.root), None if backend == "none" else backend)
@@ -1239,7 +1239,7 @@ class InstallConfigTests(unittest.TestCase):
         with (patch("install_snapshot.shutil.which", return_value=None),
               patch("install_snapshot.subprocess.check_output", side_effect=AssertionError),
               contextlib.redirect_stderr(io.StringIO())):
-            for backend in BACKENDS:
+            for backend in (*BACKENDS, "api-openai", "api-000abcde"):
                 with self.subTest(backend=backend):
                     self.prepare(backend)
                     data = json.loads(self.config.read_text("utf-8"))
@@ -1458,7 +1458,7 @@ class InstallConfigTests(unittest.TestCase):
               patch.dict(os.environ, LOCALAPPDATA=str(self.root)),
               patch("swall.backends.resolve_executable", side_effect=FileNotFoundError),
               patch("swall.backends.locate_codex_shim", side_effect=FileNotFoundError)):
-            for backend in BACKENDS:
+            for backend in (*BACKENDS, "api-openai", "api-000abcde"):
                 self.config.unlink(missing_ok=True)
                 self.prepare(backend)
                 config = json.loads(self.config.read_text("utf-8"))
@@ -2048,6 +2048,8 @@ class InstallConfigTests(unittest.TestCase):
         for name in ("config.json", ".install.lock"):
             (target / name).touch()
         check_destination(target)  # only what the installer itself leaves or reuses
+        # Keep an enclosing worktree out of this fixture when TEMP is inside the checkout.
+        (self.release / ".git").mkdir()
         (target / "other-tool.exe").touch()
         (target / "notes").mkdir()
         with self.assertRaisesRegex(ValueError, "other-tool.exe.*不装进这里"):
@@ -2582,7 +2584,8 @@ class InstallConfigTests(unittest.TestCase):
         self.settings.write_text(json.dumps({"env": {"BRIDGE_ME": "Alice"}}), "utf-8")
         self.finish()
         self.config.write_text(json.dumps({"repos": [{"me": "Alice", "workdir": str(self.repo)}]}), "utf-8")
-        with patch("sys.argv", ["install_snapshot.py", "--unmerge-settings", str(self.root), "--drop-identity"]):
+        with patch.dict(os.environ, APPDATA=str(self.root)), \
+                patch("sys.argv", ["install_snapshot.py", "--unmerge-settings", str(self.root), "--drop-identity"]):
             main()
         self.assertEqual(json.loads(self.settings.read_text("utf-8")), {"env": {"BRIDGE_ME": "Alice"}})
 

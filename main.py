@@ -760,7 +760,7 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
             except ValueError as error:
                 _say(i18n.diagnostic(str(error), lang))
                 return 1
-            _say(backends.label(args.id, lang))
+            _say(backends.label(args.id, lang, config))
             return 0
         if args.command in ("create-bridge", "create-subgroup", "invite", "announce", "leave-group",
                             "upgrade-bridge", "mute"):

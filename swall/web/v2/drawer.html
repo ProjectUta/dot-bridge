@@ -585,38 +585,13 @@
               <div class="setting-backend-why is-hidden-el" id="setting-backend-why"></div>
               <button class="btn-soft is-hidden-el" type="button" id="setting-ai-fix" data-i18n="shell.settings_open_setup">打开安装引导</button>
             </div>
-            <div class="setting-api-panel is-hidden-el" id="setting-api-panel">
-              <div class="setting-field">
-                <label class="setting-label" for="setting-api-protocol" id="setting-api-protocol-label"></label>
-                <select class="remark-input setting-select" id="setting-api-protocol"></select>
-              </div>
-              <div class="setting-field">
-                <label class="setting-label" for="setting-api-url" id="setting-api-url-label"></label>
-                <div class="setting-api-url-row">
-                  <input class="remark-input setting-api-mono" id="setting-api-url" type="text" autocomplete="off" spellcheck="false">
-                  <button class="btn-soft setting-api-reset-btn" id="setting-api-reset" type="button"></button>
-                </div>
-                <div class="setting-sub" id="setting-api-url-hint"></div>
-              </div>
-              <div class="setting-field">
-                <label class="setting-label" for="setting-api-model" id="setting-api-model-label"></label>
-                <input class="remark-input setting-api-mono" id="setting-api-model" type="text" autocomplete="off" spellcheck="false">
-              </div>
-              <div class="setting-field">
-                <div class="setting-api-key-head">
-                  <label class="setting-label" for="setting-api-key" id="setting-api-key-label"></label>
-                  <span class="setting-api-status-pill" id="setting-api-saved-pill"></span>
-                  <button class="btn-danger setting-api-del-btn is-hidden-el" id="setting-api-delete" type="button"></button>
-                </div>
-                <input class="remark-input setting-api-mono" id="setting-api-key" type="password" autocomplete="new-password" spellcheck="false">
-                <div class="setting-sub" id="setting-api-key-hint"></div>
-              </div>
-              <div class="setting-api-feedback is-hidden-el" id="setting-api-feedback" role="status" aria-live="polite"></div>
-              <div class="setting-api-actions">
-                <button class="btn-soft" id="setting-api-test" type="button"></button>
-                <button class="composer-send sheet-primary-btn" id="setting-api-save" type="button"></button>
-              </div>
+          </div>
+          <div class="setting-api-panel">
+            <div class="setting-api-row">
+              <strong class="setting-label" data-i18n="folders.ai_added">已添加的 AI</strong>
+              <button class="btn-soft" type="button" id="setting-api-add" data-i18n="folders.ai_add_api">添加 API</button>
             </div>
+            <div id="setting-ai-list"></div>
           </div>
         </div>
         <div class="setting-field">
@@ -660,6 +635,65 @@
             <ul class="setting-proj-rules-files" id="setting-proj-rules-files"></ul>
           </div>
           <div class="setting-sub setting-proj-rules-empty is-hidden-el" id="setting-proj-rules-empty"></div>
+        </div>
+      </div>
+
+      <div class="setting-list is-hidden-el" id="settings-api">
+        <div class="setting-api-tabs">
+          <button class="btn-soft" id="setting-api-provider-tab" type="button" aria-pressed="true" data-i18n="folders.ai_provider_tab">第三方模型提供商</button>
+          <button class="btn-soft" id="setting-api-custom-tab" type="button" aria-pressed="false" data-i18n="folders.ai_custom_tab">自定义模型 API</button>
+        </div>
+        <div class="setting-field" id="setting-api-provider-field">
+          <label class="setting-label" for="setting-api-provider" data-i18n="folders.ai_provider">提供商</label>
+          <select class="remark-input setting-select" id="setting-api-provider"></select>
+        </div>
+        <div class="setting-field is-hidden-el" id="setting-api-custom-field">
+          <label class="setting-label" for="setting-api-protocol" data-i18n="folders.ai_protocol_label">协议</label>
+          <select class="remark-input setting-select" id="setting-api-protocol"></select>
+        </div>
+        <div class="setting-field">
+          <label class="setting-label" for="setting-api-key" data-i18n="folders.ai_key_label">API 密钥</label>
+          <input class="remark-input setting-api-mono" id="setting-api-key" type="password" autocomplete="new-password" spellcheck="false">
+          <div class="setting-sub" id="setting-api-destination"></div>
+          <div class="setting-sub" id="setting-api-key-hint"></div>
+        </div>
+        <div class="setting-field">
+          <div class="setting-api-row">
+            <label class="setting-label" for="setting-api-model" data-i18n="folders.ai_model_label">模型名称</label>
+            <button class="btn-soft" id="setting-api-fetch" type="button" data-i18n="folders.ai_fetch">获取可用模型</button>
+          </div>
+          <div class="setting-field is-hidden-el" id="setting-api-available"></div>
+          <div class="setting-api-url-row">
+            <input class="remark-input setting-api-mono" id="setting-api-model" type="text" autocomplete="off" spellcheck="false">
+            <button class="btn-soft" id="setting-api-add-model" type="button" data-i18n="folders.ai_add_model">添加模型</button>
+          </div>
+          <div class="setting-sub" data-i18n="folders.ai_analysis_hint">选择一个模型用于分析信件。</div>
+          <div id="setting-api-models"></div>
+        </div>
+        <details id="setting-api-advanced">
+          <summary class="setting-label" data-i18n="folders.ai_advanced">高级设置</summary>
+          <div class="setting-list">
+            <div class="setting-field">
+              <label class="setting-label" for="setting-api-name" data-i18n="folders.ai_name">显示名称</label>
+              <input class="remark-input" id="setting-api-name" type="text" maxlength="100" autocomplete="off">
+            </div>
+            <div id="setting-api-override">
+              <div class="setting-field" id="setting-api-url-field">
+                <label class="setting-label" for="setting-api-url" data-i18n="folders.ai_url_label">接口地址</label>
+                <div class="setting-api-url-row">
+                  <input class="remark-input setting-api-mono" id="setting-api-url" type="text" autocomplete="off" spellcheck="false">
+                  <button class="btn-soft" id="setting-api-reset" type="button" data-i18n="folders.ai_reset_btn">恢复官方地址</button>
+                </div>
+                <div class="setting-sub" id="setting-api-url-hint"></div>
+              </div>
+            </div>
+            <button class="btn-soft" id="setting-api-test" type="button" data-i18n="folders.ai_test_btn">测试连接</button>
+          </div>
+        </details>
+        <div class="setting-api-feedback is-hidden-el" id="setting-api-feedback" role="status" aria-live="polite"></div>
+        <div class="setting-api-actions">
+          <button class="btn-soft" id="setting-api-cancel" type="button" data-i18n="common.cancel">取消</button>
+          <button class="composer-send sheet-primary-btn" id="setting-api-save" type="button" data-i18n="folders.ai_save_btn">保存</button>
         </div>
       </div>
 

@@ -122,13 +122,13 @@ Windows 安装器在当前用户的开始菜单放 Dot Bridge，默认也在桌�
 
 更新时，从同一程序仓库取得并检查新版本，向原安装目录重跑安装脚本。已有群、身份、审核范围和本机数据会保留。
 
-只读查询可用 `powershell -ExecutionPolicy Bypass -File .\install_windows.ps1 -Detect` 或 `bash install_mac.sh --detect`。升级会沿用已确认的后端。设置缺失、损坏或与配置不一致时暂停分析，本地检查继续。Windows 的 `-Backend` 和 macOS 的 `--backend` 可指定 `claude`、`codex`、`agy`、`api-openai`、`api-anthropic`、`api-gemini` 或 `none`（先跳过 AI 分析，保留本地检查）。非交互全新安装未指定后端时使用 `none`，请明确选择 `-Tray` / `-NoTray` 或 `--tray` / `--no-tray`。可在引导或设置中更改后端。
+只读查询可用 `powershell -ExecutionPolicy Bypass -File .\install_windows.ps1 -Detect` 或 `bash install_mac.sh --detect`。升级会沿用已确认的后端。设置缺失、损坏或与配置不一致时暂停分析，本地检查继续。Windows 的 `-Backend` 和 macOS 的 `--backend` 可指定 `claude`、`codex`、`agy`、已有的 API 条目 ID 或 `none`（先跳过 AI 分析，保留本地检查）。非交互全新安装未指定后端时使用 `none`，请明确选择 `-Tray` / `-NoTray` 或 `--tray` / `--no-tray`。可在引导或设置中更改后端。
 
 ### 配置模型 API（可选）
 
 安装引导的「模型 API」支持官方和兼容服务。在下拉菜单选择服务商支持的协议，默认是 OpenAI Chat Completions，也可选 Anthropic Messages 或 Gemini generateContent。填写 HTTPS 基础地址（例如 `https://example.invalid/v1`，省略 `/chat/completions` 等操作路径）、模型名和 API 密钥。
 
-测试和保存前请核对目标主机。每种协议可保存一份配置。切换协议或修改地址会清空密钥输入框。保存后，如需用它分析信件，请再选它作为默认后端。
+在设置的「登录设置」中点「添加 API」。同一服务商可以添加多次，每个条目有独立的密钥和模型列表。可获取可用模型或手动添加，选一个用于分析。获取、测试和保存前请核对目标主机。修改基础地址须重新输入密钥。保存后，在分析下拉框选择要用的条目。
 
 ## 添加第一个群
 

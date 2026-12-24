@@ -376,7 +376,7 @@ for (const [lang, word] of [["zh", /默认/], ["en", /default/i], ["ja", /既定
   const all = $("ai-default-options").children.map(el => el.textContent);
   assert.equal(all.length, 5);   // Claude, Codex, Antigravity (sign-in unknown) and the two APIs set up
   await page.press($("ai-mode-api-btn"));
-  for (const id of ["api-anthropic", "api-gemini", "api-openai"]) {
+  for (const id of ["anthropic", "gemini", "openai"]) {
     $("ai-api-protocol").value = id;
     page.fire($("ai-api-protocol"), "change");
     assert.deepEqual($("ai-default-options").children.map(el => el.textContent), all);
@@ -420,7 +420,7 @@ assert.deepEqual([$("ai-api-save-btn").textContent, $("ai-api-saved-pill").textC
 assert.ok(!hidden($("ai-default-card")) && $("ai-default-options").textContent.includes("demo-model"));
 assert.ok(!hidden($("ai-api-delete-btn")));
 await page.press($("ai-api-delete-btn"));
-await page.confirm();
+await page.press($("ai-api-delete-confirm"));
 assert.equal($("ai-api-saved-pill").textContent, "Not configured");
 assert.ok(hidden($("ai-default-card")) && hidden($("ai-api-delete-btn")));
 assert.deepEqual([$("toast").textContent, $("recheck-btn").disabled], ["", false]);
@@ -683,7 +683,7 @@ assert.deepEqual([tag(), $("ai-api-feedback").textContent, $("toast").textConten
 await page.press($("ai-default-options").children[1]);
 await page.press($("ai-default-options").children[0]);
 await page.press($("ai-api-delete-btn"));
-await page.confirm();
+await page.press($("ai-api-delete-confirm"));
 assert.equal(gone.length, 0);
 choices[1]();
 await page.settle();
@@ -778,7 +778,7 @@ for (const answer of [() => Promise.resolve({ok: false, error: "Vault is locked"
   const tag = $("ai-api-saved-pill").textContent;
   window.DotBridgeData.apiDelete = answer;
   await page.press($("ai-api-delete-btn"));
-  await page.confirm();
+  await page.press($("ai-api-delete-confirm"));
   assert.ok(["Vault is locked", "Operation failed. Re-check and try again."].includes($("toast").textContent));
   assert.ok(!$("setup-dialog-backdrop").classList.contains("is-open"));
   assert.equal($("ai-api-saved-pill").textContent, tag);

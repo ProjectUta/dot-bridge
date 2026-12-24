@@ -42,8 +42,8 @@ class Key(NamedTuple):
 
 
 def _backend(value):
-    from .backends import ANALYSIS_LABELS
-    return value == "none" or value in ANALYSIS_LABELS
+    from .backends import is_analysis_id
+    return value == "none" or is_analysis_id(value)
 
 
 def _language(value):

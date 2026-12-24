@@ -187,7 +187,7 @@ def clean_vault(root):
     portable app keeps them in data/*.enc, deleted with data/): what the first start's migration could not move. None
     there is fine; raises when one cannot be deleted."""
     from . import credstore
-    for provider in credstore.PROVIDERS:
+    for provider in credstore.install_ids(root):
         for brand in (credstore._BRAND, credstore._LEGACY):
             credstore._windows("delete", credstore._target(provider, brand, root=root), None)
 

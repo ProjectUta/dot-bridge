@@ -12,18 +12,7 @@ from .settings import REMINDER_MODES, _json
 from .state import _mutex
 
 
-class _AppLabels(dict):
-    # Legacy callers enumerate these as launchable desktop/CLI handoff
-    # targets, but also look up labels for any recorded analysis backend.
-    def __missing__(self, backend):
-        return apibackends.LABELS[backend]
-
-    def get(self, backend, default=None):
-        return super().get(backend, apibackends.LABELS.get(backend, default))
-
-
-LABELS = _AppLabels(claude="Claude", codex="Codex", agy="Antigravity")
-ANALYSIS_LABELS = {**LABELS, **apibackends.LABELS}
+LABELS = dict(claude="Claude", codex="Codex", agy="Antigravity")
 COMMON_ENV = {
     "SYSTEMROOT", "WINDIR", "PATH", "USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA",
     "PIP_CACHE_DIR", "TEMP", "TMP", "TMPDIR", "USERNAME", "USER", "LOGNAME", "COMSPEC", "PATHEXT", "LANG",
@@ -69,10 +58,26 @@ def focus_wanted(settings, config):
     return any(reminder_setting(settings, key)[0] == "focus" for key in keys)
 
 
-def label(backend, lang):
-    if backend in ("none", "api-openai"):
-        from .i18n import t
-        return t("no_ai" if backend == "none" else "openai_label", lang)
+def is_analysis_id(value):
+    return isinstance(value, str) and (value in LABELS or apibackends.is_entry_id(value))
+
+
+def entry_label(backend, name, lang):
+    # Only the original, unchanged migration label is translatable. Display user names verbatim.
+    from .i18n import diagnostic
+    return diagnostic(name, lang) if apibackends.LABELS.get(backend) == name else name
+
+
+def label(backend, lang, config=None):
+    from .i18n import t
+    if backend == "none":
+        return t("no_ai", lang)
+    if apibackends.is_entry_id(backend):
+        row = apibackends.entries(config or {}).get(backend, {})
+        name = row.get("label")
+        if not isinstance(name, str) or not name.strip() or not name.isprintable():
+            name = apibackends.LABELS.get(backend, backend)
+        return entry_label(backend, name, lang)
     return LABELS.get(backend, LABELS["claude"])
 
 
@@ -82,7 +87,7 @@ LOGIN_UNKNOWN = "登录状态未知"   # a command line that cannot be asked whe
 
 class Mode(NamedTuple):
     """Whether this device analyses letters with AI, and with which backend (mode)."""
-    backend: str            # the backend in use: an id of ANALYSIS_LABELS, or "none" (no analysis)
+    backend: str            # the backend in use: a CLI or API entry id, or "none" (no analysis)
     paused: bool            # the user has yet to choose, or to choose again: nothing is analysed meanwhile
     skip_confirmed: bool    # the user chose to go without AI (a letter can be handed off without an analysis)
     warning: str | None     # why the analysis is paused although a backend is saved
@@ -111,9 +116,9 @@ def mode(config, settings):
     if value == "none":
         return Mode("none", pending(settings), not pending(settings), None)
     configured = config.get("ai_backend") if isinstance(config, dict) else object()   # nothing to compare with
-    if (isinstance(value, str) and value in ANALYSIS_LABELS and not pending(settings)
+    if (is_analysis_id(value) and not pending(settings)
             and settings.get("ai_config_backend", value) == configured
-            and configured in (None, "none", *ANALYSIS_LABELS)):
+            and (configured in (None, "none") or is_analysis_id(configured))):
         return Mode(value, False, False, None)
     return Mode("none", True, False, PAUSED)
 
@@ -144,11 +149,13 @@ def selectable(config, backend, *, status=None):
     its key. status: a setupapi.summary already made (its "cli" and "api" rows), else it is asked now."""
     if backend == "none":
         return True, None
-    if not isinstance(backend, str) or backend not in ANALYSIS_LABELS:
+    if not is_analysis_id(backend):
         return False, "无效的 AI 后端"
-    if backend in apibackends.LABELS:
+    if apibackends.is_entry_id(backend):
         rows = status["api"] if status else [apibackends.status(config, backend)]
-        row = next(r for r in rows if r["id"] == backend)
+        row = next((r for r in rows if r["id"] == backend), None)
+        if row is None:
+            return False, "无效的 AI 后端"
         return (True, None) if row["configured"] else (False, row.get("error", row["model"]))
     if status:
         row = next(r for r in status["cli"] if r["id"] == backend)
@@ -170,7 +177,7 @@ def cli_usable(row):
 def save_selection(config, data, backend):
     with _mutex(data / prefs.GUARD):
         # Serialize the final availability check with active-key deletion.
-        if isinstance(backend, str) and backend in apibackends.LABELS:
+        if apibackends.is_entry_id(backend):
             choice = option(config, backend)
             if not choice["available"]:
                 raise ValueError(choice["detail"])
@@ -254,7 +261,7 @@ def _api_option(row):
                 detail=row.get("error", row["model"]))
 
 
-def analysis_options(config, data, *, status=None):
+def analysis_options(config, data, *, status=None, apps=None):
     """The analysis engines this device has, independently of handoff targets: the command lines detected here (one
     that cannot be used, as one signed out, greyed out with why) and the APIs set up here. One not installed or not set
     up is not listed at all: nothing here suggests installing an AI. The backend in use is listed even when it cannot
@@ -262,22 +269,31 @@ def analysis_options(config, data, *, status=None):
     backend, _ = selection(config, data)
     if status is None:
         from .setupapi import cli_status
-        providers = [apibackends.status(config, name) for name in apibackends.LABELS]
+        providers = [apibackends.status(config, name) for name in apibackends.entries(config)]
         clients = [cli_status(config, name) for name in LABELS]
     else:
         providers, clients = status["api"], status["cli"]
+    from . import i18n, tools
+    lang = i18n.current(data)
     options = []
     for cli in clients:
         available, why = selectable(config, cli["id"], status=dict(cli=clients, api=providers))
-        if cli["installed"] or cli["id"] == backend:
+        desktop_only = not cli["installed"] and (
+            cli["id"] in apps if apps is not None else
+            cli["desktop_installed"] if "desktop_installed" in cli else tools.app_installed(cli["id"]))
+        if desktop_only:
+            why = i18n.t("health_cli_missing", lang, label=cli["label"])
+        if cli["installed"] or desktop_only or cli["id"] == backend:
             options.append(dict(id=cli["id"], label=cli["label"], available=available,
-                                detail=(why if available else _why_not(cli)) or cli["version"]))
+                                detail=(why if available or desktop_only else _why_not(cli)) or cli["version"]))
+    if apibackends.is_entry_id(backend) and not any(row["id"] == backend for row in providers):
+        providers = [*providers, apibackends.status(config, backend)]
     for row in providers:
         if row["configured"] or row["id"] == backend:
             entry = _api_option(row)
+            entry["label"] = entry_label(row["id"], row["label"], lang)
             options.append(entry if row["configured"] else dict(entry, detail=_why_not(row) or entry["detail"]))
-    from . import i18n
-    options.append(option(config, "none", lang=i18n.current(data)))
+    options.append(option(config, "none", lang=lang))
     return dict(backend=backend, providers=providers, options=options)
 
 
@@ -285,7 +301,7 @@ def option(config, backend, *, lang="zh"):
     if backend == "none":
         from .i18n import t
         return dict(id=backend, label=label(backend, lang), available=True, detail=t("no_ai_confirm", lang))
-    if backend in apibackends.LABELS:
+    if apibackends.is_entry_id(backend):
         return _api_option(apibackends.status(config, backend))
     try:
         detail = " + ".join(command_prefix(config, backend))
@@ -393,7 +409,7 @@ def analyze(config, task, system, schema, payload, prefix, temp_root, backend=No
     if selected == "none" or backend != selected:
         from .i18n import current, t
         raise ValueError(t("no_ai", current(data)))
-    if backend in apibackends.LABELS:
+    if apibackends.is_entry_id(backend):
         return apibackends.analyze(config, backend, task, system, schema, payload)
     label = LABELS[backend]
     if prefix is None:

@@ -122,13 +122,13 @@ Windows のインストーラーは、現在のユーザーのスタートメニ
 
 更新するには、同じアプリのリポジトリから新版を入手して内容を確認し、元のインストール先を指定してスクリプトを再実行します。グループ、ユーザー情報、レビュー対象の範囲、ローカルデータは保持されます。
 
-設定を変更せずに確認するには、`powershell -ExecutionPolicy Bypass -File .\install_windows.ps1 -Detect` または `bash install_mac.sh --detect` を実行します。更新時は確認済みのバックエンドを引き継ぎます。設定の欠落、破損、構成との不一致がある場合、AI 分析は一時停止し、ローカルのチェックは続きます。Windows では `-Backend`、macOS では `--backend` で `claude`、`codex`、`agy`、`api-openai`、`api-anthropic`、`api-gemini`、`none`（AI 分析をいったん見送り、ローカルのチェックを続ける）を指定できます。対話なしの新規インストールでバックエンドを省略すると `none` になります。`-Tray` / `-NoTray` または `--tray` / `--no-tray` は明示的に選んでください。バックエンドはウィザードや設定画面から変更できます。
+設定を変更せずに確認するには、`powershell -ExecutionPolicy Bypass -File .\install_windows.ps1 -Detect` または `bash install_mac.sh --detect` を実行します。更新時は確認済みのバックエンドを引き継ぎます。設定の欠落、破損、構成との不一致がある場合、AI 分析は一時停止し、ローカルのチェックは続きます。Windows では `-Backend`、macOS では `--backend` で `claude`、`codex`、`agy`、登録済みの API エントリ ID、`none`（AI 分析をいったん見送り、ローカルのチェックを続ける）を指定できます。対話なしの新規インストールでバックエンドを省略すると `none` になります。`-Tray` / `-NoTray` または `--tray` / `--no-tray` は明示的に選んでください。バックエンドはウィザードや設定画面から変更できます。
 
 ### モデル API の設定（任意）
 
 ウィザードの「モデル API」で、利用するサービスが対応する通信形式を選びます。初期設定は OpenAI Chat Completions で、Anthropic Messages と Gemini generateContent も選べます。HTTPS のベース URL（例 `https://example.invalid/v1`）、モデル名、API キーを入力します。URL には `/chat/completions` などの末尾の操作パスを付けません。
 
-接続テストや保存の前に送信先のホストを確認してください。通信形式ごとに 1 件ずつ設定を保存できます。形式や URL を変更するとキーの入力欄が空になります。分析に使うには、保存後にその設定を既定のバックエンドに選びます。
+ログイン設定の「API を追加」から同じプロバイダーを複数登録できます。登録ごとにキーとモデルを管理します。モデル一覧を取得するか手動で追加して、分析用に一つ選びます。取得、テスト、保存の前に送信先を確認してください。ベース URL を変更した場合はキーの再入力が必要です。保存後、分析のドロップダウンで使用する API を選びます。
 
 ## 最初のグループを追加する
 

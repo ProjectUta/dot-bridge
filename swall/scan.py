@@ -1285,7 +1285,7 @@ def _snapshot_report(config, repo, store, git, gh_runner, part=False, borrowed=F
     from . import groupadmin, repoinfo
     lang = i18n.current(store.data)
     backend, warning = backends.selection(config, store.data)
-    mode = backends.label(backend, lang)
+    mode = backends.label(backend, lang, config)
     elsewhere = "\n[bridge] " + i18n.t("session_borrowed", lang) if borrowed else ""
     pin = git.pin(repo["branch"], optional=True)
     if not pin:
@@ -1501,7 +1501,7 @@ def _runtime_checks(config, data, lines, good, *, installing=False, lang="zh"):
     backend, _ = backends.selection(config, data)
     if installing:   # the backend config.json is being installed with, not yet a choice of the user's (mode)
         backend = config.get("ai_backend", backend)
-    if installing and backend in backends.apibackends.LABELS:
+    if installing and backends.apibackends.is_entry_id(backend):
         # API credentials belong to the wizard. Never probe a vault at install time.
         lines.append(say("backend_later", backend=backend))
     elif installing and backend in backends.LABELS:

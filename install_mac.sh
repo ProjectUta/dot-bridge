@@ -280,7 +280,7 @@ print_mac_detection() {
             my $choice = $legacy ? $config : ($settings->{ai_backend} // "");
             if ((!$legacy && $choice eq "none") || (!$settings->{ai_choice_pending} &&
                 ($legacy || ($settings->{ai_config_backend} // $choice) eq $config) &&
-                $choice =~ /^(claude|codex|agy|api-openai|api-anthropic|api-gemini)\z/)) {
+                $choice =~ /^(claude|codex|agy|api-(?:[0-9a-f]{8}|anthropic|openai|gemini))\z/)) {
                 $result->{backend} = $choice;
                 $result->{pending} = JSON::PP::false unless $settings->{ai_choice_pending};
             }
@@ -968,10 +968,11 @@ The default installation folder is ~/groupchat-safety-wall and the default label
                     # 安装引导和应用内更新传来的语言：本次安装的提示用它，首次安装时也存为应用的界面语言。
                     --language) language=$(normal_language "$2"); export DOTBRIDGE_LANG=$language ;;
                     --backend)
-                        case "$2" in
-                            claude|codex|agy|none|api-openai|api-anthropic|api-gemini) backend=$2; consent=--confirmed ;;
-                            *) die_local "--backend 必须是 claude、codex、agy、none 或已配置的 API 后端" "Use --backend claude, codex, agy, none or a configured API backend" "--backend は claude、codex、agy、none または設定済みの API を指定してください" ;;
-                        esac ;;
+                        if [[ "$2" =~ ^(claude|codex|agy|none|api-([0-9a-f]{8}|anthropic|openai|gemini))$ ]]; then
+                            backend=$2; consent=--confirmed
+                        else
+                            die_local "--backend 必须是 claude、codex、agy、none 或已配置的 API 后端" "Use --backend claude, codex, agy, none or a configured API backend" "--backend は claude、codex、agy、none または設定済みの API を指定してください"
+                        fi ;;
                     --me) printf '%s\n' "$(install_text '已忽略 --me，请在添加群组时指定身份。' "Ignored --me. Choose identity when joining a group." "--me は無視されます。参加時にユーザーを選択してください。")" >&2 ;;
                     --python) python_choice=$2; explicit_python=1 ;;
                     --install-dir) requested_dir=$2 ;;

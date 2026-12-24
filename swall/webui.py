@@ -620,10 +620,12 @@ class Api(ClientApi):
 
     def get_settings(self, group=None):
         lang = self._lang()
-        options = backends.analysis_options(self._config, self._store.data)["options"]
+        saved_settings = self._settings()
+        targets = self._target_view(fresh=True, settings=saved_settings)
+        apps = {row["id"] for row in targets["options"] if row["kind"] == "app"}
+        options = backends.analysis_options(self._config, self._store.data, apps=apps)["options"]
         for option in options:
             option["detail"] = i18n.diagnostic(option["detail"], lang)
-        saved_settings = self._settings()
         from . import running
         tray_enabled = running.autostart(self._store.data, prefs.value(saved_settings, "tray_enabled"))
         close_action = self._close_action(saved_settings)
@@ -646,7 +648,7 @@ class Api(ClientApi):
                 "skip_notice": t("no_ai_confirm", lang), "options": options, "language": lang, "tray_enabled": tray_enabled,
                 "portable": locations.bundled(locations.root_of_data(self._store.data)),
                 "close_action": close_action, "hotkey": hotkey, "remarks": remarks, "reminder_mode": reminder_mode, **group_settings,
-                "handoff_targets": self._target_view(fresh=True, settings=saved_settings),
+                "handoff_targets": targets,
                 "languages": [{"id": k, "label": v} for k, v in i18n.LANGS.items()]}
 
     @_persist
@@ -667,7 +669,7 @@ class Api(ClientApi):
             raise ValueError(t("backend_not_ready", self._lang()))
         backends.save_selection(self._config, self._store.data, id)
         lang = self._lang()
-        label = backends.label(id, lang)
+        label = backends.label(id, lang, self._config)
         return {"ok": True, "message": label if id == "none" else t("backend_set", lang, label=label)}
 
     def get_state(self, version=None):
@@ -714,10 +716,10 @@ class Api(ClientApi):
             error = i18n.diagnostic(error, lang, fallback="technical_error")
             letter = dict(caption, repo=item["repo"], filename=item["filename"], commit=item["pinned"],
                           can_reply_all=_reply_all(item, repo), **_letter_content(item, source, analysis, error, status),
-                          analysis_backend_label=backends.label(item.get("analysis_backend"), lang),
+                          analysis_backend_label=backends.label(item.get("analysis_backend"), lang, self._config),
                           analysis_error=None if analysis else error or t("pending", lang))
             if no_ai:
-                letter.update(analysis_backend_label=backends.label(backend, lang), analysis_error=None)
+                letter.update(analysis_backend_label=backends.label(backend, lang, self._config), analysis_error=None)
             elif not analysis:
                 letter["analysis"] = prior_risk(item, reader)
             del letter["time"]
@@ -743,7 +745,7 @@ class Api(ClientApi):
                              "first_run": initial, "files": files})
             if initial and record.get("first_members"):
                 warnings[-1]["members"] = record["first_members"]
-        return {"mode": "drawer", "language": lang, "backend": {"id": backend, "label": backends.label(backend, lang)},
+        return {"mode": "drawer", "language": lang, "backend": {"id": backend, "label": backends.label(backend, lang, self._config)},
                 "handoff_targets": self._target_view(settings=settings),
                 "me": me, "letters": letters, "current": current, "letter": letter,
                 "warnings": warnings, "busy": self._write_lock.locked()}
@@ -2539,8 +2541,8 @@ def _client_result(api, name, operation, *args, **kwargs):
             row["error"] = message
         if "masked_tail" in row:
             row["masked_tail"] = "••••" if row.get("configured") else None
-        if row.get("id") == "api-openai":
-            row["label"] = t("openai_label", lang)
+        if isinstance(row.get("id"), str) and isinstance(row.get("label"), str):
+            row["label"] = backends.entry_label(row["id"], row["label"], lang)
         if row.get("available") is False and row.get("detail"):
             row["detail"] = i18n.diagnostic(row["detail"], lang)
         return row
@@ -3336,6 +3338,19 @@ def _choose_folder(api, start=None, *, unopened=None, chat=False):
 
 
 class _Wizard(Api):
+    def client_setup_status(self):
+        # The wizard runs in its own process, without the drawer's config watcher.
+        # Re-check should also pick up API edits made in Settings meanwhile.
+        if self._config_path is not None and self._write_lock.acquire(blocking=False):
+            try:
+                config = locations.read_config(self._config_path)
+                self._config["api_backends"] = config.get("api_backends", {})
+            except FileNotFoundError:
+                pass
+            finally:
+                self._write_lock.release()
+        return super().client_setup_status()
+
     def client_handshake(self):
         result = super().client_handshake()   # saves the display language first, as the full client does
         if getattr(self, "_acknowledge", None):

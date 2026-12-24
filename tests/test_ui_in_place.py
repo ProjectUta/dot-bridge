@@ -482,6 +482,99 @@ run(async () => {
 });
 """)
 
+    def test_preview_api_editor_and_inline_delete(self):
+        self.node(r"""
+const page = openPage("drawer.html", {search: "?preview=1&lang=zh&state=mixed", hash: ""});
+const click = el => page.fire(typeof el === "string" ? $(el) : el, "click");
+const change = (id, value, event="change") => { $(id).value = value; page.fire($(id), event); };
+const shown = id => !$(id).classList.contains("is-hidden-el");
+const findEntry = label => $("setting-ai-list").children.find(el => text(el).includes(label));
+const press = async action => {
+  click("setting-api-" + action);
+  assert.ok(text(one(".setting-api-dest-host")).includes("openai.com"));
+  click(one(".device-modal-confirm"));
+  await page.settle();
+};
+run(async () => {
+  await page.ready;
+  click("open-settings-btn");
+  await page.settle();
+  click("settings-open-signin");
+  const tools = (await window.DotBridgeData.apiList()).tools;
+  assert.equal(tools.length, 6);
+  assert.equal($("setting-ai-list").children.length, 2 + tools.filter(t => t.installed).length);
+  const prior = $("setting-backend").value;
+  click("setting-api-add");
+  assert.ok(shown("settings-api") && !shown("settings-signin"));
+  assert.equal($("setting-api-advanced").open, false);
+  change("setting-api-provider", "openai");
+  change("setting-api-key", "invalid-for-preview", "input");
+  click("setting-api-fetch");
+  await page.settle();
+  assert.ok(shown("setting-api-feedback") && shown("settings-api"));
+  assert.equal($("setting-api-key").value, "invalid-for-preview");
+  change("setting-api-key", "canary-demo-3421", "input");
+  click("setting-api-fetch");
+  await page.settle();
+  const fetched = $("setting-api-available").querySelectorAll("input");
+  assert.equal(fetched.length, 2);
+  fetched[0].checked = true;
+  page.fire(fetched[0], "change");
+  $("setting-api-model").value = "manual-model";
+  click("setting-api-add-model");
+  const radios = $("setting-api-models").querySelectorAll("input");
+  assert.equal(radios.length, 2);
+  assert.ok(radios[0].checked);
+  radios[1].checked = true;
+  page.fire(radios[1], "change");
+  $("setting-api-advanced").open = true;
+  $("setting-api-name").value = "Provider Demo";
+  await press("test");
+  assert.ok($("setting-api-feedback").classList.contains("is-ok"));
+  await press("save");
+  assert.ok(shown("settings-signin") && shown("setting-ai-body"));
+  assert.equal($("setting-backend").value, prior);
+  const option = $("setting-backend").children.find(el => text(el) === "Provider Demo");
+  assert.match(option.value, /^api-[a-f0-9]{8}$/);
+  assert.ok(text(findEntry("Provider Demo")).includes("manual-model"));
+  assert.equal($("setting-api-key").value, "");
+  click(findEntry("Provider Demo").querySelector("button"));
+  assert.equal($("setting-api-key").value, "");
+  click("setting-api-fetch");
+  await page.settle();
+  assert.ok(shown("setting-api-available"));
+  change("setting-api-url", "https://example.invalid/v1", "input");
+  click("setting-api-save");
+  assert.ok(shown("setting-api-feedback") && !one(".device-modal-confirm"));
+  click("setting-api-reset");
+  click($("setting-api-models").children[1].querySelector("button"));
+  $("setting-api-name").value = "Edited Demo";
+  await press("save");
+  assert.ok(text(findEntry("Edited Demo")).includes("sample-a"));
+  assert.equal($("setting-backend").children.find(el => text(el) === "Edited Demo").value, option.value);
+  click(findEntry("Edited Demo").querySelector(".btn-danger"));
+  assert.ok(!one(".device-modal-confirm"));
+  click(findEntry("Edited Demo").querySelector(".btn-soft"));  // cancel inline
+  click(findEntry("Edited Demo").querySelector(".btn-danger"));
+  click(findEntry("Edited Demo").querySelector(".btn-danger"));
+  await page.settle();
+  assert.ok(!findEntry("Edited Demo"));
+  assert.ok(!$("setting-backend").children.some(el => el.value === option.value));
+  click("setting-api-add");
+  click("setting-api-custom-tab");
+  assert.ok(shown("setting-api-custom-field") && !shown("setting-api-provider-field"));
+  change("setting-api-protocol", "gemini");
+  change("setting-api-url", "https://example.invalid/v1", "input");
+  change("setting-api-key", "example-key", "input");
+  $("setting-api-model").value = "models/invalid";
+  click("setting-api-add-model");
+  assert.ok(shown("setting-api-feedback") && !$("setting-api-models").children.length);
+  page.fire(document, "keydown", {key: "Escape"});
+  assert.ok(shown("settings-signin"));
+  assert.equal($("setting-api-key").value, "");
+});
+""")
+
     def test_the_backend_list_preserves_a_broken_selection_when_adding_ai(self):
         self.node(SIDEBAR + r"""
 const calls = [], wizard = [];
@@ -489,12 +582,12 @@ const opts = [{id: "claude", label: "Claude", available: false, detail: "Not sig
               {id: "api-anthropic", label: "Anthropic API", available: true, detail: "m"},
               {id: "none", label: "No AI analysis", available: true}];
 Object.assign(settings, {backend: "claude", options: opts});
-const api = {ok: true, backend: "claude", options: opts, providers: [
-  {id: "api-openai", label: "OpenAI-compatible API", configured: false, model: "m", base_url: ""},
-  {id: "api-anthropic", label: "Anthropic API", configured: true, model: "m", base_url: ""},
-  {id: "api-gemini", label: "Gemini API", configured: false, model: "m", base_url: ""}]};
+const catalog = ["anthropic", "openai", "gemini"].map(id => ({id, format: id, label: id, base_url: "https://example.invalid/v1"}));
+const api = {ok: true, catalog, tools: [{id:"claude", kind:"cli", label:"Claude", installed:true, logged_in:false}],
+  api:[{id:"api-anthropic", label:"Anthropic API", provider:"anthropic", format:"anthropic", configured:true,
+        model:"m", models:["m"], base_url:"https://example.invalid/v1"}]};
 const page = sidebar({open_setup_wizard: step => { wizard.push(step); return {ok: true}; },
-  client_api_providers: () => copy(api),
+  client_api_list: () => copy(api),
   client_set_backend: (...args) => { calls.push(args); return {ok: true}; }});
 const select = () => $("setting-backend");
 run(async () => {
@@ -510,11 +603,13 @@ run(async () => {
   assert.equal(select().value, "claude");
   assert.deepEqual([text($("setting-backend-why")), $("setting-backend-why").classList.contains("is-hidden-el")],
                    ["Not signed in", false]);
-  assert.ok($("setting-api-panel").classList.contains("is-hidden-el"));
+  assert.ok($("settings-api").classList.contains("is-hidden-el"));
   select().value = "add-ai";
   page.fire(select(), "change");
   await page.settle();
-  assert.deepEqual(wizard, ["ai"]);
+  assert.deepEqual(wizard, []);
+  assert.ok(!$("settings-api").classList.contains("is-hidden-el"));
+  page.fire($("setting-api-cancel"), "click");
   assert.equal(select().value, "claude");
   assert.deepEqual(calls, []);
   opts[0].available = true;
@@ -525,19 +620,25 @@ run(async () => {
   page.fire($("setting-ai-toggle"), "click");
   assert.equal(select().value, "claude");
   assert.ok($("setting-backend-why").classList.contains("is-hidden-el"));   // usable: nothing is said
-  assert.ok($("setting-api-panel").classList.contains("is-hidden-el"));
+  assert.ok($("settings-api").classList.contains("is-hidden-el"));
   settings.backend = "api-anthropic";
   select().value = "api-anthropic";
   page.fire(select(), "change");
   await page.settle();
   assert.equal(select().value, "api-anthropic");
-  assert.ok(!$("setting-api-panel").classList.contains("is-hidden-el"));
-  $("setting-api-protocol").value = "api-gemini";
+  page.fire($("settings-open-signin"), "click");
+  page.fire($("setting-api-add"), "click");
+  page.fire($("setting-api-custom-tab"), "click");
+  $("setting-api-protocol").value = "gemini";
   page.fire($("setting-api-protocol"), "change");
   await page.settle();
   assert.equal(select().value, "api-anthropic");   // a draft protocol does not select another backend
   assert.equal($("setting-api-protocol").children.length, 3);
   assert.deepEqual(calls, [["api-anthropic", false]]);
+  page.fire($("settings-back"), "click");
+  page.fire($("setting-ai-list").children[1].querySelector("button"), "click");
+  await page.settle();
+  assert.deepEqual(wizard, ["ai"]);
 });
 """)
 

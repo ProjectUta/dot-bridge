@@ -1,12 +1,13 @@
 """Data and window operations exposed by the full client."""
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from datetime import date, datetime
 from functools import wraps
 import json
 from pathlib import Path
 import os
+import secrets
 import subprocess
 import sys
 import time
@@ -28,8 +29,9 @@ SETUP_METHODS = ("client_handshake", "client_preferences", "client_set_preferenc
                   "client_devices_status", "client_devices_discover", "client_devices_start_preview",
                   "client_devices_start_confirm", "client_setup_status", "client_setup_install", "client_setup_install_poll",
                   "client_setup_gh_login", "client_setup_gh_poll", "client_setup_gh_cancel", "client_setup_open_cli",
+                  "client_setup_open_desktop",
                   "client_group_project_folders", "client_open_project_folder", "client_link_workdir",
-                  "client_api_providers", "client_api_save", "client_api_delete", "client_api_test")
+                  "client_api_list", "client_api_save", "client_api_delete", "client_api_test", "client_api_fetch_models")
 CLIENT_METHODS = SETUP_METHODS + ("open_setup_wizard", "client_setup_health", "client_devices_preview", "client_devices_confirm",
                   "client_settings_gh_status", "client_settings_gh_logout",
                   "client_device_pick_files", "client_devices_choose_folder", "client_device_choose_save_path",
@@ -234,7 +236,7 @@ class ClientApi(SetupApi):
         return projects.choose(self._store, peer, project_id)
 
     def client_devices_messages(self, peer, project="all"):
-        return device_mail.messages(self._store, peer, project)
+        return device_mail.messages(self._store, peer, project, config=self._config)
 
     @_api_write
     def client_devices_send(self, values):
@@ -431,45 +433,80 @@ class ClientApi(SetupApi):
                  and analysis_allowed(repo, state["repos"].get(item["repo"], {})))
         return dict(analysis_state="none", analysis_notice=i18n.t("no_ai_notice", lang), handoff_ready=ready)
 
-    def client_api_providers(self):
-        return backends.analysis_options(self._config, self._store.data)
+    def client_api_list(self):
+        from . import setupapi, tools
+        config = self._config
+        rows = []
+        for name in tools.IDS:
+            cli = setupapi.cli_status(config, name)
+            rows.append(dict(id=name, kind="cli", label=cli["label"], installed=cli["installed"],
+                             logged_in=cli["logged_in"]))
+            rows.append(dict(id=name, kind="app", label=cli["label"], installed=tools.app(name).installed,
+                             logged_in=None))
+        return dict(ok=True, tools=rows, catalog=apibackends.CATALOG,
+                    api=[apibackends.status(config, name) for name in apibackends.entries(config)])
 
     @_api_write
-    def client_api_save(self, provider, key, model=None, base_url=None):
+    def client_api_save(self, entry, key=None):
         from .groupadmin import _read_config
         from .state import FileLock, _mutex, write_json
         path = self._group_config_path()
         with FileLock(self._store.data / "scan.lock"), _mutex(self._store.guard):
             config = _read_config(path)
-            fields = apibackends.proposed(config, provider, key, model, base_url)
             entries = config.setdefault("api_backends", {})
             if not isinstance(entries, dict):
                 raise ValueError("config.json 的 api_backends 必须是对象")
-            entries[provider] = fields
-            with credstore.replacing(provider, key, fields["base_url"]):
+            fields = apibackends.proposed(config, entry, key)
+            name = entry.get("id")
+            if not name:
+                name = "api-" + secrets.token_hex(4)
+                while name in entries:
+                    name = "api-" + secrets.token_hex(4)
+            entries[name] = fields
+            with credstore.replacing(name, key, fields["base_url"]) if key else nullcontext():
                 write_json(path, config)
             self._config["api_backends"] = entries
-        return dict(ok=True, configured=True)
+        return dict(ok=True, id=name)
 
     @_api_write
-    def client_api_delete(self, provider):
-        from .state import _mutex
-        with _mutex(self._store.data / ".settings.guard"):
+    def client_api_delete(self, id):
+        from .groupadmin import _read_config
+        from .state import FileLock, _mutex, write_json
+        path, data = self._group_config_path(), self._store.data
+        with FileLock(data / "scan.lock"), _mutex(self._store.guard), _mutex(data / prefs.GUARD):
+            config = _read_config(path)
+            if not apibackends.is_entry_id(id) or id not in apibackends.entries(config):
+                raise ValueError(i18n.t("arg_invalid", self._lang()))
             try:
                 active = backends.read_settings(self._store.data).get("ai_backend")
             except FileNotFoundError:
                 active = None
-            if active == provider:
-                raise ValueError(i18n.t("active_key", self._lang()))
-            credstore.delete(provider)
+            entries = config["api_backends"].copy()
+            del entries[id]
+            with credstore.deleting(id):
+                write_json(path, dict(config, api_backends=entries))
+                if active == id:
+                    try:
+                        # Pause for a new choice. Deleting a backend never confirms skipping analysis.
+                        prefs._write_locked(data, dict(ai_backend="none", ai_choice_pending=True))
+                    except Exception:
+                        write_json(path, config)
+                        raise
+            self._config["api_backends"] = entries
         return {"ok": True}
 
-    def client_api_test(self, provider, key=None, model=None, base_url=None):
+    def client_api_test(self, entry, key=None):
         try:
-            apibackends.test_connection(self._config, provider, key, model, base_url)
+            apibackends.test_connection(self._config, entry, key)
         except ValueError as error:
             return {"ok": False, "error": str(error)}
         return {"ok": True}
+
+    def client_api_fetch_models(self, entry, key=None):
+        try:
+            return dict(ok=True, models=apibackends.fetch_models(self._config, entry, key))
+        except ValueError as error:
+            return dict(ok=False, error=str(error))
 
     @contextmanager
     def _view_round(self, version):
