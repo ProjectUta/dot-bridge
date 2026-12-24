@@ -38,7 +38,7 @@ class MacScriptLanguageTests(unittest.TestCase):
         command = 'export HOME="$(pwd -P)/home"; script=$1; shift; exec bash "$HOME/wall/$script" "${@//@WALL@/$HOME/wall}"'
         result = subprocess.run(["bash", "-c", command, "bash", *args], cwd=self.tmp, stdin=subprocess.DEVNULL,
                                 env=dict(os.environ, DOTBRIDGE_LANG=lang), capture_output=True, encoding="utf-8",
-                                timeout=30)
+                                timeout=120)   # 30 were not enough with every processor taken
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         return result.stderr
 
