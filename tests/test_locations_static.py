@@ -131,6 +131,9 @@ ALLOWED = {
         "tests.test_install_portable runs it for real",
     ("swall/scan.py", "root", "folder = settings_file.parent.parent.resolve()"):
         "not ours: the working folder a group's .claude/settings.json is in (hooks.settings_path)",
+    ("swall/session_ask.py", "settings",
+     'for path in (os.path.join(home, "settings.json"), os.path.join(folder, ".claude", "settings.json"),'):
+        "not ours: Claude Code's own settings.json, the user's and the folder's, read only",
     ("swall/session_inbox.py", "handoff", 'return os.path.join(os.fspath(data), "handoff", "inbox")'):
         "the session hooks' smallest installation is main.py and this module, which keeps to the standard library "
         "and os.path (the UserPromptSubmit hook); tests.test_locations checks it is in locations.handoff_dir",
