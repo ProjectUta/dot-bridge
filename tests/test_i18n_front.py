@@ -195,6 +195,9 @@ const page = openPage("drawer.html", {search: "?preview=1&lang=zh&devices=active
 run(async () => {
   await page.ready;
   assert.equal(document.documentElement.getAttribute("lang"), "zh-CN");
+  page.fire(document.getElementById("open-settings-btn"), "click");
+  await page.settle();
+  page.fire(document.getElementById("settings-open-general"), "click");
   const zh = visible();
   assert.ok(zh.includes("我的设备") && zh.includes("本机"));
   const select = document.getElementById("setting-language");
@@ -277,11 +280,13 @@ run(async () => {
   await page.settle();
   const select = document.getElementById("setting-language");
   const backend = () => document.getElementById("setting-backend").options.map(o => o.textContent);
-  assert.deepEqual(backend(), ["不使用 AI 分析", "设置 API…"]);
+  page.fire(document.getElementById("settings-open-general"), "click");
+  assert.deepEqual(backend(), ["不使用 AI 分析", "添加 AI…"]);
   select.value = "en";
   page.fire(select, "change");
   await page.settle();
-  assert.deepEqual(backend(), ["No AI analysis", "Set up an API…"]);
+  assert.equal(document.getElementById("settings-heading").textContent, "General");
+  assert.deepEqual(backend(), ["No AI analysis", "Add AI…"]);
   assert.equal(select.value, "en");
 });
 """)

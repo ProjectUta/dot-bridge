@@ -686,10 +686,7 @@
     "api-anthropic": { name: "Anthropic Messages", base: HTTPS_PREFIX + "api.anthropic.com/v1", path: "/messages" },
     "api-gemini": { name: "Gemini generateContent", base: HTTPS_PREFIX + "generativelanguage.googleapis.com/v1beta", path: "/models/{model}:generateContent" }
   };
-  // The backend list's last entry: into the API settings, naming no API (an API not set up is not listed).
-  var API_SETUP = "set-up-api";
-
-
+  var ADD_AI = "add-ai";
 
   function DF(key, vars) {
     return DotBridgeI18n.message("folders", key, vars);
@@ -1070,7 +1067,6 @@
     apiFeedback: { kind: "", text: "" },
     apiBusy: false,
     apiPendingBackend: null,
-    apiViaEntry: false,   // the API settings were opened with "Set up an API…": the list shows that entry
     projectFoldersByGroup: {},
     activeDrawerDialog: null,
     inviteFlow: {
@@ -4801,6 +4797,185 @@
     return activeId;
   }
 
+  var settingsPage = "home";
+  var settingsTitles = {
+    home: "shell.settings_title", signin: "shell.settings_signin",
+    general: "shell.settings_general", about: "shell.settings_about"
+  };
+  var settingsHeading = document.getElementById("settings-heading");
+  var settingsBack = document.getElementById("settings-back");
+
+  function showSettingsPage(page) {
+    var previous = settingsPage;
+    settingsPage = page;
+    Object.keys(settingsTitles).forEach(function (id) {
+      document.getElementById("settings-" + id).classList.toggle("is-hidden-el", id !== page);
+    });
+    settingsBack.classList.toggle("is-hidden-el", page === "home");
+    setKeyText(settingsHeading, settingsTitles[page]);
+    settingsCardEl.scrollTop = 0;
+    ghConfirm.classList.add("is-hidden-el");
+    renderSettingsGh();
+    if (page !== "home") settingsHeading.focus();
+    else if (previous !== "home" && settingsCardEl.classList.contains("is-open")) {
+      document.getElementById("settings-open-" + previous).focus();
+    }
+  }
+
+  function renderSettingsSummaries() {
+    if (!ghRequest) return;  // No settings card has been opened yet.
+    var settings = state.settings;
+    var language = settings && (settings.languages || []).find(function (o) { return o.id === settings.language; });
+    var account = ghStatus && ghStatus.login || ghStatusLabel();
+    var signin = document.getElementById("settings-summary-signin");
+    signin.textContent = T("shell.settings_accounts", { account: account, ai: getActiveBackendLabel() });
+    signin.title = signin.textContent;
+    document.getElementById("settings-summary-general").textContent = language ? language.label : "";
+    var st = state.appUpdateStatus;
+    var version = settingUpdateVersionEl.textContent;
+    document.getElementById("settings-summary-about").textContent =
+      st && st.ok !== false && typeof st.available === "string" && st.available.trim()
+        ? T("shell.settings_update_available", { version: version }) : version;
+  }
+
+  function openSettingsSetup(step) {
+    window.DotBridgeData.openSetupWizard(step).then(function (res) {
+      if (res && res.ok === false) {
+        showToast(res.error || DF("ai_op_fail"), 3000);
+        return;
+      }
+      closeAllCards();
+      if (res && res.message) showToast(res.message);
+    }).catch(function () {
+      showToast(DF("ai_op_fail"), 3000);
+    });
+  }
+
+  function openAddAi() {
+    openSettingsSetup("ai");
+  }
+
+  var ghStatus = null;
+  var ghRequest = 0;
+  var ghAction = "";
+  var ghLogin = document.getElementById("setting-gh-login");
+  var ghLogout = document.getElementById("setting-gh-logout");
+  var ghCancel = document.getElementById("setting-gh-cancel");
+  var ghConfirm = document.getElementById("setting-gh-confirm");
+  var ghKeep = document.getElementById("setting-gh-keep");
+
+  function ghStatusLabel() {
+    if (!ghStatus) return T("shell.gh_checking");
+    var labels = {
+      signed_in: "shell.gh_signed_in", signed_out: "shell.gh_signed_out", invalid: "shell.gh_invalid",
+      missing: "shell.gh_missing", insecure: "shell.gh_insecure", offline: "shell.gh_offline"
+    };
+    return T(labels[ghStatus.state] || "shell.gh_failed");
+  }
+
+  function renderSettingsGh() {
+    var status = ghStatus || {};
+    var login = status.login ? status.login + " · " : "";
+    var signingIn = ghAction === "login";
+    document.getElementById("setting-gh-status").textContent = signingIn ? T("shell.gh_wait") : login + ghStatusLabel();
+    var note = document.getElementById("setting-gh-note");
+    note.textContent = status.detail || (status.can_logout === false ? T("shell.gh_shared") : "");
+    note.classList.toggle("is-hidden-el", !note.textContent || signingIn);
+    setKeyText(ghLogin, status.state === "missing" || status.state === "insecure" ? "shell.settings_open_setup" : "shell.gh_relogin");
+    ghLogin.disabled = !ghStatus || Boolean(ghAction);
+    ghLogin.classList.toggle("is-hidden-el", signingIn);
+    ghLogout.classList.toggle("is-hidden-el", !status.can_logout || status.state === "signed_out" || signingIn);
+    ghLogout.disabled = Boolean(ghAction);
+    ghCancel.classList.toggle("is-hidden-el", !signingIn);
+    renderSettingsSummaries();
+  }
+
+  function fetchSettingsGh() {
+    if (ghAction) return;
+    var seq = ++ghRequest;
+    ghStatus = null;
+    renderSettingsGh();
+    window.DotBridgeData.settingsGhStatus().catch(function () { return null; }).then(function (res) {
+      if (seq !== ghRequest) return;
+      ghStatus = res && res.ok !== false ? res : { state: "failed" };
+      renderSettingsGh();
+    });
+  }
+
+  function showGhDevice(res) {
+    var code = res && res.phase === "device" && res.code;
+    document.getElementById("setting-gh-code").textContent = code || "";
+    document.getElementById("setting-gh-url").textContent = code && res.url || "";
+    document.getElementById("setting-gh-device").classList.toggle("is-hidden-el", !code);
+  }
+
+  function finishGhAction(res) {
+    ghAction = "";
+    showGhDevice(null);
+    if (!res || (res.ok === false && res.phase !== "cancelled")) {
+      showToast(res && res.error || T("shell.gh_failed"));
+    }
+    fetchSettingsGh();
+    fetchSetupHealth();
+  }
+
+  // Use the wizard's device job. Only its device phase may display the one-time code.
+  function pollSettingsLogin(job) {
+    window.DotBridgeData.setupGhPoll(job).then(function (res) {
+      if (!res || res.done || res.ok === false) {
+        finishGhAction(res);
+        return;
+      }
+      showGhDevice(ghCancel.disabled ? null : res);
+      setTimeout(function () { pollSettingsLogin(job); }, 750);
+    }).catch(function () { finishGhAction(null); });
+  }
+
+  ghLogin.addEventListener("click", function () {
+    if (ghAction || !ghStatus) return;
+    if (ghStatus.state === "missing" || ghStatus.state === "insecure") {
+      openSettingsSetup(ghStatus.state === "missing" ? "tools" : "github");
+      return;
+    }
+    ghConfirm.classList.add("is-hidden-el");
+    ghAction = "login";
+    ghCancel.disabled = true;
+    renderSettingsGh();
+    window.DotBridgeData.setupGhLogin(true, true).then(function (res) {
+      if (!res || !res.job || res.ok === false) {
+        finishGhAction(res);
+        return;
+      }
+      ghCancel.disabled = false;
+      pollSettingsLogin(res.job);
+    }).catch(function () { finishGhAction(null); });
+  });
+  ghCancel.addEventListener("click", function () {
+    ghCancel.disabled = true;
+    showGhDevice(null);
+    window.DotBridgeData.setupGhCancel().catch(function () { return null; }).then(function (res) {
+      if (!res || res.ok === false) {
+        ghCancel.disabled = false;
+        showToast(T("shell.gh_failed"));
+      }
+    });
+  });
+  ghLogout.addEventListener("click", function () {
+    ghConfirm.classList.remove("is-hidden-el");
+    ghKeep.focus();
+  });
+  ghKeep.addEventListener("click", function () {
+    ghConfirm.classList.add("is-hidden-el");
+    ghLogout.focus();
+  });
+  document.getElementById("setting-gh-signout").addEventListener("click", function () {
+    if (ghAction || !ghStatus || !ghStatus.can_logout || ghConfirm.classList.contains("is-hidden-el")) return;
+    ghConfirm.classList.add("is-hidden-el");
+    ghAction = "logout";
+    renderSettingsGh();
+    window.DotBridgeData.settingsGhLogout(true).then(finishGhAction, function () { finishGhAction(null); });
+  });
+
   function renderSettingsHealth() {
     if (!settingHealthListEl) return;
     var items = Array.isArray(state.setupHealth) ? state.setupHealth.filter(function (x) { return x && x.message; }) : [];
@@ -4815,8 +4990,9 @@
       var btn = document.createElement("button");
       btn.type = "button";
       btn.className = "setting-health-row";
-      btn.title = DF("health_fix_aria");
-      btn.setAttribute("aria-label", item.message + " " + DF("health_fix_aria"));
+      var signin = item.step === "github" || item.step === "ai" || item.code === "gh_missing";
+      btn.title = signin ? T("shell.settings_signin") : DF("health_fix_aria");
+      btn.setAttribute("aria-label", item.message + " " + btn.title);
 
       var iconWrap = document.createElement("span");
       iconWrap.className = "setting-health-icon";
@@ -4836,17 +5012,13 @@
       btn.appendChild(chev);
 
       btn.addEventListener("click", function () {
-        if (!window.DotBridgeData || typeof window.DotBridgeData.openSetupWizard !== "function") return;
-        window.DotBridgeData.openSetupWizard(item.step || null).then(function (res) {
-          if (res && res.ok === false) {
-            showToast(res.error || DF("ai_op_fail"), 3000);
-            return;
-          }
-          closeAllCards();
-          if (res && res.message) showToast(res.message);
-        }).catch(function () {
-          showToast(DF("ai_op_fail"), 3000);
-        });
+        if (!signin) {
+          openSettingsSetup(item.step || null);
+          return;
+        }
+        state.aiSectionOpen = item.step === "ai";
+        renderSettingsAiSection();
+        showSettingsPage("signin");
       });
 
       settingHealthListEl.appendChild(btn);
@@ -4904,9 +5076,7 @@
     if (settingAiBodyEl) settingAiBodyEl.classList.toggle("is-hidden-el", !open);
     if (settingBackendLabelEl) settingBackendLabelEl.textContent = DF("ai_backend_label");
 
-    // What can analyse on this device and the backend in use, as the backend lists them (analysis_options: the
-    // command lines detected here, the APIs set up here and no AI; one that cannot be used greyed out). An API
-    // that is not set up is not listed: the last entry, "Set up an API…", opens the API settings below.
+    // Keep analysis_options in order, with a single entry for each backend.
     var mergedOpts = [];
     var seenIds = {};
     var baseOpts = (state.settings && Array.isArray(state.settings.options)) ? state.settings.options : [];
@@ -4917,13 +5087,12 @@
       }
     });
     var providers = (state.apiProviders && Array.isArray(state.apiProviders.providers)) ? state.apiProviders.providers : [];
-    mergedOpts.push({ id: API_SETUP, label: DF("ai_api_setup") });
-
-    var shownBackend = state.apiPendingBackend || chosenBackend(state.settings);
+    var selected = chosenBackend(state.settings);
+    var shownBackend = state.apiPendingBackend || selected;
     if (settingBackendEl) {
-      var viaEntry = state.apiPendingBackend && (state.apiViaEntry || !seenIds[state.apiPendingBackend]);
-      populateSelect(settingBackendEl, mergedOpts, viaEntry ? API_SETUP : shownBackend);
-      if (!shownBackend) {
+      // Editing a different API protocol does not select it until the key has been saved.
+      populateSelect(settingBackendEl, mergedOpts.concat({ id: ADD_AI, label: DF("ai_add") }), selected);
+      if (!selected) {
         var unsetOpt = document.createElement("option");
         unsetOpt.value = "";
         unsetOpt.disabled = true;
@@ -4934,13 +5103,14 @@
       settingBackendEl.disabled = state.apiBusy;
     }
     // The backend in use cannot be used now: why, in the words the setup pages show for it (its detail).
-    var inUse = baseOpts.filter(function (opt) { return opt && opt.id === chosenBackend(state.settings); })[0];
+    var inUse = baseOpts.find(function (opt) { return opt && opt.id === selected; });
     var why = inUse && inUse.available === false && typeof inUse.detail === "string" ? inUse.detail : "";
     if (settingBackendWhyEl) {
       settingBackendWhyEl.textContent = why;
       settingBackendWhyEl.classList.toggle("is-hidden-el", !why);
     }
 
+    document.getElementById("setting-ai-fix").classList.toggle("is-hidden-el", !why || Boolean(DRAWER_API_FORMATS[selected]));
     var isApiSelected = Boolean(DRAWER_API_FORMATS[shownBackend]);
     if (settingApiPanelEl) {
       settingApiPanelEl.classList.toggle("is-hidden-el", !isApiSelected);
@@ -5205,6 +5375,7 @@
       state.apiSelectedProvider = settings.backend;
     }
     renderSettingsAiSection();
+    renderSettingsSummaries();
     window.DotBridgeHandoff.useTargets(settings.handoff_targets);
     renderHandoffDefault();
     renderCloseSelect(settings.close_action);
@@ -5271,6 +5442,8 @@
   function openSettingsModal(instant) {
     closeAllCards();
     var alone = nothingElseOpened();
+    showSettingsPage("home");
+    fetchSettingsGh();
     state.aiSectionOpen = false;
     state.apiPendingBackend = null;
     state.apiFeedback = { kind: "", text: "" };
@@ -5286,6 +5459,7 @@
     foundGroups.openIgnored();
     if (instant) {
       showFloatingCard(settingsCardEl, true);
+      settingsHeading.focus();
     }
     Promise.all([window.DotBridgeData.getSettings(), prefsRead]).then(function (read) {
       if (!instant && !alone()) return;
@@ -5303,6 +5477,7 @@
       renderAutoPause(true);
       if (!instant) {
         showFloatingCard(settingsCardEl, false);
+        settingsHeading.focus();
       }
     });
   }
@@ -10980,6 +11155,7 @@
     }
 
     var availVer = (st && st.ok !== false && typeof st.available === "string") ? st.available.trim() : "";
+    renderSettingsSummaries();
     if (settingUpdateStatusEl) {
       settingUpdateStatusEl.className = "setting-update-status";
       if (checking) {
@@ -12157,8 +12333,17 @@
   document.getElementById("open-settings-btn").addEventListener("click", function () {
     openSettingsModal(false);
   });
+  ["signin", "general", "about"].forEach(function (page) {
+    document.getElementById("settings-open-" + page).addEventListener("click", function () {
+      showSettingsPage(page);
+    });
+  });
+  settingsBack.addEventListener("click", function () { showSettingsPage("home"); });
   document.getElementById("close-settings-btn").addEventListener("click", closeAllCards);
 
+  document.getElementById("setting-ai-fix").addEventListener("click", function () {
+    openSettingsSetup("ai");
+  });
   if (settingAiToggleEl) {
     settingAiToggleEl.addEventListener("click", function () {
       state.aiSectionOpen = !state.aiSectionOpen;
@@ -12236,6 +12421,8 @@
     renderAppUpdateBanner();
     renderUpgradeBanner();
     renderSettingsUpdateSection();
+    if (ghStatus && ghStatus.detail && settingsCardEl.classList.contains("is-open")) fetchSettingsGh();
+    else if (ghRequest) renderSettingsGh();
     if (!state.data) return;  // the first refresh paints the rest in the current language
     fetchAppUpdateStatus(true);
     if (!state.renamingGroup) renderGroups(state.data.groups);
@@ -12282,14 +12469,9 @@
     var next = settingBackendEl.value;
     var prev = state.settings ? state.settings.backend : next;
     state.apiFeedback = { kind: "", text: "" };
-    state.apiViaEntry = next === API_SETUP;
-    if (next === API_SETUP) {
-      // Into the API settings, with the kind last looked at: nothing is chosen until an API is saved.
-      var kind = DRAWER_API_FORMATS[state.apiSelectedProvider] ? state.apiSelectedProvider : Object.keys(DRAWER_API_FORMATS)[0];
-      state.apiSelectedProvider = kind;
-      state.apiPendingBackend = kind;
-      if (settingApiKeyEl) settingApiKeyEl.value = "";
-      renderSettingsAiSection();
+    if (next === ADD_AI) {
+      settingBackendEl.value = chosenBackend(state.settings);
+      openAddAi();
       return;
     }
     if (DRAWER_API_FORMATS[next]) {
@@ -13306,6 +13488,9 @@
       } else if (state.contextMenuOpen) {
         closeContextMenu();
         clearPendingSelection();
+      } else if (settingsCardEl.classList.contains("is-open") && settingsPage !== "home") {
+        ev.preventDefault();
+        showSettingsPage("home");
       } else if (state.selectedPendingKeys.size > 0) {
         clearPendingSelection();
       } else if (hasOpenCard()) {
@@ -13323,6 +13508,12 @@
     var activeTag = document.activeElement && document.activeElement.tagName
       ? document.activeElement.tagName.toUpperCase()
       : "";
+    if (ev.key === "Backspace" && settingsCardEl.classList.contains("is-open") && settingsPage !== "home" &&
+        activeTag !== "INPUT" && activeTag !== "TEXTAREA" && !ev.isComposing) {
+      ev.preventDefault();
+      showSettingsPage("home");
+      return;
+    }
     if (activeTag === "INPUT" || activeTag === "TEXTAREA" || activeTag === "SELECT") {
       return;
     }

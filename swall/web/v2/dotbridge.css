@@ -3397,6 +3397,44 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
   margin-top: var(--df-sp-4);
 }
 
+/* The heading can take focus as soon as the card opens. Keep the closing transition. */
+#settings-card.is-open {
+  transition-property: transform, opacity;
+}
+#settings-card .is-hidden-el {
+  display: none;
+}
+#settings-heading {
+  margin: 0;
+  flex: 1;
+}
+#settings-back {
+  font-size: var(--df-fs-lg);
+}
+.setting-summary {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.setting-gh {
+  padding: var(--df-sp-5);
+  border: var(--df-bw-1) solid var(--hairline);
+  border-radius: var(--df-rad-md);
+  background: var(--surface-subtle);
+  overflow-wrap: anywhere;
+}
+.setting-gh-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--df-sp-3);
+}
+#setting-gh-device {
+  user-select: text;
+}
+#setting-gh-code {
+  user-select: all;
+  font-size: var(--df-fs-lg);
+}
 .setting-list {
   margin-top: var(--df-sp-6);
   display: flex;
