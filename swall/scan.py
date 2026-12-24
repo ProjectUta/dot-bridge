@@ -22,7 +22,7 @@ from .parser import (FormatError, Membership, effective_muted, membership, muted
                      same_except_ticks, valid_filename)
 from .send import forget_own, gh_command, letter_timestamp_and_title, owed_mentions, retry_mentions
 from .locations import reviewed_copy
-from .state import FileLock, LockBusy, handed, pending_keys, queued_reads, quiet_keys, read_json, review_count
+from .state import FileLock, LockBusy, handed_keys, pending_keys, queued_reads, quiet_keys, read_json, review_count
 
 try:
     from . import health
@@ -1196,6 +1196,14 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                 remind(store, config["repos"])   # a letter handed off a day ago and still not marked as read
             except (OSError, ValueError):
                 pass   # a reminder never stops the scan; the next one tries again
+            if not _quitting():
+                from . import autohandoff
+                try:
+                    autohandoff.run(store, config, group_config, gh_runner, may=_may, refresh=lock.refresh)
+                except LockBusy:
+                    raise
+                except Exception as error:   # the letters wait for a click, or for the next scan
+                    store.log_event("自动交给 AI 失败", error=str(error)[:300] or type(error).__name__)  # i18n: log
             _hook("note_summary", partial(_summary, store, config["repos"], no_ai=no_ai))
             if not _quitting():   # what is new is shown at the next start: nothing is noted as shown here
                 maybe_launch_ui(store, config["repos"], launch, config)
@@ -1647,11 +1655,10 @@ def _summary(store, repos, *, no_ai=False):
         explain = sum(1 for repo in repos
                       for entry in state["repos"].get(group_key(repo), {}).get("warning_changes", {}).values()
                       if entry.get("explain_status") == "error")
-        handoffs, read = state.get("handoffs", {}), queued_reads(state)
+        given, read = handed_keys(state), queued_reads(state)
         return {"attention": {"letters": letters, "warnings": warnings,
-                              # Handed off to an AI and still not marked as read.
-                              "handed_off": sum(1 for item in pending if store.item_key(item) not in read
-                                                and any(map(handed, handoffs.get(store.item_key(item), ()))))},
+                              # Handed off by the user and still not marked as read.
+                              "handed_off": sum(1 for item in pending if store.item_key(item) in given - read)},
                 "notes": {"analysis_errors": len(errors),
                           "analysis_error_text": str(errors[0]["analysis_error"])[:200] if errors else None,
                           "analysis_waiting": 0 if no_ai else sum(1 for item in pending if item.get("analysis_pending")),

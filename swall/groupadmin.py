@@ -1015,6 +1015,8 @@ def remove_group(config_path, store, key, *, dry_run=False):
             locks.enter_context(delivery_guard(entry, store))
             locks.enter_context(_mutex(store.guard))
             locks.enter_context(_mutex(store.data / ".settings.guard"))
+            config = _read_config(config_path)   # autohandoff writes it under the state's lock alone
+            entry = _find(config, key)
         writes, files = _remove_plan(store, config, entry)
         config["repos"].remove(entry)
         writes[config_path] = config
@@ -1120,6 +1122,8 @@ def leave_group(config_path, store, key, *, preview_hash=None, gh_runner=None, l
                 bridgeadmin.membership_push(git, entry["branch"], bridge, base, raw, revised, store, "退出群聊成员名单",  # i18n: letter
                                             key)
             with _mutex(store.guard), _mutex(store.data / ".settings.guard"), ExitStack() as undo:
+                config = _read_config(config_path)   # autohandoff writes it under the state's lock alone
+                entry = _find(config, key)
                 writes, files = _remove_plan(store, config, entry)
                 kept = _leave_hooks(locations.root_of_config(config_path), config, entry, undo)
                 config["repos"].remove(entry)

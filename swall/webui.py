@@ -205,6 +205,15 @@ def _write(method, *, persist=False, windows=False):
     return _with_result_code(operation)
 
 
+def _one_at_a_time(method):
+    """While letters are handed off here, none goes on its own (handoff.sending)."""
+    @wraps(method)
+    def operation(self, *args, **kwargs):
+        with handoff.sending(self._store):
+            return method(self, *args, **kwargs)
+    return operation
+
+
 def _windows_only(method):
     return _write(method, windows=True)
 
@@ -418,6 +427,8 @@ class Api(ClientApi):
     client_leave_group_preview = _read(ClientApi.client_leave_group_preview)
     client_leave_group_confirm = _write(ClientApi.client_leave_group_confirm)
     set_group_label = _write(ClientApi.set_group_label)
+    client_auto_handoff = _read(ClientApi.client_auto_handoff)
+    client_set_auto_handoff = _write(ClientApi.client_set_auto_handoff)
     client_link_workdir = _write(ClientApi.client_link_workdir)
     client_unlink_workdir = _write(ClientApi.client_unlink_workdir)
     client_workdir_candidates = _read(ClientApi.client_workdir_candidates)
@@ -960,6 +971,7 @@ class Api(ClientApi):
         return {"ok": False, "code": code, "error": t("handoff_failed_" + code, self._lang())}
 
     @_persist
+    @_one_at_a_time
     def handoff_confirm(self, token, target, mode=None, session=None, repo=None):
         """Hand off what handoff_preview showed to the target the user chose. Each letter gets a record in
         handoffs[key], a failed attempt too. A waiting letter an AI was opened with (handoff.OPENED) is then marked as

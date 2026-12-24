@@ -760,7 +760,7 @@ class ClientApiTests(unittest.TestCase):
             from datetime import datetime
             self.assertEqual(data["groups"], [dict(group="chat", label="chat", me="Me", unread=2, new=2, pending=1,
                                                     scanned_at=None, not_scanned=False, scope="repo",
-                                                    awaiting_write=False,
+                                                    awaiting_write=False, auto_handoff=False,
                                                     last_activity="2026-12-02T09:30:00", reminder_mode="dnd",
                                                     reminder_follow=True, alarm=False, band="active", shown_name="chat",
                                                     exposure="unknown", group_name="chat",
