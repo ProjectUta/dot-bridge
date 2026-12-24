@@ -50,7 +50,6 @@
       enable_title: "开启「远程会话」",
       discover_repo_label: "设备仓库",
       discover_join_btn: "连接这台电脑",
-      discover_or_new: "新建独立设备仓库",
       enable_repo_label: "私有仓库名称（可选）",
       enable_repo_hint: "留空使用默认名称：{repo}。已有同名仓库不会被覆盖。",
       enable_preview_note: "确认后将在你的 GitHub 账号下新建私有仓库并写入以下初始化文件。",
@@ -128,7 +127,6 @@
       enable_title: "Enable Remote Sessions",
       discover_repo_label: "Device repository",
       discover_join_btn: "Connect this computer",
-      discover_or_new: "Create a new device repository",
       enable_repo_label: "Private repository name (optional)",
       enable_repo_hint: "Leave blank for default: {repo}. Existing repositories will not be overwritten.",
       enable_preview_note: "Dot Bridge will create a private repository under your GitHub account and write these initial files.",
@@ -206,7 +204,6 @@
       enable_title: "「リモートセッション」を有効にする",
       discover_repo_label: "端末リポジトリ",
       discover_join_btn: "この PC を接続",
-      discover_or_new: "新しい端末リポジトリを作成",
       enable_repo_label: "非公開リポジトリ名（任意）",
       enable_repo_hint: "空欄時は既定名（{repo}）を使用。既存リポジトリは上書きされません。",
       enable_preview_note: "確認後、GitHub アカウントに非公開リポジトリを作成し、以下の初期ファイルを書き込みます。",
@@ -711,20 +708,44 @@
       });
       if (!modal) return;
 
-      window.DotBridgeData.devicesDiscover().then(function (disc) {
-        if (!modal.isOpen()) return;
-        var repos = (disc && disc.ok && Array.isArray(disc.repositories)) ? disc.repositories : [];
-        if (repos.length > 0) {
-          renderDiscoverInModal(modal, repos, defaultName, defaultRepo);
-        } else {
-          renderEnableFormInModal(modal, defaultName, defaultRepo);
-        }
-      }).catch(function () {
-        if (modal.isOpen()) renderEnableFormInModal(modal, defaultName, defaultRepo);
-      });
+      // One repository holds every remote group of an account. A new one is offered only when GitHub has answered that
+      // there is none: a failed look is not that answer.
+      function look() {
+        window.DotBridgeData.devicesDiscover().then(function (disc) {
+          if (!modal.isOpen()) return;
+          if (!disc || !disc.ok || !Array.isArray(disc.repositories)) {
+            failed(disc && disc.error);
+          } else if (disc.repositories.length > 0) {
+            renderDiscoverInModal(modal, disc.repositories, defaultName);
+          } else {
+            renderEnableFormInModal(modal, defaultName, defaultRepo);
+          }
+        }).catch(function () {
+          if (modal.isOpen()) failed();
+        });
+      }
+
+      function failed(why) {
+        clearChildren(modal.body);
+        var note = el("div", "device-dialog-error", why || t("op_failed"));
+        note.setAttribute("role", "alert");
+        modal.body.appendChild(note);
+        clearChildren(modal.controls);
+        modal.controls.appendChild(modal.cancelBtn);
+        var again = el("button", "composer-send sheet-primary-btn device-modal-confirm", DotBridgeI18n.T("common.retry"));
+        again.addEventListener("click", function () {
+          again.disabled = true;
+          clearChildren(modal.body);
+          modal.body.appendChild(el("div", "device-dialog-hint", t("enable_checking")));
+          look();
+        });
+        modal.controls.appendChild(again);
+      }
+
+      look();
     }
 
-    function renderDiscoverInModal(modal, repos, defaultName, defaultRepo) {
+    function renderDiscoverInModal(modal, repos, defaultName) {
       var selectedIdx = 0;
       clearChildren(modal.body);
       var repo = repos[selectedIdx];
@@ -773,12 +794,6 @@
         openResetModal(repo.key, repo.tail, repo.devices || [], nameInput.value.trim() || defaultName);
       });
       modal.body.appendChild(resetLink);
-
-      var newRepoLink = el("button", "device-link-btn", t("discover_or_new"));
-      newRepoLink.addEventListener("click", function () {
-        renderEnableFormInModal(modal, nameInput.value.trim() || defaultName, defaultRepo);
-      });
-      modal.body.appendChild(newRepoLink);
 
       clearChildren(modal.controls);
       modal.controls.appendChild(modal.cancelBtn);

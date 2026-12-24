@@ -354,7 +354,16 @@ class DevicesJourney(unittest.TestCase):
     def join(self, shot, *, first=False):
         page = self.b.drawer
         if first:
-            page.locator(".devices-enable-btn").click()
+            with patch.object(devices, "discover", side_effect=OSError("offline")):
+                page.locator(".devices-enable-btn").click()
+                again = page.locator(".device-modal-confirm")
+                expect(again).to_have_text("重试", timeout=30000)
+                expect(page.locator(".device-modal-body [role=alert]")).not_to_be_empty()
+                expect(page.locator(".device-modal input")).to_have_count(0)   # not "make a repository"
+                self.assertEqual(self.errors, [("client_devices_discover", "offline")])
+                self.errors.clear()
+                self.shot(page, "04-discovery-failed")
+            again.click()
             expect(page.locator(".device-modal-body")).to_contain_text(
                 "你已有 1 台设备（书房台式）", timeout=30000)
         else:
@@ -362,6 +371,7 @@ class DevicesJourney(unittest.TestCase):
             expect(page.locator(".device-modal input")).to_have_value(LAPTOP)
         page.locator(".device-modal input").fill(LAPTOP)
         if first:
+            expect(page.locator(".device-modal .device-link-btn")).to_have_count(1)   # start over; no second repository
             self.shot(page, "04-discovery")
         self.confirm(page, "连接这台电脑" if first else "下一步")
         expect(page.locator(".device-kv-grid")).to_contain_text(test_devices.KEY, timeout=30000)
