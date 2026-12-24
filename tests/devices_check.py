@@ -1,4 +1,4 @@
-"""Optional Windows journey through the real 我的设备 drawer and chat.
+"""Optional Windows journey through the real 远程会话 drawer and chat.
 
 Run python -m unittest tests.devices_check with Playwright and installed Edge.
 Screenshots go to build/devices-check. All Git writes use a temporary origin.
@@ -6,7 +6,9 @@ Screenshots go to build/devices-check. All Git writes use a temporary origin.
 
 import json
 import os
+import re
 import shutil
+import time
 import unittest
 from contextlib import ExitStack
 from pathlib import Path
@@ -22,10 +24,11 @@ except ImportError:
     sync_playwright = None
 
 from swall import backends, desktop, device_mail, device_protocol as protocol, device_repo
-from swall import devices, handoff, health, i18n, scan, webui
+from swall import (devices, handoff, health, i18n, outbox, remote_groups, remote_live, scan, session_ask, session_inbox,
+                   webui)
 from swall.gitio import Git
 from swall.state import write_json
-from tests import test_devices
+from tests import test_devices, test_remote_live
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,7 +36,7 @@ SHOTS = ROOT / "build/devices-check"
 DESK, LAPTOP = "书房台式", "笔记本"
 TEXT = "片头的第二版已经准备好了。"
 TASK = "请列出下次剪辑的三个步骤。"
-DIRECTORY = "短片项目的分镜草稿"
+OWN = "本机"   # how the list names the computer it is on
 
 
 @unittest.skipUnless(os.name == "nt", "Windows desktop journey")
@@ -43,6 +46,9 @@ class DevicesJourney(unittest.TestCase):
         self.stack = stack = ExitStack()
         self.addCleanup(stack.close)
         pw = stack.enter_context(sync_playwright())
+        # tests/__init__.py points USERPROFILE at an empty folder. Without AppData/Local in it Edge finds no default
+        # data folder and takes the one Playwright gives it for that: it refuses to be driven.
+        (Path(os.environ["USERPROFILE"]) / "AppData/Local").mkdir(parents=True, exist_ok=True)
         try:
             self.browser = pw.chromium.launch(channel="msedge", headless=True, args=["--mute-audio"])
         except PlaywrightError as error:
@@ -84,7 +90,7 @@ class DevicesJourney(unittest.TestCase):
 
         field = page.locator("#composer-input")
         send = page.locator("#composer-send")
-        page.locator(".msg-card.is-focused").press("Enter")
+        page.locator(".msg-card.is-focused .body-toggle").click()   # the original is read once it is opened
         field.fill("群聊草稿")
         send.click()
         switch({"device": peer})
@@ -164,7 +170,7 @@ class DevicesJourney(unittest.TestCase):
         page.evaluate("() => { DotBridgeData.hasBackend = () => true; }")
         page.locator("#setup-dialog-confirm").click()
         expect(page.locator("#gh-devices-code-box")).to_be_visible()
-        expect(page.locator("#gh-devices-code-heading")).to_contain_text("等待另一台电脑扫描")
+        expect(page.locator("#gh-devices-code-heading")).to_contain_text("等待另一台电脑收到")
         expect(page.locator("#gh-devices-copy-btn")).to_have_count(0)
         page.evaluate("""async () => {
             const waiting = await DotBridgeData.devicesStatus();
@@ -187,10 +193,10 @@ class DevicesJourney(unittest.TestCase):
         button.click()
         expect(page.locator("#setup-dialog-confirm")).to_have_text("发送连接请求")
         page.locator("#setup-dialog-confirm").click()
-        expect(page.locator("#gh-devices-code-heading")).to_contain_text("等待另一台电脑扫描")
+        expect(page.locator("#gh-devices-code-heading")).to_contain_text("等待另一台电脑收到")
         expect(page.locator("#gh-devices-code")).to_have_text("482 913")
 
-    def start_installs(self):
+    def start_installs(self, *, paired=False):
         stack = self.stack
         # Compose the existing two-install fixture without inheriting its unit tests.
         fixture = test_devices.DevicesTests
@@ -199,9 +205,13 @@ class DevicesJourney(unittest.TestCase):
         self.host = fixture()
         stack.callback(self.host.doCleanups)
         self.host.setUp()
+        if paired:
+            self.host.pair()
         self.origin = Git(self.host.origin)
         stack.enter_context(patch("swall.updates.check"))
         stack.enter_context(patch.object(desktop, "launch", return_value=True))
+        # No ten seconds to take a read receipt back: it goes out with the next sync.
+        stack.enter_context(patch.object(outbox, "UNDO_SECONDS", 0))
         stack.enter_context(patch.object(webui.Api, "_available_targets", return_value=["codex"]))
         stack.enter_context(patch.object(handoff, "available_targets", return_value=["codex"]))
         self.launch = stack.enter_context(patch.object(handoff, "open_handoff", return_value={"outcome": "folder"}))
@@ -237,7 +247,7 @@ class DevicesJourney(unittest.TestCase):
 
         def expose(*functions):
             for fn in functions:
-                if fn.__name__ in allowed or fn.__name__.startswith("client_devices_"):
+                if fn.__name__ in allowed or fn.__name__.startswith(("client_devices_", "client_remote_")):
                     methods[fn.__name__] = fn
 
         def dispatch(name, *args):
@@ -325,7 +335,7 @@ class DevicesJourney(unittest.TestCase):
     def enable(self):
         page = self.a.drawer
         self.status(self.a, "disabled")
-        expect(page.locator(".devices-head-title")).to_have_text("我的设备")
+        expect(page.locator(".devices-head-title")).to_have_text("远程会话")
         expect(page.locator(".devices-disabled-row")).to_contain_text("在自己的电脑之间互传消息")
         self.shot(page, "01-disabled")
         page.locator(".devices-enable-btn").click()
@@ -337,8 +347,8 @@ class DevicesJourney(unittest.TestCase):
         self.assertFalse(self.host.exists)
         self.shot(page, "02-enable-preview")
         self.confirm(page, "确认开启")
-        expect(page.locator(".device-list .device-row-name")).to_have_text([DESK], timeout=30000)
-        expect(page.locator(".device-local-tag")).to_have_text("本机")
+        expect(page.locator(".device-list .device-row-name")).to_have_text([OWN], timeout=30000)
+        expect(page.locator(".device-row-name")).to_have_attribute("title", f"{OWN} ({DESK})")
         self.assertEqual(self.a.api.client_groups(), [])
         self.shot(page, "03-desk-only")
         return self.status(self.a)["me"]
@@ -346,7 +356,16 @@ class DevicesJourney(unittest.TestCase):
     def join(self, shot, *, first=False):
         page = self.b.drawer
         if first:
-            page.locator(".devices-enable-btn").click()
+            with patch.object(devices, "discover", side_effect=OSError("offline")):
+                page.locator(".devices-enable-btn").click()
+                again = page.locator(".device-modal-confirm")
+                expect(again).to_have_text("重试", timeout=30000)
+                expect(page.locator(".device-modal-body [role=alert]")).not_to_be_empty()
+                expect(page.locator(".device-modal input")).to_have_count(0)   # not "make a repository"
+                self.assertEqual(self.errors, [("client_devices_discover", "offline")])
+                self.errors.clear()
+                self.shot(page, "04-discovery-failed")
+            again.click()
             expect(page.locator(".device-modal-body")).to_contain_text(
                 "你已有 1 台设备（书房台式）", timeout=30000)
         else:
@@ -354,6 +373,7 @@ class DevicesJourney(unittest.TestCase):
             expect(page.locator(".device-modal input")).to_have_value(LAPTOP)
         page.locator(".device-modal input").fill(LAPTOP)
         if first:
+            expect(page.locator(".device-modal .device-link-btn")).to_have_count(1)   # start over; no second repository
             self.shot(page, "04-discovery")
         self.confirm(page, "连接这台电脑" if first else "下一步")
         expect(page.locator(".device-kv-grid")).to_contain_text(test_devices.KEY, timeout=30000)
@@ -362,7 +382,7 @@ class DevicesJourney(unittest.TestCase):
         code = page.locator(".device-code-large").inner_text()
         self.assertRegex(code, r"^[0-9]{3} [0-9]{3}$")
         expect(page.locator(".device-modal-title")).to_have_text("连接请求已发送")
-        expect(page.locator(".device-modal-body")).to_contain_text("等待另一台电脑扫描")
+        expect(page.locator(".device-modal-body")).to_contain_text("等待另一台电脑收到请求")
         expect(page.get_by_text("复制配对码", exact=True)).to_have_count(0)
         expect(page.locator(".device-banner-code")).to_have_text(code)
         self.assertEqual(self.status(self.b, "waiting")["code"], code)
@@ -385,10 +405,11 @@ class DevicesJourney(unittest.TestCase):
         expect(page.locator(".device-code-large")).to_have_text(code, timeout=30000)
         self.confirm(page, "确认允许")
         expect(card).to_have_count(0, timeout=30000)
-        expect(page.locator(".device-list .device-row-name")).to_have_text([DESK, LAPTOP])
+        expect(page.locator(".device-list .device-row-name")).to_have_text([OWN, LAPTOP])
         state = self.fast_sync(self.b)
         expect(self.b.drawer.locator(".device-modal")).to_have_count(0)
-        expect(self.b.drawer.locator(".device-nav-item.is-local")).to_contain_text(LAPTOP)
+        expect(self.b.drawer.locator(".device-nav-item.is-local .device-row-name")).to_have_attribute(
+            "title", f"{OWN} ({LAPTOP})")
         expect(self.b.drawer.locator(".device-banner-code")).to_have_count(0)
         return state["me"]
 
@@ -402,17 +423,11 @@ class DevicesJourney(unittest.TestCase):
         expect(side.chat.locator("#device-to-chip")).to_contain_text(name)
         expect(side.chat.locator("#composer-input")).to_be_enabled()
 
-    def send(self, sender, recipient, text, shot, directory=""):
+    def send(self, sender, recipient, text, shot):
         page = sender.chat
-        if directory:
-            page.locator("#device-task-chip").click()
-            page.locator("#device-dir-input").fill(directory)
         field = page.locator("#composer-input")
         field.fill(text)
-        if directory:
-            field.press("Control+Enter")
-        else:
-            page.locator("#composer-send").click()
+        page.locator("#composer-send").click()
         expect(field).to_have_value("")
         expect(page.locator("#send-confirm")).to_be_hidden()
         expect(page.get_by_text("仅设备仓库成员可见")).to_have_count(0)
@@ -441,21 +456,17 @@ class DevicesJourney(unittest.TestCase):
         expect(self.a.chat.locator(".device-delivery-pill")).to_have_text("已读")
         self.shot(self.a.chat, "10-read-receipt")
 
-        task = self.send(self.b, self.a, TASK, "11-task-queued", DIRECTORY)
-        expect(task.locator(".device-task-banner")).to_contain_text("从『笔记本』发来的任务")
-        expect(task.locator(".device-task-dir-val")).to_have_text(DIRECTORY)
+        task = self.send(self.b, self.a, TASK, "11-task-queued")
         self.launch.assert_not_called()
         self.shot(self.a.chat, "12-task-card")
         task.get_by_text("转到 AI…", exact=True).click()
         modal = self.a.chat.locator(".device-modal")
         expect(modal.locator(".device-handoff-select")).to_have_value("codex", timeout=30000)
-        expect(modal).to_contain_text("安排下一步计划")
         expect(modal.locator(".device-handoff-caution")).to_contain_text("未经 AI 分析")
         raw = modal.locator(".device-raw-pre")
         expect(raw).to_contain_text(LAPTOP)
         expect(raw).to_contain_text(DESK)
         expect(raw).to_contain_text(TASK)
-        expect(raw).to_contain_text(DIRECTORY)
         expect(raw).not_to_contain_text(TEXT)
         self.assertNotRegex(raw.text_content(), r"[0-9a-fA-F]{32}|mention:|## 已读确认")
         # An AI needs a working folder first; with none chosen for device messages only the file can go.
@@ -502,7 +513,7 @@ class DevicesJourney(unittest.TestCase):
         for side, peer, shot in ((self.a, laptop, "15-desk-alarm"), (self.b, desk, "16-laptop-alarm")):
             state = self.sync(side, "alarm")
             self.assertEqual(state["tail"], tail)
-            expect(side.drawer.locator(".device-list .device-row-name")).to_have_text([DESK, LAPTOP])
+            expect(side.drawer.locator(".device-list .device-row-name")).to_have_text([OWN, LAPTOP] if side is self.a else [DESK, OWN])
             expect(side.drawer.locator(".device-banner--danger")).to_contain_text(protocol.ALARM)
             self.assert_paused(side, peer)
             self.shot(side.drawer, shot)
@@ -520,7 +531,7 @@ class DevicesJourney(unittest.TestCase):
         expect(page.locator(".device-modal-title")).to_have_text(f"移除「{LAPTOP}」？", timeout=30000)
         expect(page.locator(".device-kv-grid")).to_contain_text(LAPTOP)
         self.confirm(page, "确认移除")
-        expect(page.locator(".device-list .device-row-name")).to_have_text([DESK], timeout=30000)
+        expect(page.locator(".device-list .device-row-name")).to_have_text([OWN if side is self.a else DESK], timeout=30000)
 
     def substitute_request(self):
         # B needs a real pending request, so exercise substitution during re-enrolment.
@@ -566,7 +577,7 @@ class DevicesJourney(unittest.TestCase):
         expect(page.locator(".device-steps-list")).to_contain_text(DESK)
         self.shot(page, "25-reset-preview")
         self.confirm(page, "确认重置")
-        expect(page.locator(".device-list .device-row-name")).to_have_text([LAPTOP], timeout=30000)
+        expect(page.locator(".device-list .device-row-name")).to_have_text([OWN], timeout=30000)
         new_id = self.status(self.b)["me"]
         self.assertNotEqual(new_id, laptop)
         self.sync(self.a, "reset")
@@ -643,6 +654,364 @@ class DevicesJourney(unittest.TestCase):
                 thread.join(timeout=20)
                 self.assertFalse(thread.is_alive())
 
+    def test_remote_group(self):
+        self.start_installs(paired=True)
+        folders = [self.host.folder / name for name in ("desk-project", "laptop-project")]
+        for folder in folders:
+            folder.mkdir()
+        launched = self.stack.enter_context(patch.object(handoff, "_launch_cli"))
+        self.stack.enter_context(patch.object(handoff, "available_targets", return_value=["claude-cli"]))
+        self.stack.enter_context(patch.object(handoff.backends, "command_prefix", return_value=["claude"]))
+        self.launch.return_value = {"outcome": "started"}
+        group = "片头剪辑"
+
+        # The first computer makes the group: what joining means is said before it is confirmed.
+        page = self.a.drawer
+        page.locator(".remote-new-btn").click()
+        expect(page.locator(".device-modal-body")).to_contain_text("直接交给这台电脑的 AI 去做，不再询问")
+        page.locator("#remote-name").fill(group)
+        self.confirm(page, "新建")
+        expect(page.locator(".device-dialog-error")).to_have_text("请选择项目文件夹")
+        page.locator("#remote-folder").fill(str(folders[0]))
+        expect(page.locator(".device-dialog-error")).to_be_hidden()
+        self.shot(page, "r01-new")
+        self.confirm(page, "新建")
+        expect(page.locator(".device-modal-title")).to_have_text("先在这台电脑上打开一次")
+        self.shot(page, "r02-open-once")
+        page.get_by_text("以后再说", exact=True).click()
+        launched.assert_not_called()
+        row = page.locator(".remote-nav-item")
+        expect(row.locator(".device-row-name")).to_have_text(group)
+        self.fast_sync(self.a, outgoing=True)
+
+        # The other one sees it and joins with a folder of its own.
+        self.fast_sync(self.b)
+        other = self.b.drawer
+        joined = other.locator(".remote-nav-item")
+        expect(joined).to_contain_text("这台电脑还没加入")
+        self.shot(other, "r03-not-joined")
+        joined.click()
+        expect(other.locator(".device-modal-title")).to_have_text(f"加入「{group}」")
+        other.locator("#remote-folder").fill(str(folders[1]))
+        other.locator("#remote-permissions").select_option("bypassPermissions")
+        self.shot(other, "r04-join")
+        self.confirm(other, "加入")
+        self.confirm(other, "现在打开")
+        expect(other.locator(".device-modal")).to_have_count(0)
+        (argv, folder, _), = [call.args for call in launched.call_args_list]
+        self.assertEqual((argv, Path(folder)), (["claude", "--permission-mode", "bypassPermissions"], folders[1]))
+        self.fast_sync(self.b, outgoing=True)
+        self.fast_sync(self.a)
+
+        # A message, and what became of it.
+        row.click()
+        page.wait_for_function("async () => ((await pywebview.api.client_chat_target()).device || '').startsWith('remote:')")
+        self.a.chat = chat = self.page(self.a, "chat")
+        expect(chat.locator("#chat-title")).to_have_text(group)
+        expect(chat.locator("#device-chat-sub")).to_have_text("远程群组 · Desk、Notebook")
+        expect(chat.locator(".remote-aim")).to_have_text("@Notebook✕")
+        for hidden in ("#device-sidebar", "#device-attach-btn", "#device-to-chip", "#device-project-picker", "#switch-group"):
+            expect(chat.locator(hidden)).to_be_hidden()
+        self.shot(chat, "r05-empty")
+        field = chat.locator("#composer-input")
+        field.fill(TASK)
+        chat.locator("#composer-send").click()
+        expect(field).to_have_value("")
+        card = chat.locator(".device-msg-card")
+        expect(card.locator(".device-delivery-pill")).to_have_text("发送中")
+        self.fast_sync(self.a, outgoing=True)
+        expect(card.locator(".device-delivery-pill")).to_have_text("已发出，等那台电脑收到")
+        self.fast_sync(self.b)
+        self.assertTrue(remote_groups.run_due(self.b.api._config, self.b.store))
+        self.assertEqual(Path(self.launch.call_args.kwargs["workspace"]), folders[1])
+        self.assertTrue(devices.drain(self.b.api._config, self.b.store))
+        self.fast_sync(self.a)
+        expect(card.locator(".device-delivery-pill")).to_have_text("AI 已开始做")
+
+        # The answer: shown under the question, and nothing starts here because of it.
+        sent, = [m for m in self.b.api.client_remote_messages(self.b.api.client_remote_status()["groups"][0]["id"])["messages"]]
+        chat.close()
+        self.a.chat = None
+        self.launch.reset_mock()
+        remote_groups.answer(self.b.api._config, self.b.store, sent["id"], "三个步骤：\n1. 选素材\n2. 粗剪\n3. 配乐")
+        self.assertTrue(devices.drain(self.b.api._config, self.b.store))
+        self.fast_sync(self.a)
+        expect(row.locator(".device-unread-pill")).to_have_text("1")
+        self.assertFalse(remote_groups.run_due(self.a.api._config, self.a.store))
+        self.launch.assert_not_called()
+        self.shot(page, "r06-answer-unread")
+        self.a.chat = chat = self.page(self.a, "chat")
+        answer = chat.locator(".device-msg-card").last
+        expect(answer).to_contain_text("2. 粗剪")
+        expect(answer.locator(".remote-asked")).to_have_text("回复：" + TASK)
+        expect(answer.locator(".device-delivery-pill")).to_have_text("结果")
+        self.shot(chat, "r07-answer")
+        page.evaluate("() => window.DotBridgeV2.refresh()")
+        expect(row.locator(".device-unread-pill")).to_have_count(0)
+
+        # The card changes between a computer and the group, and keeps what was being written in each.
+        gid = self.a.api.client_remote_status()["groups"][0]["id"]
+        peer = next(d["id"] for d in self.status(self.a)["devices"] if not d["local"])
+        field = chat.locator("#composer-input")
+        field.fill("写给群组")
+        self.assertTrue(chat.evaluate("t => DotBridgeV2.prepare(t)", {"device": peer}))
+        expect(field).to_have_value("")
+        expect(chat.locator("#remote-to")).to_be_hidden()
+        expect(chat.locator("#device-sidebar")).to_be_visible()
+        field.fill("写给电脑")
+        self.assertTrue(chat.evaluate("t => DotBridgeV2.prepare(t)", {"device": "remote:" + gid}))
+        expect(field).to_have_value("写给群组")
+        self.assertTrue(chat.evaluate("t => DotBridgeV2.prepare(t)", {"device": peer}))
+        expect(field).to_have_value("写给电脑")
+        self.assertTrue(chat.evaluate("t => DotBridgeV2.prepare(t)", {"device": "remote:" + gid}))
+
+        # Paused there: said here, and everything can be stopped there at once.
+        other.locator(".devices-menu-btn").click()
+        other.get_by_role("menuitem", name="暂停所有远程执行").click()
+        expect(other.locator(".remote-paused")).to_contain_text("远程执行已全部暂停")
+        self.shot(other, "r08-all-paused")
+        other.locator(".remote-paused button").click()
+        expect(other.locator(".remote-paused")).to_have_count(0)
+        joined.click()
+        other.wait_for_function("async () => ((await pywebview.api.client_chat_target()).device || '').startsWith('remote:')")
+        self.b.chat = there = self.page(self.b, "chat")
+        there.locator("#remote-settings-btn").click()
+        expect(there.locator("#remote-folder")).to_have_value(str(folders[1]))
+        expect(there.locator("#remote-permissions")).to_have_value("bypassPermissions")
+        expect(there.locator("#remote-session option")).to_have_text(["最近在用的会话，没有就开新的"])
+        self.shot(there, "r09-settings")
+        # Two sessions open there: the one chosen gets the next message, and no new one starts.
+        store = self.b.store
+        self.launch.reset_mock()
+        self.stack.enter_context(patch.object(session_inbox, "bell_made", return_value=None))
+        for name, pid in (("整理素材", os.getppid()), ("剪片头", os.getpid())):
+            session_inbox.register(store.data, folders[1], name, title=name, pid=pid, can_wake=True)
+        there.get_by_text("取消", exact=True).click()
+        there.locator("#remote-settings-btn").click()
+        expect(there.locator("#remote-session option")).to_have_count(3)
+        there.locator("#remote-session").select_option("整理素材")
+        self.shot(there, "r09-sessions")
+        self.confirm(there, "保存")
+        expect(there.locator(".device-modal-title")).to_have_text("先在这台电脑上打开一次")
+        there.get_by_text("以后再说", exact=True).click()
+        self.fast_sync(self.b, outgoing=True)
+        field.fill("把片头再缩短一秒")
+        chat.locator("#composer-send").click()
+        self.fast_sync(self.a, outgoing=True)
+        self.fast_sync(self.b)
+        remote_groups.run_due(self.b.api._config, store)
+        self.assertEqual(session_inbox.claim(store.data, folders[1], "剪片头"), [])
+        given, = session_inbox.wake(store.data, folders[1], "整理素材")
+        self.assertIn("远程群组", given)
+        remote_groups.run_due(self.b.api._config, store, now=time.time() + remote_groups.BUSY + 5)
+        self.assertTrue(devices.drain(self.b.api._config, store))
+        self.fast_sync(self.a)
+        pill = chat.locator(".device-msg-card").last.locator(".device-delivery-pill")
+        expect(chat.locator(".remote-wait-text")).to_have_text("会话在忙，会一直等它")
+        expect(pill).to_have_count(0)
+        expect(chat.locator(".remote-wait button")).to_have_text(["另开一个会话", "改给别处…", "撤回"])
+        self.shot(chat, "r09-busy")
+        self.assertEqual(len(session_inbox.claim(store.data, folders[1], "整理素材")), 1)
+        remote_groups.run_due(self.b.api._config, store)
+        self.assertTrue(devices.drain(self.b.api._config, store))
+        self.fast_sync(self.a)
+        expect(pill).to_have_text("已交给正在用的会话")
+        self.launch.assert_not_called()
+        there.locator("#remote-settings-btn").click()
+        there.get_by_text("暂停接收", exact=True).click()
+        expect(there.locator(".device-modal")).to_have_count(0)
+        self.fast_sync(self.b, outgoing=True)
+        self.fast_sync(self.a)
+        field.fill("晚点再做")
+        chat.locator("#composer-send").click()
+        self.fast_sync(self.a, outgoing=True)
+        expect(chat.locator(".device-msg-card").last.locator(".device-delivery-pill")).to_have_text(
+            "那台电脑已暂停接收，恢复后再做")
+        self.shot(chat, "r10-paused-there")
+
+        # And leaving.
+        there.locator("#remote-settings-btn").click()
+        there.get_by_text("退出群组", exact=True).click()
+        self.confirm(there, "退出群组")
+        expect(there.locator("#device-composer-locked")).to_have_text("这台电脑还没加入这个群组。")
+        self.fast_sync(self.b, outgoing=True)
+        self.fast_sync(self.a)
+        expect(chat.locator("#device-composer-locked")).to_contain_text("还没有别的电脑加入")
+        last = chat.locator(".device-msg-card").last
+        expect(last).to_contain_text("@Notebook")
+        expect(last.locator(".device-delivery-pill")).to_have_text("没开始：那台电脑退出了群组")
+        self.shot(chat, "r11-alone")
+
+    def test_remote_sessions(self):
+        """Two computers' sessions in one group: what they say, what one asks, and whom a message is for."""
+        self.start_installs(paired=True)
+        self.stack.enter_context(patch.object(handoff, "_launch_cli"))
+        self.stack.enter_context(patch.object(handoff, "available_targets", return_value=["claude-cli"]))
+        self.stack.enter_context(patch.object(session_inbox, "bell_made", return_value=None))
+        folders = [self.host.folder / name for name in ("desk-project", "laptop-project")]
+        for folder in folders:
+            folder.mkdir()
+        made = self.a.api.client_remote_change("create", dict(
+            name="花园小站", folder=str(folders[0]), permissions="bypassPermissions", share=True))
+        gid = made["group"]
+        self.fast_sync(self.a, outgoing=True)
+        self.fast_sync(self.b)
+        self.assertTrue(self.b.api.client_remote_change("join", dict(
+            group=gid, folder=str(folders[1]), permissions="bypassPermissions", session="", share=True))["ok"])
+        self.fast_sync(self.b, outgoing=True)
+        self.fast_sync(self.a)
+
+        said, used = test_remote_live.said, test_remote_live.used
+        logs = {}
+        for side, folder, titles in ((self.a, folders[0], ["改首页", "写文档"]), (self.b, folders[1], ["跑测试"])):
+            for title, pid in zip(titles, (os.getpid(), os.getppid())):   # one process is one session
+                log = logs[title] = folder / (title + ".jsonl")
+                log.write_text("", "utf-8")
+                session_inbox.register(side.store.data, folder, title, title=title, pid=pid, can_wake=True,
+                                       transcript=str(log))
+
+        def wrote(title, *rows):
+            with open(logs[title], "a", encoding="utf-8") as handle:
+                handle.writelines(json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n" for row in rows)
+
+        post, now = test_remote_live.Post(), [time.time()]
+        key = self.a.store.read()["devices"]["repo"]["key"]
+        lives = [remote_live.Live(side.api._config, side.store, post.wire(key)) for side in (self.a, self.b)]
+
+        def pass_time():
+            now[0] += 60
+            for live in reversed(lives):
+                live.turn(now=now[0])
+            for side in (self.a, self.b):
+                for page in (side.drawer, side.chat):
+                    if page:
+                        page.evaluate("() => window.DotBridgeV2.refresh({kinds:['devices'],groups:[]})")
+
+        wrote("改首页", said("user", "把首页改成两栏"), said("assistant", "先看现在的布局，导航栏和正文是写在一起的，我把它们拆开。"),
+              said("assistant", "拆好了，正在改手机上的样子。", stop=None))
+        wrote("写文档", said("assistant", "安装说明写完了。"))
+        wrote("跑测试", said("user", "跑一遍全部测试"))
+        pass_time()
+
+        self.a.drawer.locator(".remote-nav-item").click()
+        self.a.drawer.wait_for_function(
+            "async () => ((await pywebview.api.client_chat_target()).device || '').startsWith('remote:')")
+        self.a.chat = chat = self.page(self.a, "chat")
+        rows = chat.locator(".remote-session")
+        expect(rows).to_have_count(3)
+        expect(rows.filter(has_text="跑测试").locator(".remote-session-state")).to_have_text("在忙")
+        expect(rows.filter(has_text="写文档").locator(".remote-session-state")).to_have_text("空闲")
+        expect(chat.locator("#chat-feed")).to_contain_text("拆好了，正在改手机上的样子。")
+        self.shot(chat, "s01-sessions")
+        rows.filter(has_text="跑测试").locator(".remote-session-main").click()
+        expect(chat.locator(".remote-said")).to_have_count(1)
+        expect(chat.locator("#chat-feed")).not_to_contain_text("拆好了")
+        rows.filter(has_text="跑测试").locator(".remote-session-main").click()
+
+        # Claude Code asks on the other computer; the answer is given here, and its hook gets it.
+        def asks(title, tool, given):
+            event = dict(session_id=title, hook_event_name="PermissionRequest", tool_name=tool, tool_input=given,
+                         transcript_path=str(logs[title]), permission_mode="default")
+            got = []
+            thread = Thread(target=lambda: got.append(session_ask.wait(self.b.store.data, folders[1], event)))
+            thread.start()
+            self.stack.callback(thread.join, 30)
+            limit = monotonic() + 20
+            while not session_ask.waiting(self.b.store.data) and monotonic() < limit:
+                time.sleep(0.05)
+            wrote(title, used("t1", tool, **given))
+            pass_time()
+            return thread, got
+
+        def answered(thread, got):
+            pass_time()
+            pass_time()
+            thread.join(20)
+            self.assertFalse(thread.is_alive())
+            pass_time()
+            expect(chat.locator(".remote-ask")).to_have_count(0)
+            return got[0]
+
+        waits = asks("跑测试", "Bash", dict(command="npm install", description="Install what the tests need"))
+        ask = chat.locator(".remote-ask")
+        expect(ask).to_contain_text("「Notebook · 跑测试」想用 Bash，等你点头")
+        expect(ask.locator(".remote-ask-text")).to_have_text("npm install")
+        expect(ask).not_to_contain_text("没人回答")   # the user started this turn there: it waits for them
+        expect(rows.filter(has_text="跑测试").locator(".remote-session-state")).to_have_text("等你回答")
+        expect(self.a.drawer.locator(".remote-nav-item")).to_contain_text("有 1 个问题等你回答")
+        self.shot(chat, "s02-asks")
+        self.shot(self.a.drawer, "s02-asks-drawer")
+        ask.get_by_text("允许", exact=True).click()
+        expect(ask.locator(".remote-ask-sent")).to_contain_text("已回答")
+        self.shot(chat, "s03-answered")
+        self.assertEqual(answered(*waits)["behavior"], "allow")
+
+        # In a turn a message to the group started, nobody may be there: it does not wait for ever, and says so.
+        session_inbox.write(session_ask._turn(self.b.store.data, "跑测试"), dict(prompt_id="p", passes=False))
+        waits = asks("跑测试", "Bash", dict(command="rm -r build"))
+        expect(ask).to_contain_text(re.compile(r"\d\d:\d\d 前没人回答，就先跳过这一步"))
+        self.shot(chat, "s03-until")
+        ask.locator(".remote-ask-words").fill("先别删，看看里面有什么")
+        ask.get_by_text("拒绝", exact=True).click()
+        decision = answered(*waits)
+        self.assertEqual(decision["behavior"], "deny")
+        self.assertIn("先别删，看看里面有什么", decision["message"])
+
+        question = "搜索框在窄屏上怎么办？"
+        waits = asks("跑测试", "AskUserQuestion", dict(questions=[dict(question=question, header="搜索框", multiSelect=False, options=[
+            dict(label="折成图标", description="点开才展开"), dict(label="换到第二行", description="标题下面多占一行")])]))
+        expect(ask.get_by_text("回答", exact=True)).to_be_disabled()
+        ask.get_by_text("换到第二行", exact=True).click()
+        self.shot(chat, "s04-choice")
+        ask.get_by_text("回答", exact=True).click()
+        self.assertEqual(answered(*waits)["updatedInput"]["answers"], {question: "换到第二行"})
+
+        # Whom a message is for: chosen by @ in the text, on the session itself, or by the button; nobody is a note.
+        field = chat.locator("#composer-input")
+        aims = chat.locator(".remote-aim")
+        expect(aims).to_have_text(["@Notebook✕"])
+        aims.click()
+        expect(aims).to_have_count(0)
+        expect(chat.locator("#remote-to")).to_contain_text("没选谁：当留言")
+        field.fill("周五之前不要动登录页。")
+        chat.locator("#composer-send").click()
+        expect(field).to_have_value("")
+        note = chat.locator(".msg-card.is-mine").last
+        expect(note).to_contain_text("留言")
+        field.press_sequentially("@首页")
+        menu = chat.locator("#remote-menu")
+        expect(menu.locator(".remote-place")).to_have_count(1)
+        self.shot(chat, "s05-at")
+        field.press("Enter")
+        expect(field).to_have_value("")
+        expect(aims).to_have_text(["@Desk · 改首页✕"])
+        rows.filter(has_text="跑测试").locator(".remote-at").click()
+        expect(aims).to_have_count(2)
+        chat.locator(".remote-add").click()
+        expect(menu.locator(".remote-place")).to_have_count(5)
+        self.shot(chat, "s06-menu")
+        chat.keyboard.press("Escape")
+        expect(menu).to_be_hidden()
+        field.fill("首页改成两栏，另一边跑一遍测试。")
+        field.press("Control+Enter")
+        expect(field).to_have_value("")
+        last = chat.locator(".msg-card.is-mine").last
+        expect(last.locator(".remote-target-name")).to_have_text(["@Desk · 改首页", "@Notebook · 跑测试"])
+        self.fast_sync(self.a, outgoing=True)
+        self.fast_sync(self.b)
+        for side in (self.a, self.b):
+            remote_groups.run_due(side.api._config, side.store)
+        self.assertEqual(len(session_inbox.claim(self.b.store.data, folders[1], "跑测试")), 1)
+        self.assertEqual(session_inbox.claim(self.a.store.data, folders[0], "写文档"), [])
+        remote_groups.run_due(self.b.api._config, self.b.store)
+        self.assertTrue(devices.drain(self.b.api._config, self.b.store))
+        self.fast_sync(self.a)
+        expect(last.locator(".remote-target").last).to_contain_text("已交给正在用的会话")
+        self.shot(chat, "s07-sent")
+        chat.set_viewport_size({"width": 560, "height": 760})
+        self.shot(chat, "s08-narrow")
+        self.assertEqual(self.errors, [])
+
     def test_my_devices(self):
         self.start_installs()
         desk = self.enable()
@@ -659,7 +1028,7 @@ class DevicesJourney(unittest.TestCase):
         expect(notice).to_have_count(0)
         self.sync(self.a)
         expect(notice).to_have_count(0)
-        expect(self.a.drawer.locator(".device-list .device-row-name")).to_have_text([DESK])
+        expect(self.a.drawer.locator(".device-list .device-row-name")).to_have_text([OWN])
         self.sync(self.b, "removed")
         expect(self.b.drawer.locator(".device-banner--warn")).to_contain_text("本机已断开连接")
         self.assert_paused(self.b, desk)

@@ -41,7 +41,7 @@ WEB = ROOT / "swall" / "web" / "v2"
 CATALOG_DIR = WEB / "i18n"
 PAGES = ("drawer.html", "chat.html", "setup.html")
 SCRIPTS = ("drawer.js", "chat.js", "mock.js", "setup.js", "devices.js", "i18n.js", "handoff_dialog.js",
-           "group_tags.js", "workdir_field.js", "discovered.js", "rules_dialog.js")
+           "group_tags.js", "workdir_field.js", "discovered.js", "rules_dialog.js", "remote.js")
 LANGS = ("zh", "en", "ja")
 CJK = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef\u3000-\u303f]")
 KANA_HAN = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
@@ -754,7 +754,7 @@ class CatalogTests(unittest.TestCase):
             "a key with no Japanese text": (
                 ("i18n/common.js", close, ""), "common.ja: missing ['close'] surplus []"),
             "a key with no English text in a named table": (
-                ("devices.js", '      section_title: "My Devices",\n', ""),
+                ("devices.js", '      section_title: "Remote Sessions",\n', ""),
                 "devices.js STRINGS.en: missing ['section_title'] surplus []"),
             "HTML text other than the catalog's": (
                 ("drawer.html", title, title + "旧"), "differs from shell.groups_title zh"),

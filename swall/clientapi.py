@@ -12,7 +12,7 @@ import sys
 import time
 
 from . import apibackends, credstore, device_mail, devices, updates
-from . import device_files, device_project, discovery, groupinfo, hooks, locations, projects
+from . import device_files, device_project, discovery, groupinfo, hooks, locations, projects, remote_groups, remote_live
 from .setupapi import SETUP_STEPS, SetupApi
 from .bridgeroot import bridge_root, paths
 from .groups import analysis_allowed, group_github, group_key, group_label, require_writable
@@ -43,6 +43,7 @@ CLIENT_METHODS = SETUP_METHODS + ("open_setup_wizard", "client_setup_health", "c
                   "client_device_card_continue",
                   "client_devices_messages", "client_devices_send", "client_devices_mark_read",
                   "client_devices_dismiss_notice", "open_device_chat",
+                  "client_remote_status", "client_remote_messages", "client_remote_sessions", "client_remote_change",
                   "client_add_group_check", "client_add_group", "client_write_request", "client_leave_group_preview", "client_leave_group_confirm",
                   "client_notices", "client_notice_history", "client_mark_notices_read", "client_mark_notices_unread",
                   "client_pending_invites",
@@ -241,6 +242,19 @@ class ClientApi(SetupApi):
         if result.get("queued") and values.get("files"):
             self._staging.queued(values["files"])
         return result
+
+    def client_remote_status(self):
+        return remote_groups.status(self._store)
+
+    def client_remote_messages(self, group):
+        return remote_live.conversation(self._store, group)
+
+    def client_remote_sessions(self, group):
+        return remote_groups.sessions(self._store, group)
+
+    @_api_write
+    def client_remote_change(self, action, values):
+        return remote_groups.change(self._config, self._store, action, values)
 
     @_api_write
     def client_devices_mark_read(self, id):
@@ -1664,6 +1678,10 @@ class ClientApi(SetupApi):
         return target
 
     def _device_chat_target(self, peer):
+        """One of the user's own computers, or a remote group as "remote:<its ID>"."""
+        if isinstance(peer, str) and peer.startswith("remote:"):
+            return next(({"device": peer, "label": row["name"]} for row in remote_groups.status(self._store)["groups"]
+                         if row["id"] == peer.removeprefix("remote:")), None)
         roster = devices.status(self._store)
         if roster["status"] != "active" or not isinstance(peer, str):
             return None

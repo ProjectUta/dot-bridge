@@ -344,12 +344,22 @@ class Git:
         """Read modes, sizes and IDs at one commit. Recursive listings include directories."""
         prefix = directory.rstrip("/") + "/"
         if recursive:
-            limit = 16 * 1024 * 1024
-            out = self.run("ls-tree", "-r", "-t", "-z", "-l", sha, "--", prefix, max_output=limit + 1).stdout
-            if len(out) > limit:
-                raise GitError("Git 目录清单过大")
-        else:
-            out = self.run("ls-tree", "-z", "-l", sha, "--", prefix).stdout
+            return {path.removeprefix(prefix): entry for path, entry in self.listing(sha, directory).items()}
+        out = self.run("ls-tree", "-z", "-l", sha, "--", prefix).stdout
+        return {path.removeprefix(prefix): entry for path, entry in self._entries(out, (prefix,)).items()
+                if "/" not in path.removeprefix(prefix)}
+
+    def listing(self, sha, *directories):
+        """Everything in these directories at one commit, by its whole path, with one Git process."""
+        prefixes = tuple(directory.rstrip("/") + "/" for directory in directories)
+        limit = 16 * 1024 * 1024
+        out = self.run("ls-tree", "-r", "-t", "-z", "-l", sha, "--", *prefixes, max_output=limit + 1).stdout
+        if len(out) > limit:
+            raise GitError("Git 目录清单过大")
+        return self._entries(out, prefixes)
+
+    @staticmethod
+    def _entries(out, prefixes):
         entries = {}
         for record in out.split(b"\0"):
             if not record:
@@ -357,11 +367,8 @@ class Git:
             metadata, path = record.split(b"\t", 1)
             mode, _, oid, size = metadata.split()
             path = path.decode("utf-8", "surrogateescape")
-            if not path.startswith(prefix):
-                continue  # -t may also include the parent directory itself.
-            name = path.removeprefix(prefix)
-            if recursive or "/" not in name:
-                entries[name] = (mode, int(size) if size != b"-" else 0, oid.decode("ascii"))
+            if path.startswith(prefixes):   # -t may also include the parent directory itself
+                entries[path] = (mode, int(size) if size != b"-" else 0, oid.decode("ascii"))
         return entries
 
     def tree(self, sha, directory):

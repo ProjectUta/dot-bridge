@@ -415,15 +415,17 @@ def quote_path(path):
 REPORT = "session-report"
 HANDOFF = "handoff-inbox"
 WAKE = "handoff-wake"
+PERMIT = "handoff-permit"
+ASK_SECONDS = 86400   # how long PERMIT may wait for the user's answer from another computer (swall.session_ask)
 # The Claude Code hooks this installation writes into a working folder, by event, each as its main.py subcommand, in
-# their order: the session report, and the four that hand letters to a running session (swall.session_inbox). Each
+# their order: the session report, and the five that hand letters to a running session (swall.session_inbox). Each
 # event's go into a group without a matcher, but for WAKE, whose groups name the folder's bell (_wake_groups).
 HOOK_EVENTS = (("SessionStart", (REPORT, "session-start")), ("UserPromptSubmit", (HANDOFF,)),
-               ("SessionEnd", ("session-end",)), ("FileChanged", (WAKE,)))
+               ("SessionEnd", ("session-end",)), ("FileChanged", (WAKE,)), ("PermissionRequest", (PERMIT,)))
 HOOK_SUBCOMMANDS = tuple(sub for _, subs in HOOK_EVENTS for sub in subs)
 # The letter reminder is the session report. The hooks for running sessions go in only once the user ticks them
 # (swall.hooks), and stay as long as the one that takes handoffs in (HANDOFF) is there.
-RUNNING = ("session-start", HANDOFF, "session-end", WAKE)
+RUNNING = ("session-start", HANDOFF, "session-end", WAKE, PERMIT)
 # How WAKE's command ends, in sh and in PowerShell: a FileChanged hook in the background (asyncRewake) that exits 2
 # wakes the session, and so would Python (no such file) and an older main.py (no such subcommand), which exit 2 on
 # their own errors. So WAKE exits 75 (session_inbox.RUNG) for that, only 75 becomes 2, and everything else 0. In
@@ -515,7 +517,8 @@ def claude_version(root):
 def knows_file_changed(root):
     """Whether Claude Code here knows the FileChanged hook (since 2.1.83). Before 2.1.101 it ignored a settings file whole
     for one hook event it did not know, and the user's permission rules in it: an older one gets no WAKE, and its
-    sessions take handoffs in at the next prompt. Asked only where WAKE is not there yet (_merge_wake)."""
+    sessions take handoffs in at the next prompt; nor PERMIT, whose event came with 2.0.45. Asked only where the hook is
+    not there yet (_merge_wake, merge_settings)."""
     version = claude_version(root)
     return not version or version >= (2, 1, 83)
 
@@ -594,7 +597,9 @@ def hook_entry(root, folder, sub=REPORT, shell=None):
     installation's session report always has; on Windows without Git Bash it would run it in PowerShell, but
     "shell": "powershell" says so for any version that knows the field.
     (Before Claude Code 2.1.310 that field started PowerShell 7 only, with no fallback to Windows PowerShell: so it is
-    not written where Git Bash is.) WAKE runs in the background and wakes the session when it exits 2."""
+    not written where Git Bash is.) WAKE runs in the background and wakes the session when it exits 2. PERMIT says
+    "onFailure": "continue": on Windows without Git Bash, Claude Code else denies what it was about to ask when such a
+    hook fails (one written for a Git Bash that has gone since) or takes too long."""
     shell = shell or hook_shell(root)
     entry = {"type": "command", "command": hook_command(root, folder, sub, shell)}
     if shell == NO_SHELL:
@@ -604,12 +609,14 @@ def hook_entry(root, folder, sub=REPORT, shell=None):
         entry["shell"] = "powershell"
     if sub == WAKE:
         entry["asyncRewake"] = True
+    if sub == PERMIT:
+        entry.update(onFailure="continue", timeout=ASK_SECONDS)
     return entry
 
 
 def hook_groups(root, folder, *, running=True, shell=None):
     """{event: [group, ...]} of the hooks this installation writes into folder: the session report, and with running
-    the four for running sessions; an event with none of them is left out."""
+    the five for running sessions; an event with none of them is left out."""
     rows = {}
     for event, subs in HOOK_EVENTS:
         entries = [hook_entry(root, folder, sub, shell) for sub in subs if running or sub not in RUNNING]
@@ -956,7 +963,7 @@ def _only_ours(settings, root, folder, aliases, me):
 
 
 def merge_settings(root, folder, me, preview, *, keep_me=False, running=None, aliases=(), keep_shells=False):
-    """Merges this installation's hooks (the session report; with running the four for running sessions) in the
+    """Merges this installation's hooks (the session report; with running the five for running sessions) in the
     current form (hook_shell; what the user set on an entry, a timeout, stays) and env.BRIDGE_ME into folder's Claude
     settings. keep_me: a BRIDGE_ME of another value already there stays as it is (rewriting the hooks to keep what is
     there). running: the hooks for running sessions too (the user ticked them); None keeps them as they are, written
@@ -1011,7 +1018,12 @@ def merge_settings(root, folder, me, preview, *, keep_me=False, running=None, al
             entries = {sub: hook_entry(root, folder, sub, shell) for sub in subs}
             by_shell = ({form: {sub: hook_entry(root, folder, sub, form) for sub in subs}
                          for form in ("bash", "powershell")} if keep_shells else None)
-            hooks[event], _ = _merge_event(event, groups, entries, forms, roots, path, by_shell)
+            merged, there = _merge_event(event, groups, entries, forms, roots, path, by_shell)
+            if PERMIT in subs and not there and not knows_file_changed(root):
+                if not groups:
+                    del hooks[event]
+                continue
+            hooks[event] = merged
         kept = keep_me and isinstance(env.get("BRIDGE_ME"), str) and env["BRIDGE_ME"] != me
         if not kept:
             if "BRIDGE_ME" in env and env["BRIDGE_ME"] != me:

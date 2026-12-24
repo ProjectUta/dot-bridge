@@ -1133,6 +1133,8 @@ class ReviewTests(unittest.TestCase):
                     "client_devices_status", "client_devices_discover", "client_devices_start_preview", "client_devices_start_confirm",
                     "client_devices_messages", "client_devices_preview", "client_devices_confirm", "open_device_chat",
                     "client_devices_send", "client_devices_mark_read", "client_devices_dismiss_notice",
+                    "client_remote_status", "client_remote_messages", "client_remote_sessions",
+                    "client_remote_change",
                     "client_device_file_action", "client_device_files_list", "client_device_files_delete",
                     "client_device_pick_files", "client_devices_choose_folder", "client_device_choose_save_path",
                     "client_device_save_screenshot",
@@ -2398,7 +2400,8 @@ require("./drawer.js");
                           "chat-minimize-btn": (True, False, False), "close-chat-btn": (True, False, False)})
         right = page[page.index('<div class="chat-head-right">'):page.index("</header>")]
         controls = right[right.index('<div class="window-controls">'):]
-        self.assertEqual(right.count("<button"), 6)  # two filters, group switcher, search, then two window buttons
+        # two filters, group switcher, search, a remote group's settings, then two window buttons
+        self.assertEqual(right.count("<button"), 7)
         self.assertEqual(re.findall(r'<button class="window-btn" id="([^"]+)"', controls),
                          ["chat-minimize-btn", "close-chat-btn"])
         for button, label in (("chat-minimize-btn", "最小化聊天卡片"), ("close-chat-btn", "关闭聊天卡片")):
@@ -2556,7 +2559,7 @@ require("./drawer.js");
                 self.assertEqual(seen(), (True, False, "Normal"))        # back where it was
                 self.assertTrue(self.api.client_chat_minimize()["minimizing"])
                 drain()
-                self.assertTrue(self.api.open_device_chat(peer)["ok"])   # or a device in My Devices
+                self.assertTrue(self.api.open_device_chat(peer)["ok"])   # or a device in Remote Sessions
                 drain()
                 self.assertEqual(seen(), (True, False, "Normal"))
                 self.assertTrue(self.api.client_chat_minimize()["minimizing"])
@@ -3991,6 +3994,43 @@ function load(platform, hash, search = "") {
             else:
                 refresh.assert_not_called()
                 ring.assert_not_called()
+
+    def test_device_worker_starts_what_came_to_a_remote_group_apart_from_the_exchange(self):
+        with self.store.edit() as state:
+            state["devices"] = {"status": "active"}
+        for delivery, started, refreshes in ((False, True, 1), (True, OSError("disk"), 1), (True, False, 1), (True, True, 2)):
+            stop = Event()
+            with patch("swall.devices.drain", return_value=delivery), patch("swall.devices.poll", return_value=False), \
+                    patch("swall.remote_groups.run_due", side_effect=[started]), patch("swall.health.ring"), \
+                    patch.object(self.api, "_refresh") as refresh, \
+                    patch.object(self.api._device_wake, "wait", side_effect=lambda timeout: stop.set()):
+                webui._watch_devices(self.api, stop)
+            self.assertEqual(refresh.call_count, refreshes, (delivery, started))
+            self.assertIs(self.api._device_wake.is_set(), started is True)   # its receipt goes out at once
+
+    def test_what_fails_in_a_remote_group_never_slows_the_exchange(self):
+        # Pairing and device mail are looked at as often as ever, however often a group fails.
+        with self.store.edit() as state:
+            state["devices"] = dict(status="active", repo=dict(me="1" * 32))
+        self.api._drawer_open, self.api._chat_open = True, False
+        for failing in (None, KeyError("repo"), OSError("disk")):
+            stop, ticks, probes = Event(), [0], []
+
+            def wait(seconds):
+                ticks[0] += seconds
+                if ticks[0] > 20:
+                    stop.set()
+
+            with patch("swall.devices.drain", return_value=False), \
+                    patch("swall.devices.poll", side_effect=lambda *a: probes.append(ticks[0])), \
+                    patch("swall.remote_groups.run_due", side_effect=failing, return_value=False) as due, \
+                    patch.object(self.store, "log") as log, \
+                    patch.object(webui.time, "monotonic", side_effect=lambda: ticks[0]), \
+                    patch.object(self.api._device_wake, "wait", side_effect=wait):
+                webui._watch_devices(self.api, stop)
+            self.assertEqual(probes, [0, 4, 8, 12, 16, 20], failing)
+            self.assertGreaterEqual(due.call_count, 6, failing)          # and the group is tried again each time
+            self.assertEqual(log.call_count, int(failing is not None))   # said once, not every round
 
     def test_device_worker_refreshes_after_a_persisted_error(self):
         with self.store.edit() as state:

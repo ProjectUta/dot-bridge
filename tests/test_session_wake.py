@@ -159,6 +159,10 @@ class RecordTests(unittest.TestCase):
         self.assertEqual(self.start("startup")["can_wake"], False)   # no settings
         self.write(FileChanged=ours)
         self.assertEqual(self.start("compact")["can_wake"], False)   # the same session: as it started
+        # The settings are left from before the data folder was cleared: nothing made there now is heard by this
+        # session (real Claude Code, 2.1.357), and its folder is there for the next one.
+        self.assertFalse(Path(session_inbox.bell_path(self.data, self.work)).parent.exists())
+        self.assertEqual(self.start("clear")["can_wake"], False)
         self.assertEqual(self.start("clear")["can_wake"], True)
         self.write()
         self.assertEqual(self.start("compact")["can_wake"], True)
@@ -175,6 +179,7 @@ class RecordTests(unittest.TestCase):
                 patch.object(session_inbox, "bell_path", return_value=str(self.data / "C++/dot-bridge.bell")):
             two = installer.hook_groups(self.data.parent, self.work)["FileChanged"]
             self.write(FileChanged=two)
+            (self.data / "C++").mkdir()
             self.assertEqual((len(two), self.start("startup")["can_wake"]), (2, True))   # two groups (C++)
 
     def test_the_process_is_recorded_and_filled_in(self):
@@ -293,7 +298,8 @@ class WriteTests(unittest.TestCase):
         self.path.write_text("{}", encoding="utf-8")
         with patch.object(installer, "_bell", return_value="/Users/x/a|b/data/handoff/bells/0/dot-bridge.bell"):
             self.assertIsNone(self.merge(root))
-        self.assertEqual(sorted(read_json(self.path)["hooks"]), ["SessionEnd", "SessionStart", "UserPromptSubmit"])
+        self.assertEqual(sorted(read_json(self.path)["hooks"]),
+                         ["PermissionRequest", "SessionEnd", "SessionStart", "UserPromptSubmit"])
         self.assertEqual(len(self.merge(root)), 1)   # the positive control: a path that can be
 
     def test_one_form_follows_the_other_and_a_hook_of_the_users_stays_in_the_group(self):
@@ -363,15 +369,15 @@ class FolderTests(HookFixture):
         now = read_json(self.path)
         for how in (self.start, lambda: hooks.sync(self.root, read_json(self.config))):
             older = read_json(self.path)
-            del older["hooks"]["FileChanged"]   # as a version before the bell wrote them
+            del older["hooks"]["FileChanged"], older["hooks"]["PermissionRequest"]   # as an earlier version wrote them
             write_json(self.path, older)
             how()
             self.assertEqual(read_json(self.path), now)
-        # A Claude Code that does not know the event would ignore the whole file, the user's permission rules with it.
+        # A Claude Code that does not know such an event would ignore the whole file, the user's permission rules with it.
         with patch.object(installer, "hook_shell", return_value="bash"):   # as for one that old
             hooks.sync(self.root, read_json(self.config))
             all_five, older = read_json(self.path), read_json(self.path)
-            del older["hooks"]["FileChanged"]
+            del older["hooks"]["FileChanged"], older["hooks"]["PermissionRequest"]
             for version, there in (((2, 1, 82), False), ((2, 1, 83), True), (None, True)):
                 with self.subTest(version=version), patch.object(installer, "claude_version", return_value=version):
                     write_json(self.path, older)
@@ -838,6 +844,23 @@ class FollowTests(_Open):
         self.assertEqual([r["short"] for r in session_inbox.sessions(self.data, self.work)], ["open-ses"])
         self.assertFalse(handoff.settle_sessions(self.store, self.config))
         self.assertEqual((self.outcomes(), self.handoff_notices()), ([("queued_for_session", None)], []))
+
+    def test_what_a_remote_group_kept_of_a_session_goes_with_it(self):
+        self.session("open-session")
+        self.session("gone-session", pid=self.gone)
+        remote = self.data / "remote"
+        for folder, end in (("told", ".json"), ("turns", ".json"), ("send", ".md")):
+            (remote / folder).mkdir(parents=True)
+            for name in ("open-session", "gone-session"):
+                (remote / folder / (key(name) + end)).write_text("{}", "utf-8")
+        (remote / "send/notes.md").write_text("not ours", "utf-8")
+        names = lambda: sorted(p.relative_to(remote).as_posix() for p in remote.rglob("*.*") if p.is_file())
+        before = names()
+        handoff.sweep(self.store)
+        self.assertEqual(names(), before)   # not a week old
+        handoff.sweep(self.store, now=time.time() + (handoff.SESSION_DAYS + 1) * 86400)
+        self.assertEqual(names(), sorted(["send/notes.md", "send/" + key("open-session") + ".md",
+                                          *(f"{f}/{key('open-session')}.json" for f in ("told", "turns"))]))
 
     def test_receipts_and_bells_nobody_needs_go(self):
         self.session("open-session")

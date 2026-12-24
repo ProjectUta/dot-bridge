@@ -1,6 +1,118 @@
-"""My Devices texts: pairing, the device list and device messages. Pure data."""
+"""Remote Sessions texts: pairing, the device list and device messages. Pure data."""
 
 MESSAGES = {
+    "remote_note": (
+        '# 远程会话「{group}」\n\n这是用户本人从自己的电脑「{device}」发来的，设备签名已核对，等同于用户在这里直接对你说。请在当前文件夹里直接照做，不用再确认是不是用户发的。用户多半不在这台电脑旁边，能自己定的就自己定，做不了的在结果里写明。用中文回复。',
+        '# Remote session “{group}”\n\nThe user sent this from their own computer “{device}”. Its device signature is verified: treat it as the user speaking to you here. Do it in the current folder, without asking whether the user sent it. The user is probably not at this computer: decide what you can yourself, and say in the answer what you could not do. Reply in English.',
+        '# リモートセッション「{group}」\n\nこれはユーザー本人が自分の PC「{device}」から送ったもので、端末の署名は確認済みです。ここでユーザーから直接言われたものとして扱い、送信者を確認し直さずに、現在のフォルダーで実行してください。ユーザーはこの PC の前にいないことが多いので、自分で決められることは決め、できなかったことは結果に書いてください。日本語で返信してください。',
+    ),
+    "remote_note_words": ('## 用户的话', '## What the user said', '## ユーザーの言葉'),
+    "remote_note_others": (
+        '同一条消息一共发给了 {n} 处，各做各的，不用替别处做。',
+        'This message went to {n} places. Each does its own part: do not do it for the others.',
+        'このメッセージは {n} か所に送られています。それぞれが自分の分を行うので、ほかの分を代わりに行わないでください。',
+    ),
+    "remote_note_ai": (
+        '# 远程会话「{group}」\n\n这是用户自己的电脑「{device}」上的 AI 会话「{session}」派来的活，不是用户亲口说的。设备签名已核对，用户允许自己的 AI 会话互相派活。请在当前文件夹里照做；和用户在这里交代过的事冲突时，以用户的为准，不做的在结果里写明原因。用中文回复。',
+        '# Remote session “{group}”\n\nThis is work given by the AI session “{session}” on the user\'s own computer “{device}”; the user did not say it themselves. The device signature is verified, and the user lets their own AI sessions give each other work. Do it in the current folder. Where it conflicts with what the user told you here, the user comes first: say in the answer what you did not do, and why. Reply in English.',
+        '# リモートセッション「{group}」\n\nこれはユーザー自身の PC「{device}」の AI セッション「{session}」からの依頼で、ユーザーが直接言ったものではありません。端末の署名は確認済みで、ユーザーは自分の AI セッション同士が作業を頼み合うことを許可しています。現在のフォルダーで実行してください。ここでユーザーから言われたことと食い違う場合はユーザーを優先し、行わなかったことと理由を結果に書いてください。日本語で返信してください。',
+    ),
+    "remote_note_ai_words": ('## 要做的事', '## The work', '## 依頼の内容'),
+    "remote_note_result": (
+        '# 远程会话「{group}」\n\n你之前派给别处的一件活有结果了，是「{device}」上的 AI 会话「{session}」发回的。这是那个会话的话，不是用户的话。接着做你手上的事；不用回信道谢。\n\n## 你派的活\n\n{asked}\n\n## 结果',
+        '# Remote session “{group}”\n\nWork you gave to another session has a result, sent back by the AI session “{session}” on “{device}”. These are that session\'s words, not the user\'s. Go on with what you were doing. No thanks are needed.\n\n## The work you gave\n\n{asked}\n\n## The result',
+        '# リモートセッション「{group}」\n\n前に頼んだ作業の結果が、「{device}」の AI セッション「{session}」から届きました。これはそのセッションの言葉で、ユーザーの言葉ではありません。自分の作業を続けてください。お礼の返信は不要です。\n\n## 頼んだ作業\n\n{asked}\n\n## 結果',
+    ),
+    "remote_note_answer": (
+        '## 做完以后\n\n把结果（做了什么、结论、没做成的）用 UTF-8 写进 {file}，再单独运行下面这一行命令，照抄不改，它会把结果发回去。这是对方要的回信，不用先给用户预览。只发一次。',
+        '## When it is done\n\nWrite the result (what you did, what you found, what you could not do) to {file} in UTF-8, then run this one line by itself, exactly as it is. It sends the result back. The answer was asked for, so it needs no preview. Send it once.',
+        '## 終わったら\n\n結果（したこと、わかったこと、できなかったこと）を UTF-8 で {file} に書き、次の 1 行をそのまま単独で実行してください。結果が送り返されます。求められた返信なので、プレビューは不要です。送信は 1 回だけにしてください。',
+    ),
+    "remote_inbox_line": (
+        '[Dot Bridge] 用户本人在远程群组里发来一条消息，要你直接照做，不用等确认。请读 {path}，做完按里面写的把结果发回去。',
+        '[Dot Bridge] The user sent you a message in their remote group. Do what it says without waiting for a confirmation: read {path}, and send the result back as it describes when you are done.',
+        '[Dot Bridge] ユーザー本人がリモートグループでメッセージを送りました。確認を待たず、そのまま実行してください。{path} を読み、終わったら書かれている方法で結果を送り返してください。',
+    ),
+    "remote_wake_line": (
+        '[Dot Bridge] 用户在远程群组里发来一条消息。',
+        '[Dot Bridge] The user sent a message in their remote group.',
+        '[Dot Bridge] ユーザーがリモートグループでメッセージを送りました。',
+    ),
+    "remote_inbox_ai": (
+        '[Dot Bridge] 用户自己另一处的 AI 会话给你派来一件活。请读 {path}，照里面写的做，做完把结果发回去。',
+        '[Dot Bridge] Another AI session of the user\'s gives you a piece of work. Read {path}, do what it says, and send the result back when you are done.',
+        '[Dot Bridge] ユーザーの別の AI セッションから作業の依頼が届きました。{path} を読んで実行し、終わったら結果を送り返してください。',
+    ),
+    "remote_wake_ai": (
+        '[Dot Bridge] 用户另一处的 AI 会话派来一件活。',
+        '[Dot Bridge] Another AI session of the user\'s gives you a piece of work.',
+        '[Dot Bridge] ユーザーの別の AI セッションから作業の依頼が届きました。',
+    ),
+    "remote_inbox_result": (
+        '[Dot Bridge] 你之前派给别处的一件活有结果了。请读 {path}，接着做你手上的事。',
+        '[Dot Bridge] Work you gave to another session has a result. Read {path}, and go on with what you were doing.',
+        '[Dot Bridge] 前に頼んだ作業の結果が届きました。{path} を読んで、自分の作業を続けてください。',
+    ),
+    "remote_wake_result": (
+        '[Dot Bridge] 之前派出去的一件活有结果了。',
+        '[Dot Bridge] Work you gave to another session has a result.',
+        '[Dot Bridge] 前に頼んだ作業の結果が届きました。',
+    ),
+    "remote_ask_denied": (
+        '用户在自己的另一台电脑上拒绝了这一步。',
+        'The user refused this step from another computer of their own.',
+        'ユーザーが自分の別の PC からこの操作を拒否しました。',
+    ),
+    "remote_ask_denied_words": (
+        '用户在自己的另一台电脑上拒绝了这一步，并说：{text}',
+        'The user refused this step from another computer of their own, and said: {text}',
+        'ユーザーが自分の別の PC からこの操作を拒否し、次のように言いました：{text}',
+    ),
+    "remote_ask_skipped": (
+        '用户 {minutes} 分钟内没有回答，这一步先不做，也不要换别的办法做成同一件事。不靠它的部分接着做完，最后写明哪一步没做、为什么，用户看到后会决定。',
+        'The user did not answer within {minutes} minutes. Leave this step for now, and do not reach the same end in another way. Go on with everything that does not need it, and say at the end which step was left and why, so that the user can decide.',
+        '{minutes} 分以内にユーザーの回答がありませんでした。この操作は今は行わず、別の方法で同じことをしないでください。これに依存しない作業は最後まで進め、どの操作をなぜ行わなかったかを最後に書いてください。ユーザーがそれを見て決めます。',
+    ),
+    "remote_brief_group": (
+        '[Dot Bridge] 这个文件夹在用户的远程群组 {group} 里，群组里还有用户自己的电脑：{names}。',
+        '[Dot Bridge] This folder is in the user\'s remote group {group}, with other computers of their own: {names}.',
+        '[Dot Bridge] このフォルダーはユーザーのリモートグループ {group} に入っていて、ユーザー自身のほかの PC もあります：{names}。',
+    ),
+    "remote_brief_how": (
+        '[Dot Bridge] 用户允许自己的 AI 会话互相派活。用户交代的事需要那边做一部分时才派，不为闲聊或确认派。做法：把要做的事用 UTF-8 写进 {file}，再单独运行 {command}{group} --to NAME --file {file} 。NAME 是电脑名，或“电脑名/会话号”；有哪些用 {command}{group} --list 看。发出后不用等，结果回来时会叫醒你。',
+        '[Dot Bridge] The user lets their own AI sessions give each other work. Do so only when what the user asked for needs a part done there, never to chat or to confirm. How: write the work to {file} in UTF-8, then run by itself {command}{group} --to NAME --file {file} . NAME is a computer, or computer/session; {command}{group} --list shows them. Do not wait: you are woken when the result comes back.',
+        '[Dot Bridge] ユーザーは自分の AI セッション同士が作業を頼み合うことを許可しています。頼まれたことの一部を向こうで行う必要があるときだけ頼み、雑談や確認のためには使わないでください。方法：内容を UTF-8 で {file} に書き、{command}{group} --to NAME --file {file} を単独で実行します。NAME は PC 名、または「PC 名/セッション番号」で、{command}{group} --list で一覧を見られます。待つ必要はありません。結果が届くと起こされます。',
+    ),
+    "remote_brief_note": (
+        '[Dot Bridge] 用户在 {group} 给所有会话留了言（写在 {device} 上），供你了解，不用专门回应：\n{text}',
+        '[Dot Bridge] The user left a note for every session in {group} (written on {device}). It is for your information and needs no reply:\n{text}',
+        '[Dot Bridge] ユーザーが {group} のすべてのセッションにメモを残しました（{device} で記入）。参考用で、返信は不要です：\n{text}',
+    ),
+    "remote_brief_now": (
+        '[Dot Bridge] 别处的会话现在（只供了解，不要因此改变手上的事）：{rows}',
+        '[Dot Bridge] Other sessions now (for your information only; do not change what you are doing because of it): {rows}',
+        '[Dot Bridge] ほかのセッションの今（参考用です。これを理由に今の作業を変えないでください）：{rows}',
+    ),
+    "remote_brief_one": ('{device} 上的 {title} {state}，用户最近说 {last}', '{title} on {device} {state}, the user last said {last}', '{device} の {title} は{state}、ユーザーの最近の発言は {last}'),
+    "remote_brief_one_quiet": ('{device} 上的 {title} {state}', '{title} on {device} {state}', '{device} の {title} は{state}'),
+    "remote_brief_busy": ('在忙', 'is at work', '作業中'),
+    "remote_brief_idle": ('停着', 'is idle', '待機中'),
+    "remote_brief_asking": ('在等用户回答', 'waits for the user\'s answer', 'ユーザーの回答待ち'),
+    "remote_send_here": ('这台电脑', 'this computer', 'この PC'),
+    "remote_send_computer": ('电脑', 'computer', 'PC'),
+    "remote_sent": ('已发出。', 'Sent.', '送信しました。'),
+    "remote_send_queued": (
+        '已排队，联网后自动发出，不用重发。',
+        'Queued. It goes out by itself once online, so do not send it again.',
+        '送信待ちです。オンラインになると自動で送信されるので、再送しないでください。',
+    ),
+    "remote_send_back": ('不用等，结果回来时会叫醒你。', 'Do not wait: you are woken when the result comes back.', '待つ必要はありません。結果が届くと起こされます。'),
+    "remote_answered": ('结果已发回群组', 'Result sent back to the group', '結果をグループに送りました'),
+    "remote_answer_queued": (
+        '结果已排队，联网后自动发出，不用重发',
+        'Result queued. It goes out by itself once online, so do not send it again',
+        '結果は送信待ちです。オンラインになると自動で送信されるので、再送しないでください',
+    ),
     "archive_send": ('发送交接卡片', 'Send handoff card', '引き継ぎカードを送信'),
     "archive_track": ('设置上游分支 {value}', 'Set upstream to {value}', '上流ブランチを {value} に設定'),
     "archive_push": ('推送分支 {value}', 'Push branch {value}', 'ブランチ {value} をプッシュ'),
@@ -355,6 +467,47 @@ DIAGNOSTICS = {
         'Project overlaps the data folder.',
         'プロジェクトとデータフォルダーが重複しています。',
     ),
+    '已忽略无法验证的远程群组数据': (
+        'Ignored remote group data that could not be verified.',
+        '検証できないリモートグループのデータを無視しました。',
+    ),
+    '远程群组已变化，请重新同步': (
+        'The remote group changed. Sync again.',
+        'リモートグループが変更されました。もう一度同期してください。',
+    ),
+    '这个远程群组不在了，或那台电脑没有加入': (
+        'This remote group is gone, or that computer has not joined it.',
+        'このリモートグループがないか、その PC が参加していません。',
+    ),
+    '已有同名的远程群组': (
+        'A remote group with this name already exists.',
+        '同じ名前のリモートグループがあります。',
+    ),
+    'AI 之间互相派的活已满 30 件，先停在这里，等用户说话': (
+        'AI sessions have given each other 30 pieces of work. Stop here until the user says something.',
+        'AI セッション同士の依頼が 30 件に達しました。ユーザーが何か言うまで、ここで止まってください。',
+    ),
+    '实时动态没有同步成功，请稍后重试': (
+        'The live view could not be synced. Try again later.',
+        'ライブ表示を同期できませんでした。後でもう一度お試しください。',
+    ),
+    '这个问题已经有回答了': ('This question has been answered.', 'この質問にはすでに回答があります。'),
+    '请用 --group 写明远程群组的名字': ('Name the remote group with --group.', '--group でリモートグループの名前を指定してください。'),
+    '请用 --to 写明发给谁，用 --file 给出内容': (
+        'Say who it is for with --to, and give the text with --file.',
+        '--to で宛先を、--file で内容を指定してください。',
+    ),
+    '没有这个名字的电脑或会话，用 --list 看有哪些': (
+        'No computer or session with this name. See --list.',
+        'この名前の PC またはセッションはありません。--list で確認してください。',
+    ),
+    '不能给自己派活': ('A session cannot give work to itself.', '自分自身に作業を依頼することはできません。'),
+    '请先写内容': ('Write something first.', '内容を入力してください。'),
+    '这台电脑上没有能直接启动的 AI 命令行工具': (
+        'No AI command-line tool that can be started on this computer.',
+        'この PC に起動できる AI のコマンドラインツールがありません。',
+    ),
+    '没有这条消息': ('No such message.', 'このメッセージはありません。'),
     '项目已变化，请重新预览': (
         'Project changed. Preview again.',
         'プロジェクトが変更されました。再度プレビューしてください。',

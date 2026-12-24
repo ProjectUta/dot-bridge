@@ -1,10 +1,11 @@
 """What this installation writes into the user's folders and the user's global AI files, in one place.
 
-- A group's working folder: its .claude/settings.local.json gets the Claude Code hooks (install_snapshot.HOOK_EVENTS)
+- A group's working folder, and a remote group's (remote: with all the hooks, while this computer is in the group):
+  its .claude/settings.local.json gets the Claude Code hooks (install_snapshot.HOOK_EVENTS)
   and env.BRIDGE_ME, with two switches: the letter reminder is the session report at SessionStart (with BRIDGE_ME);
   the hooks for running sessions (install_snapshot.RUNNING: recording the session at SessionStart, taking in
   handoffs at UserPromptSubmit, forgetting the session at SessionEnd, waking it at FileChanged when the folder's bell
-  rings, swall.session_inbox) go in only with the reminder, once the user ticks them in the handoff dialog (the
+  rings, allowing at PermissionRequest what a remote message itself needs, swall.session_inbox) go in only with the reminder, once the user ticks them in the handoff dialog (the
   working folder card has the same tick, to turn them off), and turning the reminder off takes all of them out
   (install_snapshot.merge_settings merges them,
   unmerge_settings and reclaim_identity take them back, with the rules written there). On Windows Claude Code starts
@@ -193,12 +194,25 @@ def wanted_in(root, config, data, folder):
     return wanted(config, data)
 
 
+def remote(data):
+    """The folders of the remote groups this computer is in (remote_groups), as entries like a chat group's: their open
+    sessions take in the messages of the user's other computers by the same hooks."""
+    from .state import read_json
+    try:
+        state = read_json(Path(data) / "state.json", {}) or {}
+        repo = state["devices"]["repo"]
+        return [dict(workdir=row["folder"], me=repo["key"].split("/")[0])
+                for row in state["remote"]["bindings"].values() if row["me"] == repo["me"]]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []
+
+
 def kept_by(root, config, folder, leaving=None):
     """The groups other than leaving that what this installation wrote into folder is for: those that work there
     (locations.linked_groups), but for an old whole-repository group whose user linked another folder, or none
-    (workdir)."""
+    (workdir); and the remote groups there."""
     target = Path(folder).resolve()
-    return [row for row in locations.linked_groups(config, folder, root)
+    return [row for row in [*locations.linked_groups(config, folder, root), *remote(locations.data_dir(root))]
             if row is not leaving and workdir(row, root) == target]
 
 
@@ -419,10 +433,9 @@ def current(root, folder):
     """Whether each of this installation's hooks in folder's settings (not one the user added commands to) is already
     the one it writes now: this install folder as it is spelled now, the current form, for the shell Claude Code
     would run it in now (install_snapshot.hook_shell: none on Windows; for an older Claude Code, Git Bash installed or
-    removed since makes it another), and none
-    of them missing (the session report; the four for running sessions where the one taking handoffs in is there:
-    a stray one of them without it counts for nothing, as merging leaves it), the one that wakes a session under the
-    matcher that names the folder's bell now. Then keeping what is there changes
+    removed since makes it another), and none of them missing (the session report; the five for running sessions where
+    the one taking handoffs in is there: a stray one of them without it counts for nothing, as merging leaves it), the
+    one that wakes a session under the matcher that names the folder's bell now. Then keeping what is there changes
     nothing in the file (what the user set on the hooks, the groups they are in, their BRIDGE_ME). False when there is
     none, or the settings cannot be read or parsed."""
     path = Path(folder) / FILES[0]
@@ -468,6 +481,8 @@ def current(root, folder):
                 if not installer._same_form(entry, now):
                     return False
                 found.add(mine)
+    if running and installer.PERMIT not in found and not installer.knows_file_changed(root):
+        found.add(installer.PERMIT)   # left out, as merging does
     return {installer.REPORT, *(installer.RUNNING if running else ())} <= found
 
 
@@ -942,7 +957,7 @@ def take_back(root, folder, me, rollback, *, config=None, leaving=None):
 
 
 def drop_running(root, folder, rollback=None):
-    """The user turned the hooks for running sessions off (the tick): this installation's four (install_snapshot.
+    """The user turned the hooks for running sessions off (the tick): this installation's five (install_snapshot.
     RUNNING, any form, any spelling of the install folder recorded, none with commands of the user's after it) go
     from folder's settings, a group or an event they leave empty with them; the session report, BRIDGE_ME and
     everything else stay. No settings: nothing to do. Ones that are a link or cannot be parsed raise (coded
@@ -1082,7 +1097,7 @@ def sync(root, config, *, preview=False, as_is=False, restore_version=None):
     root = Path(root)
     notes = []
     linked, written = set(), set()   # written: once each, also where several groups work in one folder
-    for entry in config.get("repos", ()):
+    for entry in [*config.get("repos", ()), *remote(locations.data_dir(root))]:
         if not isinstance(entry, dict):
             continue
         folder = installer.hook_folder(root, entry)

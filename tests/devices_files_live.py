@@ -39,7 +39,7 @@ if __name__ == "__main__":
 
 import main as bridge_cli
 from swall import device_cloud, device_files as files, device_mail as mail, device_project
-from swall import device_repo, device_scan, device_thumbs, devices, gitio, send, toolrun
+from swall import device_repo, device_scan, device_thumbs, devices, gitio, remote_groups, send, toolrun
 from swall.state import Store, write_json
 
 
@@ -384,6 +384,42 @@ def transfers(gh, root, a, b, sender, peer):
               and sha(local) == sha(sound), "local file changed after cloud deletion")
 
 
+def remote_group(root, a, b, peer):
+    """Everything real but the AI itself: opener stands for the session that would open."""
+    with step("8b remote group: A creates it, B joins, B starts A's message once, the answer comes back to A"):
+        folders = [root / name for name in ("desk-project", "laptop-project")]
+        for folder in folders:
+            folder.mkdir()
+        gid = remote_groups.create(a, "Garden", str(folders[0]))["group"]
+        sync(a)
+        sync(b)
+        remote_groups.join(b, gid, str(folders[1]))
+        sync(b)
+        sync(a)
+        remote_groups.send(CONFIG, a, gid, peer, TEXT)
+        sync(a)
+        sync(b)
+        started = []
+
+        def opener(config, store, item, binding):
+            started.append((item["body"], binding["folder"]))
+            return dict(state="started")
+
+        for _ in range(2):
+            remote_groups.run_due(CONFIG, b, opener=opener)
+        check(started == [(TEXT, str(folders[1]))], "B did not start the message exactly once in its own folder")
+        sync(b)
+        sync(a)
+        message, = remote_groups.messages(a, gid)["messages"]
+        check(message["receipt"]["state"] == "started", "A was not told that B started")
+        remote_groups.answer(CONFIG, b, message["id"], "Done")
+        sync(b)
+        sync(a)
+        rows = remote_groups.messages(a, gid)["messages"]
+        check([m["body"] for m in rows] == [TEXT, "Done"] and rows[1]["answers"] == message["id"], "no answer")
+        check(not remote_groups.run_due(CONFIG, a, opener=opener) and len(started) == 1, "the answer started something")
+
+
 def handoff(gh, a, b, sender, peer):
     with step("9a create private " + gh.project + " with one commit on feature-x"):
         repo = json.loads(gh.create(gh.project, [
@@ -525,6 +561,7 @@ def run(root, step11=False):
             with ThreadPoolExecutor(max_workers=2) as pool, patch.object(files, "POOL", pool):
                 sender, peer = pair(gh, a, b)
                 transfers(gh, root, a, b, sender, peer)
+                remote_group(root, a, b, peer)
                 handoff(gh, a, b, sender, peer)
                 if step11:
                     fresh_folder(gh, root, a, b, sender, peer)

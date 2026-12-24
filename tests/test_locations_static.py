@@ -102,6 +102,8 @@ ALLOWED = {
     ("swall/hooks.py", "settings",
      'claude.update(Path(g["path"]).with_name("settings.json") for g in document["globals"]'):
         "not ours: Claude Code's own settings.json beside a CLAUDE.md the user agreed to",
+    ("swall/remote_groups.py", "settings", 'theirs = hooks.targets()["Claude Code"].with_name("settings.json")'):
+        "not ours: Claude Code's own settings.json, read only",
     ("swall/project_archive.py", "handoff",
      'base = ("projects/" if mode == "shared" else "dotbridge/") + slug if orphan else "handoff/" + stamp[:10]'):
         "not a path: the name of a Git branch in a project's repository",

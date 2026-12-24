@@ -8,7 +8,7 @@ import tempfile
 import time
 from urllib.parse import quote
 
-from . import device_protocol as p, groupadmin, send
+from . import bridgeroot, device_protocol as p, groupadmin, send
 from .bridgeroot import DEFAULT_ROOT
 from .gitio import Git
 from .groups import groups_of_repo
@@ -21,7 +21,7 @@ LOG = ROOT + "/log.jsonl"
 REQUESTS = ROOT + "/requests"
 LETTERS = ROOT + "/letters"
 RECEIPTS = ROOT + "/receipts"
-DEFAULT = "dot-bridge-devices"
+DEFAULT = "dot-bridge-remote-control"   # MARKER keeps its first name: it is what is looked for
 ADD = (b"000000", b"100644")
 DELETE = (b"100644", b"000000", None)
 INVALID = "设备仓库缺少有效标记或版本不支持"
@@ -120,6 +120,7 @@ class Snapshot:
     status: str = "disabled"
     warning: str = ""
     directories: dict = field(default_factory=dict)
+    remote: dict | None = None   # remote_groups.collect, once read
 
     def objects(self, directory):
         return self.directories.get(directory, {})
@@ -140,8 +141,8 @@ def snapshot(git, repo, previous):
     # On Windows, starting a separate Git process per folder costs more than
     # reading the device tree. Keep each listing bound to this immutable pin.
     directories = {}
-    for path, entry in git.objects(pin, ".bridge", recursive=True).items():
-        directory, _, name = (".bridge/" + path).rpartition("/")
+    for path, entry in git.listing(pin, ".bridge", ".remote").items():   # .remote: remote_groups
+        directory, _, name = path.rpartition("/")
         directories.setdefault(directory, {})[name] = entry
     entries = directories.get(".bridge", {})
     mark = entries.get("DEVICES")
@@ -201,7 +202,8 @@ def changed(config, previous, runner=None):
     repo = previous["repo"]
     key, branch = repo["key"], repo["branch"]
     p.require(groupadmin.parse_link(key) == key, HOST_ERROR)
-    exe, gh = send.gh_command(config, runner, timeout=5)
+    # On a busy computer gh alone takes 7 to 18 s: cut off sooner, nothing would arrive for as long as it is busy.
+    exe, gh = send.gh_command(config, runner, timeout=30)
     route = "repos/" + key + "/git/ref/heads/" + quote(branch, safe="/")
     ref = json.loads(gh([exe, "api", route]))
     p.require(isinstance(ref, dict) and ref.get("ref") == "refs/heads/" + branch
@@ -228,7 +230,7 @@ def current(config, store, previous, runner=None):
         return snap
     except ValueError as error:
         with store.edit() as state:
-            state["devices"].update(status="alarm", warning=str(error), requests=[], messages={})
+            state["devices"].update(status="alarm", warning=str(error), requests=[], messages={}, remote={})
         raise
 
 
@@ -239,8 +241,10 @@ class HeadChanged(send.DeliveryOffline):
 def publish(store, git, branch, base, changes):
     git.check_delivery_refs(branch)
     candidate = send._build(git, base, changes, "Sync signed device data", store.data)
-    # The device repository's files are under .bridge/devices, which the default group's root owns.
-    send._verify(git, base, candidate, changes, root=DEFAULT_ROOT)
+    # The device repository's files are under .bridge/devices, which the default group's root owns; the remote groups'
+    # are beside it.
+    from . import remote_groups
+    send._verify(git, base, candidate, changes, root=DEFAULT_ROOT, also=remote_groups.owns)
     if not send.push_candidate(git, branch, base, candidate):
         git.fetch(branch)
         tip = git.pin(branch)

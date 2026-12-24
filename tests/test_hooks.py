@@ -1176,7 +1176,8 @@ class RunningHooksTests(HookFixture):
         result = api.client_link_workdir(KEY, str(work), True, None, True)
         self.assertEqual((result["session_hooks"], result["running_hooks"]), (True, True))
         self.assertEqual(self.commands(work), self.all_ours(work, running=True))
-        self.assertEqual(self.events(work), ["FileChanged", "SessionEnd", "SessionStart", "UserPromptSubmit"])
+        self.assertEqual(self.events(work), ["FileChanged", "PermissionRequest", "SessionEnd", "SessionStart",
+                                              "UserPromptSubmit"])
         self.assertIs(api.client_workdir_candidates(KEY)["running_hooks"], True)
         self.assertEqual(self.status(work), "")
         result = api.client_link_workdir(KEY, str(work), True, None, False)
@@ -1217,7 +1218,7 @@ class RunningHooksTests(HookFixture):
             self.finish()
         self.assertEqual(self.commands(work), self.all_ours(work, running=True))
         # Where they are, in an older form (the PowerShell form where Git Bash is now, the unguarded sh form): written
-        # again in the current one, all four (and only once).
+        # again in the current one, all of them (and only once).
         path = work / ".claude/settings.local.json"
         settings = read_json(path)
         old = {sub: {"type": "command", "command": installer._unguarded_command(self.root, work, sub)}
@@ -1397,7 +1398,7 @@ class FormFollowsShellTests(HookFixture):
                 self.assertTrue(hooks.startup(self.root, read_json(self.config), self.store.data))
         before = read_json(path)
         ours = [h for event in before["hooks"].values() for g in event for h in g["hooks"] if h.get("shell")]
-        self.assertEqual(len(ours), 5)   # the PowerShell form, naming its shell
+        self.assertEqual(len(ours), len(installer.HOOK_SUBCOMMANDS))   # the PowerShell form, naming its shell
         with patch.object(installer, "git_bash", return_value=Path("C:/Program Files/Git/bin/bash.exe")):
             self.assertEqual(_outdated(self.root, read_json(self.config)), [work])
             core._reform_hooks(self.store.data)   # Dot Bridge starts
@@ -1792,7 +1793,8 @@ class StartTests(HookFixture):
         self.assertEqual(self.outdated(), [self.wd])
         self.start()
         self.assertEqual(sorted(read_json(self.path)["hooks"]),
-                         ["FileChanged", "SessionEnd", "SessionStart", "UserPromptSubmit"])
+                         ["FileChanged", "PermissionRequest", "SessionEnd", "SessionStart",
+                                              "UserPromptSubmit"])
         self.assertEqual(self.outdated(), [])
 
     def test_a_stray_hook_for_running_sessions_does_not_make_the_folder_outdated(self):

@@ -2522,7 +2522,7 @@
   // Device fixtures are isolated from groups and never open an assistant or a file.
   var deviceMode = getQueryParam("devices") || "disabled";
   var deviceNoticeDismissed = false;
-  var deviceKey = "Fern/dot-bridge-devices";
+  var deviceKey = "Fern/dot-bridge-remote-control";
   /* i18n-exempt-begin: preview user content (device names and the messages between them) */
   var desk = {id: "1".repeat(32), name: "书房台式", system: "Windows", public: "a".repeat(64)};
   var laptop = {id: "2".repeat(32), name: "笔记本", system: "Darwin", public: "b".repeat(64)};
@@ -2639,7 +2639,7 @@
     return {ok: true, status: deviceMode, warning: warnings[deviceMode] || "", default_name: "Notebook",
       project_instructions_status: DotBridgeI18n.message("transfer", "project_rules", null, setupMock.language),
       project_instructions_files: instructionFiles(),
-      default_repository: "dot-bridge-devices", key: list.length ? deviceKey : null, me: list.length ? laptop.id : null,
+      default_repository: "dot-bridge-remote-control", key: list.length ? deviceKey : null, me: list.length ? laptop.id : null,
       code: deviceMode === "waiting" ? "482 913" : null, tail: list.length ? deviceTail : null,
       requests: active ? deviceRequests : [], synced_at: list.length ? deviceRequest.at : null,
       notices: active && !deviceNoticeDismissed ? [previewText("preview.device_dropped_notice")] : [],
@@ -2759,6 +2759,21 @@
     },
     devicesStatus: function () {
       return isPywebviewPresent() ? callApi("client_devices_status", []) : Promise.resolve(deviceStatus());
+    },
+    // The preview has no remote groups: what they show comes from other computers.
+    remoteStatus: function () {
+      return isPywebviewPresent() ? callApi("client_remote_status", []) : Promise.resolve({ok: true, groups: [], paused: false});
+    },
+    remoteMessages: function (group) {
+      return isPywebviewPresent() ? callApi("client_remote_messages", [group]) : Promise.resolve({ok: true, messages: []});
+    },
+    remoteSessions: function (group) {
+      return isPywebviewPresent() ? callApi("client_remote_sessions", [group])
+        : Promise.resolve({ok: true, taking: false, sessions: [], chosen: ""});
+    },
+    remoteChange: function (action, values) {
+      return isPywebviewPresent() ? callApi("client_remote_change", [action, values])
+        : Promise.resolve({ok: false, error: DotBridgeI18n.T("mock.api_unavailable")});
     },
     devicesDismissNotice: function (id) {
       if (isPywebviewPresent()) return callApi("client_devices_dismiss_notice", [id]);
