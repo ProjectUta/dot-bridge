@@ -471,10 +471,10 @@ class SendTests(_Auto):
             self.assertTrue(handoff.settle_sessions(self.store, self.config, config_path=self.path))
             self.assertEqual((self.sent(1)[-1], self.waiting()), ("unclaimed", []))
             self.auto()   # nobody is there
-            self.assertEqual((len(self.sent(1)), self.why(1)), (number, ("no_session", None)))
+            self.assertEqual((len(self.sent(1)), self.why(1)), (number, ("no_session", None) if number < 3 else None))
             self.session(SESSION)
         self.auto()
-        self.assertEqual((self.sent(1), self.why(1)), (["unclaimed"] * 3, ("no_session", None)))
+        self.assertEqual((self.sent(1), self.why(1)), (["unclaimed"] * 3, None))   # never again: not "once one is open"
         self.assertEqual(self.handoff_notices(), [])
         self.assertNotIn(self.store.item_key(self.store.pending()[-1]), quiet_keys(self.store.read()))
 
@@ -900,6 +900,68 @@ class ApiTests(_Auto):
         self.assertFalse(api.client_preferences()["auto_handoff_paused"])
         self.auto()
         self.assertEqual(self.sent(1), ["queued_for_session"])
+
+    def test_what_no_session_has_taken_is_taken_back(self):
+        """Turned off, its sender unticked, or all of it paused; what a session has taken stays with it."""
+        def trust(on, *names):
+            return lambda: self.api.client_set_auto_handoff(GROUP, on, list(names))
+
+        def pause(on):
+            return lambda: self.api.client_set_preferences({"auto_handoff_paused": on})
+
+        self.repo["auto_handoff"]["from"].append("Moss")
+        write_json(self.path, self.config)
+        for stop, left in ((trust(False, "Fern", "Moss"), []), (trust(True, "Moss"), [2]), (pause(True), []),
+                           (trust(True, "Moss", "Fern"), [1, 2]), (pause(False), [1, 2])):   # the last two: the control
+            with self.subTest(left=left):
+                self.setUp()
+                self.repo["auto_handoff"]["from"].append("Moss")
+                write_json(self.path, self.config)
+                self.api = webui.Api(self.config, self.store)
+                self.push(3)
+                self.arrive(3)
+                self.auto()
+                self.take()
+                self.push(1)
+                self.push(2, sender="Moss", login="Moss")
+                self.arrive(1, 2, 3)
+                self.auto()
+                before = self.waiting()
+                self.assertEqual((len(before), self.sent(1), self.sent(2), self.sent(3)),
+                                 (1, ["queued_for_session"], ["queued_for_session"], ["claimed"]))
+                stop()
+                self.assertEqual([[r["outcome"], r.get("code")] for n in (1, 2) for r in self.records(name(n))],
+                                 [["queued_for_session", None] if n in left else ["unclaimed", "withdrawn_off"]
+                                  for n in (1, 2)])
+                self.assertEqual((self.waiting() == before, len(self.waiting())), (left == [1, 2], bool(left)))
+                self.assertEqual((self.sent(3), self.handoff_notices()), (["claimed"], []))
+                self.assertEqual(bool(self.take()), bool(left))
+
+    def test_what_a_pause_took_back_goes_again_as_often_as_it_is_paused(self):
+        write_json(self.path, self.config)
+        self.api = webui.Api(self.config, self.store)
+        self.push(1)
+        self.arrive(1)
+        for number in range(1, 6):
+            self.auto()
+            self.assertEqual(self.sent(1)[-1], "queued_for_session", number)
+            self.api.client_set_preferences({"auto_handoff_paused": True})
+            self.assertEqual((self.sent(1)[-1], self.why(1), self.waiting()), ("unclaimed", ("paused", None), []))
+            self.auto()
+            self.assertEqual(self.waiting(), [])
+            self.api.client_set_preferences({"auto_handoff_paused": False})
+
+    def test_what_the_user_sent_is_not_taken_back(self):
+        write_json(self.path, self.config)
+        self.api = webui.Api(self.config, self.store)
+        self.push(1)
+        self.arrive(1)
+        self.assertTrue(self.api.handoff_confirm(self.preview(name(1))["token"], "claude-cli", "running",
+                                                 base.key(SESSION))["ok"])
+        self.api.client_set_preferences({"auto_handoff_paused": True})
+        self.api.client_set_auto_handoff(GROUP, False, [])
+        self.assertEqual([r["outcome"] for r in self.records(name(1))], ["queued_for_session"])
+        self.assertEqual(len(self.waiting()), 1)
 
     def test_paused_while_a_group_is_taken_off_the_list(self):
         """Both read config.json, then wait for others (leaving asks the network): what is set meanwhile stays."""

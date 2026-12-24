@@ -28,11 +28,11 @@ from .groups import group_github, group_key
 from .history import checked_commit
 from .parser import MEMBER_NAME, Membership, muted_here, same_except_ticks
 from .send import gh_command
-from .state import Store, _mutex, by_user, handed, known_keys, queued_reads, read_key, write_json
+from .state import Store, _mutex, by_user, handed, known_keys, queued_reads, read_key
 
 SEND = "send"        # judge: it can go now. Every other code says why not.
 LIMIT = 5            # letters of a group that went on their own and still wait for the user: no more go
-TRIES = 3            # a letter no session took is sent again, so many times in all
+TRIES = 3            # a letter no session took is sent again, so many times in all (not counting what _stop took back)
 ASK_SECONDS = 1800   # GitHub's log may be late, or not to be had: from the first question on, this long
 ASK_TIMEOUT = 10
 PAGES = 3            # of 100 pushes each
@@ -179,13 +179,15 @@ class Group:
 
 def judge(group, item, find=None):
     """What becomes of a letter that waits: None, nothing on its own (the group's switch is off, its sender not ticked,
-    the user has dealt with it, or a session has it already or is about to), or (code, who): SEND, or why not (now).
+    the user has dealt with it, a session has it already or is about to, or none took it in TRIES times), or
+    (code, who): SEND, or why not (now).
     who: the account that pushed it, for "pusher_other". What costs nothing is looked at first, then who pushed it
     (find: Pushers.find, which asks GitHub; without it, what is known), then the session."""
     key, parsed, me = _key(item), item.get("parsed"), group.repo["me"]
     if (not group.on or group.muted or item.get("format_error") or not isinstance(parsed, dict)
             or parsed.get("sender") not in group.names or parsed["sender"] == me or parsed.get("departed")
-            or me not in (parsed.get("to") or ()) or group.dealt(item) or any(map(handed, group.sends(key)))):
+            or me not in (parsed.get("to") or ()) or group.dealt(item) or any(map(handed, group.sends(key)))
+            or sum(record.get("code") != "withdrawn_off" for record in group.sends(key)) >= TRIES):
         return None
     entry = group.entries.get(key, {})
     if group.paused:
@@ -215,7 +217,7 @@ def judge(group, item, find=None):
         return "pusher_other", pusher
     if entry.get("pin") != item["pinned"]:
         return "wait", None
-    if len(group.sends(key)) >= TRIES or group.no_session:
+    if group.no_session:
         return "no_session", None
     if len(group.sent) >= LIMIT:
         return "many", None
@@ -527,9 +529,9 @@ def view(store, config, repo, config_path):
 
 def save(config_path, store, repo, on, names):
     """Turn a group's switch on or off, for names (all who are ticked). What waits this moment from somebody who counts
-    from now on stays for the user ("earlier"): only what comes later goes. Under the state's lock alone, which every
-    writer of config.json holds from reading it to writing it: a scan under way does not refuse it, and _send reads
-    the setting under it."""
+    from now on stays for the user ("earlier"): only what comes later goes. What went from somebody who no longer counts
+    is taken back (_stop). Under the state's lock alone, which every writer of config.json holds from reading it to
+    writing it: a scan under way does not refuse it, and _send reads the setting under it."""
     from .groupadmin import _find, _publish, _read_config
     if (type(on) is not bool or not isinstance(names, list) or not all(isinstance(name, str) for name in names)
             or len(set(names)) != len(names)):
@@ -554,16 +556,30 @@ def save(config_path, store, repo, on, names):
                 table.setdefault(_key(item), {})["held"] = "earlier"
         if not table:
             del state["auto_handoffs"]
+        _stop(store, state, config)
         _publish(store, {store.path: state, config_path: config}, ())
 
 
+def _stop(store, state, config):
+    """Take back, in state, what still waits for a session although nothing would go now by config: the switch is off,
+    its sender not ticked, or all of it paused. What a session has taken stays taken. Returns whether anything
+    changed."""
+    trusted = {} if paused(config) else {group_key(repo): setting(repo)[1] for repo in config["repos"] if enabled(repo)}
+    return handoff.withdraw_auto(store, state, [
+        _key(item) for item in store.items()
+        if (item.get("parsed") or {}).get("sender") not in trusted.get(item["repo"], ())])
+
+
 def pause(config_path, store, on):
-    """Stop all of it for a while, or go on. The state's lock alone, as in save."""
-    from .groupadmin import _read_config
+    """Stop all of it for a while (what no session has taken yet is taken back: _stop), or go on: what came meanwhile
+    then goes. The state's lock alone, as in save."""
+    from .groupadmin import _publish, _read_config
     with _mutex(store.guard):
         config = _read_config(config_path)
         if on:
             config["auto_handoff_paused"] = True
         else:
             config.pop("auto_handoff_paused", None)
-        write_json(config_path, config)
+        state = store._load()
+        changed = {store.path: state} if _stop(store, state, config) else {}
+        _publish(store, {**changed, config_path: config}, ())

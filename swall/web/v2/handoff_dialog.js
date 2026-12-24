@@ -88,6 +88,7 @@
       return record.code === "session_ended"
         ? (sessionName(record.session) ? "handoff.record_closed" : "handoff.record_session_ended")
         : record.code === "withdrawn" ? "handoff.record_withdrawn"
+        : record.code === "withdrawn_off" ? "handoff.record_withdrawn_off"
         : record.code === "withdrawn_other" ? "handoff.record_withdrawn_other"
         : record.code === "withdrawn_folder" ? "handoff.record_withdrawn_folder" : "handoff.record_unclaimed";
     }
@@ -161,11 +162,13 @@
 
   // The record line under a letter's or a device message's buttons: the last record and a link that opens its
   // handoff file (an API's answer, for advice it gave). record null: the line is kept, empty (reserved, so the
-  // first record moves nothing), or says why the letter did not go by itself (held).
+  // first record moves nothing), or says why the letter did not go by itself (held). So it does for one that did, but
+  // was not taken by a session and may go again: it waits as if it had not gone.
   // opts, for a letter: key (its split button's), group, unread (it still waits for the user), held (paintHeld), more
   // (a link of the page's own, after the handoff file's) and onGo(way) (open's way). Then the line of a handoff to a
   // running session follows it (paintLine).
   function recordLine(record, onError, opts) {
+    if (record && isAuto(record) && record.outcome === "unclaimed" && opts && opts.held) record = null;
     var line = el("div", "msg-handoff");
     var follows = Boolean(opts) && withSession(record);
     line.appendChild(el("span", "msg-handoff-text", record && !follows ? recordText(record) : ""));

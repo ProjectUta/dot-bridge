@@ -491,6 +491,26 @@ run(async () => {
   auto();
   await again(page);
   assert.deepEqual([said(), line().classList.contains("is-held")], [SAY.en.waiting, false]);
+  // None took it, and it may go again: as if it had not gone. When it does not go again, what became of it is said.
+  for (const code of ["session_ended", "expired", "withdrawn_off"]) {
+    auto({outcome: "unclaimed", code: code});
+    chat.messages[1].auto_held = {code: "paused", who: null};   // held would take the record away
+    await again(page);
+    assert.deepEqual([whole(), line().classList.contains("is-held")],
+                     ["Handing to AI automatically is paused.", true], code);
+    chat.messages[1].auto_held = {code: "wait", who: null};
+    await again(page);
+    assert.equal(whole(), "", code);
+    chat.messages[1].auto_held = null;
+    await again(page);
+    assert.ok(whole().length > 20 && !line().classList.contains("is-held"), code + ": " + whole());
+  }
+  assert.ok(whole().startsWith("Taken back before a session picked it up: no longer handed to AI automatically"), whole());
+  // What the user sent says what became of it whatever this says (the control).
+  chat.messages[1].auto_held = {code: "paused", who: null};
+  record({outcome: "unclaimed", code: "expired"});
+  await again(page);
+  assert.ok(whole().startsWith("No session picked it up in 24 hours"), whole());
 });
 """)
 

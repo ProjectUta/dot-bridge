@@ -955,14 +955,14 @@ def release(store, names):
             session_inbox.restore(store.data, name)
 
 
-def withdraw(store, state, keys, now=None):
+def withdraw(store, state, keys, now=None, *, code="withdrawn"):
     """Take back what still waits for a running session for these letters (keys of handoffs), in state (the caller
     writes it): each went elsewhere, or is no longer waiting (read, replied to, ignored, changed by its sender, muted),
     and no session is to take it in after that. A delivery leaves the inbox in one rename against a session's claim
     (session_inbox.withdraw): one a session took first stays claimed (settle_sessions says so). Its record is
-    unclaimed, with no notice. A delivery for several letters (their merged handoff file) goes as a whole, and the
-    others are left for the session anew (_requeue_others): give all the letters that go at once. Returns whether a
-    record changed."""
+    unclaimed (code: why), with no notice. A delivery for several letters (their merged handoff file) goes as a whole,
+    and the others are left for the session anew (_requeue_others): give all the letters that go at once. Returns
+    whether a record changed."""
     rows = state.get("handoffs")
     if not isinstance(rows, dict):
         return False
@@ -973,13 +973,22 @@ def withdraw(store, state, keys, now=None):
             if (isinstance(record, dict) and record.get("outcome") == "queued_for_session"
                     and record.get("delivery") in gone):
                 if key in keys:
-                    record.update(outcome="unclaimed", code="withdrawn", unclaimed_at=now)
+                    record.update(outcome="unclaimed", code=code, unclaimed_at=now)
                 else:
                     gone[record["delivery"]][key] = record
     for name, others in gone.items():
         if others:
             _requeue_others(store, state, name, others, now)
     return bool(gone)
+
+
+def withdraw_auto(store, state, keys):
+    """withdraw, for those of these letters that went on their own and are not to any more: the user turned that off
+    (swall.autohandoff). They wait as if they had never gone."""
+    rows = state.get("handoffs")
+    if not isinstance(rows, dict):
+        return False
+    return withdraw(store, state, {key for key in keys if _waiting(rows, (key,), auto=True)}, code="withdrawn_off")
 
 
 def withdraw_folder(store, folder, now=None, *, group=None):
