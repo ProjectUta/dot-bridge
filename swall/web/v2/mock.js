@@ -7,7 +7,15 @@
  *   busy    it is reached after 1 second and takes the letter after 20
  *   silent  nothing happens
  *   closed  it closes after 4 seconds without taking it
- * With ?handoff=cli as well, one press goes to the default session. */
+ * With ?handoff=cli as well, one press goes to the default session.
+ * ?auto= : "Hand to AI automatically" of the first group (its dialog: ?open=auto; the pause switch: ?open=settings).
+ *   on            on, two people ticked; its letters: three sent by themselves (waiting, reached but busy, taken), and one
+ *                 for each reason (auto_held.code) for which a letter was not
+ *   off           off, one person ticked
+ *   no_workspace, hooks_off, no_session   on, and the reason why nothing can be sent now
+ *   paused        on, and paused in the settings
+ *   fail          on, and nothing can be saved
+ *   live          on; letter m1 is sent by itself after 4 seconds, reached at 5, busy at 8 and taken at 11 */
 (function () {
   "use strict";
 
@@ -2209,6 +2217,7 @@
         muted: g.muted === true,
         can_mute: !g.readonly,
         mute_reason: g.readonly ? "readonly" : null,
+        auto_handoff: Boolean(g.auto_handoff && g.auto_handoff.on && g.auto_handoff.from.length),
         // As drawer_data (clientapi.group_order): the preview's groups are listed in that order already.
         band: g.band || "active",
         shown_name: g.label || g.group,
@@ -2355,6 +2364,77 @@
         DotBridgeData.clientMarkRead(group, filename);
       });
     }
+  }
+
+  // ?auto= (see the head of this file): letters sent to the AI by themselves, and how the first group is set for it.
+  var autoPreset = nativeCard ? null : getQueryParam("auto");
+  if (["on", "off", "no_workspace", "hooks_off", "no_session", "paused", "fail", "live"].indexOf(autoPreset) === -1) {
+    autoPreset = null;
+  }
+  var mockAutoPaused = autoPreset === "paused";
+  if (autoPreset) mockAutoLetters();
+
+  function mockAutoRecord(title, change) {
+    return Object.assign({ id: "rec-auto-" + (++mockHandoffCounter), at: Date.now() / 1000, target: "claude-cli",
+      label: "Claude Code CLI", mode: "running", outcome: "queued_for_session", code: null, claimed_at: null,
+      session: { short: "1a2b1000", title: title }, can_wake: true, rung_at: null, note: true, origin: "auto" }, change);
+  }
+
+  function mockAutoLetters() {
+    var groupObj = mockState.groups[0];
+    var letters = mockState.messagesByGroup[groupObj.group];
+    var longName = "northern-marsh-tide-gauge-observatory-7";   // as long as an account's name can be
+    groupObj.members.push(longName);
+    groupObj.auto_handoff = { on: autoPreset !== "off", from: autoPreset === "off" ? ["reedfox"] : ["reedfox", longName] };
+    if (autoPreset === "no_workspace") groupObj.workdir = null;
+    groupObj.running_hooks = Boolean(groupObj.workdir) && autoPreset !== "hooks_off";
+    var first = letters.filter(function (m) { return m.filename === "m1"; })[0];
+    var model = letters.filter(function (m) { return m.filename === "m2"; })[0];
+    var now = Date.now() / 1000;
+    if (autoPreset === "live") {
+      var record = mockAutoRecord(MOCK_SESSIONS[0].title, {});
+      [[4, function (at) { record.at = at; first.handoffs = [record]; }],
+        [5, function (at) { record.rung_at = at; }],
+        [11, function (at) { Object.assign(record, { outcome: "claimed", claimed_at: at }); }]].forEach(function (step) {
+        setTimeout(function () {
+          step[1](Date.now() / 1000);
+          if (window.DotBridgeV2 && window.DotBridgeV2.refresh) window.DotBridgeV2.refresh();
+        }, step[0] * 1000);
+      });
+      return;
+    }
+    if (autoPreset !== "on") return;
+    first.handoffs = [mockAutoRecord(MOCK_SESSIONS[0].title, { at: now - 60 })];
+    model.handoffs = [mockAutoRecord(MOCK_SESSIONS[0].title, { at: now - 600, outcome: "claimed", claimed_at: now - 590 })];
+    /* i18n-exempt-begin: preview user content (letters) */
+    [
+      { title: "雨量筒换新", handoffs: [mockAutoRecord(MOCK_SESSIONS[1].title, { at: now - 30, rung_at: now - 20 })] },
+      { title: "潮位换算脚本", auto_held: { code: "pusher_other", who: longName } },
+      { title: "东岸样点照片", auto_held: { code: "pusher_unknown", who: null } },
+      { title: "清理旧数据目录", risk_level: "medium", auto_held: { code: "risk", who: null } },
+      { title: "风向标读数", risk_level: null, key_points: [], auto_held: { code: "no_analysis", who: null } },
+      { title: "周报格式", auto_held: { code: "group_alert", who: null } },
+      { title: "芦苇高度记录", auto_held: { code: "no_session", who: null } },
+      { title: "值班表", auto_held: { code: "paused", who: null } },
+      { title: "浮标电池", auto_held: { code: "many", who: null } }
+    ].forEach(function (sample, i) {
+      var name = "a" + (i + 1);
+      letters.push(Object.assign(clone(model), { key: groupObj.group + "/inbox/" + name, filename: name, from: "reedfox",
+        sender: "reedfox", type: "提问", time: "2032-04-11T15:" + (10 + i) + ":00", summary: "请看一下“" + sample.title + "”。",
+        queue_key: JSON.stringify([groupObj.group, name, mockHexHash("auto:" + name)]), handoffs: [] }, sample));
+    });
+    /* i18n-exempt-end */
+  }
+
+  // As client_auto_handoff answers.
+  function mockAutoState(groupObj) {
+    var rule = groupObj.auto_handoff || { on: false, from: [] };
+    var why = !groupObj.workdir ? "no_workspace" : groupObj.running_hooks !== true ? "hooks_off"
+      : groupObj.muted === true ? "muted" : autoPreset === "no_session" ? "no_session" : null;
+    return clone({ ok: true, group: groupObj.group, on: rule.on, paused: mockAutoPaused,
+      members: (groupObj.members || []).filter(function (name) { return name !== groupObj.me; }).map(function (name) {
+        return { name: name, trusted: rule.from.indexOf(name) !== -1 };
+      }), ready: !why, why: why });
   }
 
   // Whether an AI has got what was handed off: then it is marked as read (not for the folder or a copied prompt).
@@ -4937,6 +5017,24 @@
         sha: mockHexHash("pushed:" + previewHash).slice(0, 40) });
     },
 
+    // Whether letters of the people ticked in this group go to the AI by themselves, and why they cannot now; on and
+    // names (all that are ticked) save it. Both answer {group, on, paused, members: [{name, trusted}], ready, why}.
+    autoHandoff: function (group) {
+      if (isPywebviewPresent()) return callApi("client_auto_handoff", [group]);
+      var groupObj = findMockGroup(group);
+      return Promise.resolve(groupObj ? mockAutoState(groupObj) : { ok: false, error: previewText("preview.group_missing") });
+    },
+
+    setAutoHandoff: function (group, on, names) {
+      if (isPywebviewPresent()) return callApi("client_set_auto_handoff", [group, on === true, names]);
+      var groupObj = findMockGroup(group);
+      if (!groupObj || autoPreset === "fail") {
+        return Promise.resolve({ ok: false, error: previewText(groupObj ? "preview.op_failed" : "preview.group_missing") });
+      }
+      groupObj.auto_handoff = { on: on === true, from: names.slice() };
+      return Promise.resolve(mockAutoState(groupObj));
+    },
+
     leaveGroupPreview: function (key) {
       if (isPywebviewPresent()) {
         return callApi("client_leave_group_preview", [key]);
@@ -5584,6 +5682,10 @@
         device_save_path: setupMock.device_save_dir || "/demo/files",
         backend: setupMock.backend,
         choice_required: Boolean(setupMock.choice_required),
+        auto_handoff_paused: mockAutoPaused,
+        auto_handoff_used: mockState.groups.some(function (g) {
+          return Boolean(g.auto_handoff && g.auto_handoff.on && g.auto_handoff.from.length);
+        }),
         skip_notice: setupMockMsg(setupMock.language, "skip_notice")
       }));
     },
@@ -5595,7 +5697,7 @@
       if (!values || typeof values !== "object" || !Object.keys(values).length
           || Object.keys(values).some(function (k) {
             return ["language", "default_workdir", "device_save_dir", "project_instructions",
-              "global_instructions", "global_confirm", "group_list_quiet_open"].indexOf(k) === -1;
+              "global_instructions", "global_confirm", "group_list_quiet_open", "auto_handoff_paused"].indexOf(k) === -1;
           })) {
         return Promise.resolve({ ok: false, error: previewText("preview.invalid_args") });
       }
@@ -5636,6 +5738,12 @@
           return Promise.resolve({ok: false, error: setupMockMsg(setupMock.language, "invalid_argument")});
         }
         mockState.group_list_quiet_open = values.group_list_quiet_open;
+      }
+      if (Object.prototype.hasOwnProperty.call(values, "auto_handoff_paused")) {
+        if (typeof values.auto_handoff_paused !== "boolean" || autoPreset === "fail") {
+          return Promise.resolve({ok: false, error: setupMockMsg(setupMock.language, "invalid_argument")});
+        }
+        mockAutoPaused = values.auto_handoff_paused;
       }
       if (Object.prototype.hasOwnProperty.call(values, "default_workdir")) {
         var wd = values.default_workdir;

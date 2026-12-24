@@ -583,6 +583,15 @@
           <label class="setting-label" for="setting-handoff" data-i18n="shell.settings_handoff_label">转交默认转到</label>
           <select class="remark-input setting-select" id="setting-handoff"></select>
         </div>
+        <div class="setting-toggle-row is-hidden-el" id="setting-auto-pause">
+          <div class="setting-toggle-copy">
+            <span class="setting-label" id="setting-auto-pause-label" data-i18n="shell.settings_auto_pause_label">先停一停自动交给 AI</span>
+            <span class="setting-sub" data-i18n="shell.settings_auto_pause_hint">停着的时候谁的信都不自动送，各群勾选的人不变。</span>
+          </div>
+          <button class="switch-btn" id="setting-auto-pause-btn" type="button" role="switch" aria-checked="false" aria-labelledby="setting-auto-pause-label">
+            <span class="switch-knob"></span>
+          </button>
+        </div>
         <div class="setting-field">
           <label class="setting-label" for="setting-close" data-i18n="shell.settings_close_label">关闭窗口时</label>
           <select class="remark-input setting-select" id="setting-close"></select>
@@ -718,6 +727,7 @@
         <input class="sheet-checkbox" id="workdir-running" type="checkbox">
         <span class="sheet-check-copy">
           <span class="setting-label" data-i18n="groupadmin.workdir_running_label">在这个文件夹的会话里带进交接单</span>
+          <span class="setting-sub is-hidden-el" id="workdir-running-desc" data-i18n="handoff.running_hooks_desc">勾上后，在该文件夹的 .claude/settings.local.json 里加四条钩子：会话开始时登记、结束时撤销登记，来了给它的交接单就叫醒它，再把交接单带进去。还没开信件提醒的，提醒和你的账号一并写上。Git 会忽略这个文件；可在群的“工作目录…”里关掉。</span>
         </span>
       </label>
       <div class="field-note">

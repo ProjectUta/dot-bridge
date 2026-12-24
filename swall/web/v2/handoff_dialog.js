@@ -13,7 +13,9 @@
  * running in its working folder: only where the user ticked the hooks that take it in. One press goes to the group's
  * default session, if there is one (the backend decides); the button's menu and the dialog list them all. The record's
  * line then says how it stands, for as long as it takes, and after a while offers another session or a new one
- * (recordLine). Linking a folder from here offers the working folder card's reminder tick.
+ * (recordLine). A letter Dot Bridge sent by itself (the record's origin "auto") has that line too, without those two
+ * ways, and stays unread; one that did not go by itself says why there. Linking a folder from here offers the working
+ * folder card's reminder tick.
  * Copied for letters of several repositories, each repository's prompt has its own button: they never go into one
  * session together. In the dialog of letters and of a device message, "Always hand off here" saves the target it went
  * to as the default (alwaysTick). Every text from the backend (titles, labels, folders, errors) is put on the page
@@ -61,8 +63,14 @@
   // the session may be at work, or be asking the user something.
   function waitKey(record, now) {
     if (!sessionName(record.session)) return "handoff.record_queued";
-    if (record.rung_at) return now - record.rung_at >= BUSY_AFTER ? "handoff.record_busy" : "handoff.record_waiting";
-    return record.can_wake === false ? "handoff.record_speak" : "handoff.record_waiting";
+    var waiting = isAuto(record) ? "handoff.record_auto_waiting" : "handoff.record_waiting";
+    if (record.rung_at) return now - record.rung_at >= BUSY_AFTER ? "handoff.record_busy" : waiting;
+    return record.can_wake === false ? "handoff.record_speak" : waiting;
+  }
+
+  // Sent by Dot Bridge itself (the group's "Hand to AI automatically"), not by a press of the user's: its line says so.
+  function isAuto(record) {
+    return record.origin === "auto";
   }
 
   // What a letter's handoff record says: where it went (or what was done instead of going to an AI: the folder
@@ -71,7 +79,8 @@
     var target = record.target;
     if (record.outcome === "queued_for_session") return waitKey(record, now);
     if (record.outcome === "claimed") {
-      return sessionName(record.session) ? "handoff.record_claimed_by" : "handoff.record_claimed";
+      return !sessionName(record.session) ? "handoff.record_claimed"
+        : isAuto(record) ? "handoff.record_auto_claimed" : "handoff.record_claimed_by";
     }
     if (record.outcome === "unclaimed") {
       // Taken back before a session took it: this letter went elsewhere or was dealt with, or another one of the
@@ -101,21 +110,66 @@
     return when ? " · " + when : "";
   }
 
-  function recordText(record) {
+  // What comes after the time: a letter that went by itself is not read by that, so while it still waits (unread) the
+  // line says that marking it is left to the user.
+  function recordRest(record, unread) {
+    return unread && recordKey(record, 0) === "handoff.record_auto_claimed" ? T("handoff.record_auto_unread") : "";
+  }
+
+  function recordText(record, unread) {
     if (!record) return "";
     return T(recordKey(record, Date.now() / 1000), { label: record.label || "", title: sessionName(record.session) })
-      + recordWhen(record);
+      + recordWhen(record) + recordRest(record, unread);
+  }
+
+  // Why a letter from someone the user trusts in this group did not go by itself (auto_held.code). The codes not here
+  // are not said: the letter was there before that was turned on, or Dot Bridge is still at it.
+  var HELD = {
+    pusher_other: "handoff.held_pusher_other",
+    pusher_unknown: "handoff.held_pusher_unknown",
+    risk: "handoff.held_risk",
+    no_analysis: "handoff.held_no_analysis",
+    group_alert: "handoff.held_group_alert",
+    no_session: "handoff.held_no_session",
+    paused: "handoff.held_paused",
+    many: "handoff.held_many"
+  };
+
+  // held: {code, who, sender}. One line (two in a narrow window), the names cut short first, all of it in the title
+  // attribute.
+  function paintHeld(line, held) {
+    var key = Object.prototype.hasOwnProperty.call(HELD, held.code) ? HELD[held.code] : null;
+    if (!key) return;
+    var names = { sender: held.sender || "", who: held.who || "" };
+    line.classList.add("is-held");
+    line.classList.toggle("is-warn", held.code === "pusher_other");
+    line.firstChild.title = T(key, names);
+    line.firstChild.appendChild(wordsOf(key, names));
+  }
+
+  // A sentence of the line with the names in it, each in an element of its own (cut short before the words are).
+  function wordsOf(key, names) {
+    var words = el("span", "msg-handoff-words");
+    var map = {};
+    Object.keys(names).forEach(function (name) { map[name] = names[name] ? el("bdi", "msg-handoff-name", names[name]) : ""; });
+    var named = Object.keys(names).some(function (name) { return names[name]; });
+    DotBridgeI18n.parts(key, map).forEach(function (piece) {
+      words.appendChild(typeof piece === "string" ? el("span", named ? "msg-handoff-rest" : "msg-handoff-name", piece) : piece);
+    });
+    return words;
   }
 
   // The record line under a letter's or a device message's buttons: the last record and a link that opens its
   // handoff file (an API's answer, for advice it gave). record null: the line is kept, empty (reserved, so the
-  // first record moves nothing).
-  // opts, for a letter: key (its split button's), group, more (a link of the page's own, after the handoff file's)
-  // and onGo(way) (open's way). Then the line of a handoff to a running session follows it (paintLine).
+  // first record moves nothing), or says why the letter did not go by itself (held).
+  // opts, for a letter: key (its split button's), group, unread (it still waits for the user), held (paintHeld), more
+  // (a link of the page's own, after the handoff file's) and onGo(way) (open's way). Then the line of a handoff to a
+  // running session follows it (paintLine).
   function recordLine(record, onError, opts) {
     var line = el("div", "msg-handoff");
     var follows = Boolean(opts) && withSession(record);
     line.appendChild(el("span", "msg-handoff-text", record && !follows ? recordText(record) : ""));
+    if (!record && opts && opts.held) paintHeld(line, opts.held);
     if (record && record.note) {
       var btn = el("button", "link-btn msg-handoff-note",
         T(record.outcome === "advised" ? "handoff.reply_btn" : "handoff.note_btn"));
@@ -134,15 +188,7 @@
     if (follows) {
       line.classList.add("is-session");
       line.firstChild.dotBridgePart = "text";
-      var ways = el("span", "msg-handoff-ways");
-      ways.dotBridgePart = "ways";
-      var other = wayButton(line, "other", T("handoff.way_other"), chooseOther);
-      other.setAttribute("aria-haspopup", "menu");
-      ways.appendChild(other);
-      ways.appendChild(wayButton(line, "new", T("handoff.way_new"), function (o) {
-        o.onGo({ target: o.record.target, mode: "new" });
-      }));
-      line.appendChild(ways);
+      if (!isAuto(record)) line.appendChild(waysOn(line));
       line.dotBridgeLine = Object.assign({ record: record }, opts);
       paintLine(line);
     }
@@ -153,6 +199,19 @@
   function withSession(record) {
     return Boolean(record) && (record.outcome === "queued_for_session" || record.outcome === "claimed"
       || (record.outcome === "unclaimed" && record.code === "session_ended"));
+  }
+
+  // The two ways on of a letter the user sent. One that went by itself has none: it is not theirs to look after.
+  function waysOn(line) {
+    var ways = el("span", "msg-handoff-ways");
+    ways.dotBridgePart = "ways";
+    var other = wayButton(line, "other", T("handoff.way_other"), chooseOther);
+    other.setAttribute("aria-haspopup", "menu");
+    ways.appendChild(other);
+    ways.appendChild(wayButton(line, "new", T("handoff.way_new"), function (o) {
+      o.onGo({ target: o.record.target, mode: "new" });
+    }));
+    return ways;
   }
 
   function wayButton(line, name, words, press) {
@@ -176,22 +235,24 @@
   // The words of such a line, all of them in the title attribute as well. Where they do not fit, a long title is cut
   // short first, though never to nothing, then the time, then what is said after the title (the style sheet). The line
   // is as wide as the longest it may come to say, so that the links after it stay in place.
-  function paintWords(slot, record) {
-    var says = recordText(record);
+  function paintWords(slot, record, unread) {
+    var says = recordText(record, unread);
     if (slot.title === says) return;
     slot.title = says;
     var name = sessionName(record.session);
     var when = recordWhen(record);
-    var keys = name ? ["handoff.record_waiting", "handoff.record_busy", "handoff.record_speak", "handoff.record_claimed_by",
-      "handoff.record_closed"] : ["handoff.record_queued", "handoff.record_claimed"];
-    slot.setAttribute("data-widest", keys.map(function (key) { return T(key, { title: name }) + when; }).join("\n"));
+    var rest = recordRest(record, unread);
+    var auto = isAuto(record);
+    var keys = !name ? ["handoff.record_queued", "handoff.record_claimed"]
+      : [auto ? "handoff.record_auto_waiting" : "handoff.record_waiting", "handoff.record_busy", "handoff.record_speak",
+        auto ? "handoff.record_auto_claimed" : "handoff.record_claimed_by", "handoff.record_closed"];
+    slot.setAttribute("data-widest", keys.map(function (key) {
+      return T(key, { title: name }) + when + (key === "handoff.record_auto_claimed" ? T("handoff.record_auto_unread") : "");
+    }).join("\n"));
     while (slot.firstChild) slot.removeChild(slot.firstChild);
-    var words = el("span", "msg-handoff-words");
-    DotBridgeI18n.parts(recordKey(record, Date.now() / 1000), { title: name ? el("bdi", "msg-handoff-name", name) : "" })
-      .forEach(function (piece) {
-        words.appendChild(typeof piece === "string" ? el("span", name ? "msg-handoff-rest" : "msg-handoff-name", piece) : piece);
-      });
+    var words = wordsOf(recordKey(record, Date.now() / 1000), { title: name });
     if (when) words.appendChild(el("span", "msg-handoff-rest is-when", when));
+    if (rest) words.appendChild(el("span", "msg-handoff-rest", rest));
     slot.appendChild(words);
   }
 
@@ -203,11 +264,17 @@
     var record = o.record;
     var now = Date.now() / 1000;
     var waits = record.outcome === "queued_for_session";
+    paintWords(line.firstChild, record, o.unread);
+    if (waits) {
+      [record.rung_at ? record.rung_at + BUSY_AFTER : 0, isAuto(record) ? 0 : record.at + OFFER_AFTER].forEach(function (at) {
+        if (at > now) paintAt(at);
+      });
+    }
+    if (isAuto(record)) return;   // no ways on
     var known = record.outcome === "unclaimed" || (waits && now - record.at >= OFFER_AFTER) ? othersOf(o) : null;
     var other = wayOf(line, "other");
     var anew = wayOf(line, "new");
     var menuKey = otherKey(o);
-    paintWords(line.firstChild, record);
     if (known && known.last && other.nextSibling) other.parentNode.appendChild(other);   // still unseen: nothing moves
     anew.classList.toggle("is-unseen", !(known && known.told));
     other.classList.toggle("is-unseen", !(known && known.any));
@@ -215,11 +282,6 @@
     follow(menuKey, other);
     if (menu && menu.key === menuKey && !(known && known.any)) closeMenu();   // taken meanwhile: nothing to change
     showExpanded(other, Boolean(menu && menu.key === menuKey));
-    if (waits) {
-      [record.rung_at ? record.rung_at + BUSY_AFTER : 0, record.at + OFFER_AFTER].forEach(function (at) {
-        if (at > now) paintAt(at);
-      });
-    }
   }
 
   function paintLines() {

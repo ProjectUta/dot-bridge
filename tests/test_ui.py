@@ -2932,6 +2932,7 @@ const settle = async () => { for (let i = 0; i < 10; i += 1) await new Promise(r
   assert.equal(open("app-update-modal-backdrop"), false);
   status = {ok: true, current: "1.0.0", available: null, last_check: null};
   await window.DotBridgeV2.show("update");        // nothing new: the settings, where the check says so
+  await settle();                                 // they open once the preferences are here too
   assert.equal(open("app-update-modal-backdrop"), false);
   assert.equal(open("settings-card"), true);
   window.DotBridgeV2.show("notices");             // More settings holds no work: the notices take its place
