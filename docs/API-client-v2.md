@@ -2350,24 +2350,30 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 
 ### 远程群组
 
-一个远程群组对应一个项目，由本人的几台电脑共用设备仓库。每台电脑各自选一个本机文件夹加入，路径只存在本机。发给某台电脑的消息由那台电脑直接交给 AI，在它选的文件夹里做：有叫得醒的 Claude Code 会话开着就送进去，没有才开新会话，不再确认：依据是设备签名，名单以外的签名一律不收。结果由 AI 用 `main.py remote-answer <消息 ID> --file <文件>` 发回，只显示，不会再触发执行。仅完整客户端提供。
+一个远程群组对应一个项目，由本人的几台电脑共用设备仓库。每台电脑各自选一个本机文件夹加入，路径只存在本机。消息可以发给任意几个目标：一台电脑，或某台电脑上的一个会话；谁都不发就是留言，不叫醒会话。发给电脑的，交给它选的会话，没有才开新会话；发给会话的，一直等那个会话。都不再确认：依据是设备签名，名单以外的签名一律不收。AI 会话之间也可以互相派活（`main.py remote-send`），从用户上次说话算起满 30 件就停，等用户说话或点继续。结果由 AI 用 `main.py remote-answer <消息 ID> --file <文件>` 发回，不会触发新的执行。仅完整客户端提供。
 
-聊天窗口用 `open_device_chat("remote:<群组 ID>")` 打开群组，`client_chat_target()` 的 `device` 就是这个值。群组有变化时，刷新事件的 `kinds` 同样包含 `"devices"`。
+另有一条实时通道（设备仓库的 `refs/dotbridge/live/<设备 ID>`），每台电脑用一份签名文件写出群组文件夹里各会话说的话、正在等用户回答的问题，以及用户对别的电脑上问题的回答。它只用来显示和回答问题，内容不会交给 AI 会话。
+
+聊天窗口用 `open_device_chat("remote:<群组 ID>")` 打开群组，`client_chat_target()` 的 `device` 就是这个值。群组或会话动态有变化时，刷新事件的 `kinds` 同样包含 `"devices"`。
 
 #### `client_remote_status()`
 
-对应 `remoteStatus()`。`groups` 先列本机已加入的，再按最近消息排序。`devices` 是在群组里的电脑，`state` 为 `on` 或 `paused`。`unread` 数新结果和没能开始的消息。最外层的 `paused` 表示本机已暂停全部远程执行。
+对应 `remoteStatus()`。`groups` 先列本机已加入的，再按最近消息排序。`devices` 是在群组里的电脑，`state` 为 `on` 或 `paused`。`unread` 数新结果和没能开始的消息，`asks` 数各台电脑上等用户回答的问题，`asks_new` 表示其中有本机没看过的。`share` 表示本机会话里说的话会显示在群组里。`ai_stopped` 表示 AI 互相派活已满，停着等用户。最外层的 `paused` 表示本机已暂停全部远程执行。
 
 ```json
-{"args":[],"result":{"ok":true,"paused":false,"groups":[{"id":"<群组 ID>","name":"片头剪辑","joined":true,"folder":"<本机文件夹>","permissions":"","paused":false,"devices":[{"id":"<本机 ID>","name":"Desk","local":true,"state":"on"},{"id":"<对端 ID>","name":"Notebook","local":false,"state":"on"}],"unread":0,"last_at":"2026-01-02T12:05:00Z","last_preview":"列出交付清单"}]}}
+{"args":[],"result":{"ok":true,"paused":false,"groups":[{"id":"<群组 ID>","name":"片头剪辑","joined":true,"folder":"<本机文件夹>","permissions":"bypassPermissions","paused":false,"share":true,"ai_stopped":false,"devices":[{"id":"<本机 ID>","name":"Desk","local":true,"state":"on"},{"id":"<对端 ID>","name":"Notebook","local":false,"state":"on"}],"unread":0,"asks":0,"asks_new":false,"last_at":"2026-01-02T12:05:00Z","last_preview":"列出交付清单"}]}}
 ```
 
 #### `client_remote_messages(group)`
 
-对应 `remoteMessages(group)`，只含本机收发的消息。`delivery` 为 pending、failed 或 published。`answers` 是所答消息的 ID，只有结果才有。`receipt` 由收件电脑签名，`state` 为 `queued`（那个会话正忙，办完手上的事就做，之后会被别的状态换掉）、`started`（已开新会话）、`taken`（开着的会话已领走）、`unsure`（可能已经开始，不会重试）或 `failed`，失败时 `code` 为 `no_ai`、`no_folder`、`open_failed` 或 `left`。`run` 是本机收到后的处理进度，没有时为 null。
+对应 `remoteMessages(group)`。
+
+- `messages`：群组里的全部消息，别的电脑之间的也在内。`delivery` 为 pending、failed 或 published。`answers` 是所答消息的 ID，只有结果才有。`by` 只有 AI 写的消息才有，`id` 是它的会话。`to` 是目标列表，空列表是留言。每个目标的 `id` 是设备 ID，或 `<设备 ID>/<会话 ID>`；`state` 来自收件电脑签名的回执，没有回执时为 null：`queued`（会话在忙，一直等它）、`closed`（指名的会话关着，再打开时送到）、`started`（已开新会话）、`taken`（开着的会话已领走）、`withdrawn`（用户撤回了）、`unsure`（可能已经开始，不会重试）或 `failed`，失败时 `code` 为 `no_ai`、`no_folder`、`open_failed` 或 `left`。前两种之后会被别的状态换掉。`order` 是用户对它的吩咐（`withdraw` 或 `open`），`run` 是本机收到后的处理进度，没有时为 null。
+- `sessions`：各台电脑在群组文件夹里开着的会话。`target` 可直接用作 `send` 的目标，`state` 为 `busy`、`idle`、`asking`（在等用户回答）或 `away`（那台电脑十分钟没有消息了），`said` 是最近说的话，每条是 `[user 或 ai, 时刻, 文字]`。
+- `asks`：等用户回答的问题。`text` 是要运行的命令、要写的内容或计划全文，令牌和密钥已遮住，`cut` 是没显示的字数。`questions` 只有 AI 的选择题才有。`answered` 是本机已送出、对方还没收到的回答。
 
 ```json
-{"args":["<群组 ID>"],"result":{"ok":true,"messages":[{"id":"<消息 ID>","group":"<群组 ID>","from":"<本机 ID>","to":"<对端 ID>","at":"2026-01-02T12:05:00Z","seq":7,"body":"列出交付清单","from_name":"Desk","to_name":"Notebook","mine":true,"delivery":"published","run":null,"receipt":{"state":"started","code":"","at":"2026-01-02T12:05:09Z"}}]}}
+{"args":["<群组 ID>"],"result":{"ok":true,"messages":[{"id":"<消息 ID>","group":"<群组 ID>","from":"<本机 ID>","at":"2026-01-02T12:05:00Z","seq":7,"ai":0,"body":"列出交付清单","from_name":"Desk","mine":true,"delivery":"published","to":[{"id":"<对端 ID>","device":"<对端 ID>","session":"","name":"Notebook","state":"started","code":"","order":null,"run":null}]}],"sessions":[{"id":"0123456789abcdef01234567","target":"<对端 ID>/0123456789abcdef01234567","device":"<对端 ID>","name":"Notebook","local":false,"title":"整理素材","state":"asking","at":"2026-01-02T12:05:20Z","said":[["ai","2026-01-02T12:05:20Z","先看素材文件夹。"]]}],"asks":[{"id":"<问题 ID>","group":"<群组 ID>","session":"0123456789abcdef01234567","tool":"Bash","at":"2026-01-02T12:05:30Z","text":"npm install","cut":0,"questions":[],"device":"<对端 ID>","name":"Notebook","local":false,"title":"整理素材","of":"<问题摘要>","answered":null}]}}
 ```
 
 #### `client_remote_sessions(group)`
@@ -2380,22 +2386,24 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 
 #### `client_remote_change(action, values)`
 
-对应 `remoteChange(action, values)`。`values` 的字段必须正好是下表所列。`permissions` 只用于在这里新开的 Claude Code 会话：空字符串照平时的设置，另可为 `acceptEdits`、`auto`、`bypassPermissions`。
+对应 `remoteChange(action, values)`。`values` 的字段必须正好是下表所列。`permissions` 为空字符串时照平时的设置，另可为 `acceptEdits`、`auto`、`bypassPermissions`。`bypassPermissions` 也管交给已开着的会话的那一回合，但删除文件、AI 的选择题和计划仍会问用户。
 
 | action | values | 作用 |
 | --- | --- | --- |
-| create | `{name,folder,permissions}` | 新建群组，本机随即加入 |
-| join | `{group,folder,permissions,session}` | 本机加入，已加入时改设置。`session` 是优先交给哪个会话（`client_remote_sessions` 的 `id`），空字符串是最近在用的 |
+| create | `{name,folder,permissions,share}` | 新建群组，本机随即加入 |
+| join | `{group,folder,permissions,session,share}` | 本机加入，已加入时改设置。`session` 是优先交给哪个会话（`client_remote_sessions` 的 `id`），空字符串是最近在用的 |
 | open | `{group}` | 在群组文件夹里打开一次 AI，让用户点掉首次确认 |
 | state | `{group,state}` | `on` 恢复、`paused` 暂停、`left` 退出 |
 | pause_all | `{paused}` | 暂停或恢复本机的全部远程执行，不通知其他电脑 |
 | read | `{group}` | 本机已看过该群组的新内容 |
-| send | `{group,to,body}` | 发给群组里的一台电脑，直接入队 |
+| send | `{group,to,body}` | `to` 是目标列表，空列表是留言，直接入队 |
+| order | `{group,message,target,do}` | 对一条还在等的消息：`withdraw` 撤回、`open` 另开一个会话来做。`continue` 让 AI 接着互相派活，此时 `message` 和 `target` 为空字符串 |
+| reply | `{device,ask,of,do,text,answers}` | 回答一个会话的问题。`ask`、`of` 取自 `asks` 的 `id` 和 `of`，`do` 为 `allow` 或 `deny`，`text` 是拒绝时说的话，`answers` 是选择题的 `{问题: 回答}`。问题已不在等，或与看到的不同，返回错误 |
 
 create 和 join 成功时返回 `group` 和 `open_once`。`open_once` 为 true 表示 AI 在这个文件夹里可能先问要不要信任，页面应请用户现在打开一次。
 
 ```json
-{"args":["send",{"group":"<群组 ID>","to":"<对端 ID>","body":"列出交付清单"}],"result":{"ok":true,"queued":true,"job":"<任务 ID>"}}
+{"args":["send",{"group":"<群组 ID>","to":["<对端 ID>"],"body":"列出交付清单"}],"result":{"ok":true,"queued":true,"job":"<任务 ID>"}}
 ```
 
 ### 预览和确认

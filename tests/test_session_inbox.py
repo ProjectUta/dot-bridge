@@ -2,7 +2,7 @@
 hooks swall.hooks writes; design T23, critic M1, S1, S2, S6).
 
 The hook commands run in the real shells of this platform (Windows PowerShell and Git Bash on Windows, sh elsewhere)
-on a minimal installation in a temporary folder (main.py and swall/session_inbox.py only, with a venv of its own):
+on a minimal installation in a temporary folder (main.py and HOOK_MODULES only, with a venv of its own):
 they never exit 2, whatever is missing or older; one session takes each delivery; nothing waiting, or input that is
 not what Claude Code sends, prints nothing; the input is read as UTF-8 and the folder comes from the command. Then the
 app's side: the dialog lists the sessions of the working folder, a handoff waits for the next one or for the chosen
@@ -94,17 +94,21 @@ def unguarded(command):
     return re.sub(r"^\[ -f .*? \] \|\| exit 0; ", "", command)
 
 
+# What the hooks for running sessions need, each of the standard library only.
+HOOK_MODULES = ("swall.session_inbox", "swall.session_ask", "swall.session_brief")
+
+
 def imported(stderr):
     """The modules a -X importtime run imported that are not the standard library (nor main.py's own module, nor the
     hook site imports for the interpreter's own installation, sitecustomize and usercustomize, when there is one)."""
     names = re.findall(r"^import time:\s+\d+ \|\s+\d+ \|\s*(\S+)\s*$", stderr, re.M)
     return sorted({n for n in names if n.split(".")[0] not in sys.stdlib_module_names
-                   and n not in ("swall", "swall.session_inbox", "sitecustomize", "usercustomize")})
+                   and n not in ("swall", *HOOK_MODULES, "sitecustomize", "usercustomize")})
 
 
 class Installation:
     """A minimal installation in a folder whose name has spaces, quotes and non-ASCII text: its own venv, and of
-    Dot Bridge only main.py and swall/session_inbox.py (all the hooks for running sessions need)."""
+    Dot Bridge only main.py and HOOK_MODULES (all the hooks for running sessions need)."""
 
     def __init__(self, base, name="inst ‘q’ 'x' é 日本", *, inbox_source=None, main_source=None, venv=None):
         self.root = base / name
@@ -115,6 +119,8 @@ class Installation:
         (self.root / "swall/session_inbox.py").write_text(
             inbox_source if inbox_source is not None else (ROOT / "swall/session_inbox.py").read_text("utf-8"),
             encoding="utf-8")
+        for module in HOOK_MODULES[1:]:
+            shutil.copy(ROOT / (module.replace(".", "/") + ".py"), self.root / "swall")
         if venv is None:
             subprocess.run([sys.executable, "-I", "-m", "venv", "--without-pip", str(self.root / "venv")],
                            check=True, capture_output=True, timeout=300)
@@ -338,8 +344,8 @@ class ShellTests(_Shells):
         source = (ROOT / "swall/session_inbox.py").read_text("utf-8")
         for old, new in (('raw = stream.buffer.read(INPUT_MAX + 1) if hasattr(stream, "buffer") else '
                           'stream.read().encode("utf-8")', 'raw = stream.read().encode("utf-8")'),
-                         ("for payload in claim(data, folder, session_id):",
-                          "for payload in claim(data, event.get('cwd') or folder, session_id):")):
+                         ("given = claim(data, folder, session_id)",
+                          "given = claim(data, event.get('cwd') or folder, session_id)")):
             self.assertIn(old, source)
             source = source.replace(old, new)
         mutant = Installation(self.base / "text input", inbox_source=source, venv=self.install.root / "venv")

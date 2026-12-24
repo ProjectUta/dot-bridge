@@ -3871,6 +3871,8 @@
         deviceFileMenuEl: deviceFileMenuEl,
         remoteToEl: document.getElementById("remote-to"),
         remoteSettingsEl: document.getElementById("remote-settings-btn"),
+        remoteSideEl: document.getElementById("remote-side"),
+        remoteMenuEl: document.getElementById("remote-menu"),
         onToast: showToast,
         setChildren: setChildren,
         twoStep: twoStep,

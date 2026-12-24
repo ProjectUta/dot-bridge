@@ -93,6 +93,7 @@ ALLOWED_FILES = {
     ("swall/project_archive.py", "literal"):
         "a project's own archive leaves every .bridge folder out, wherever it is and whatever is in it",
     ("swall/device_repo.py", "key"): "the key of a device repository is the repository's name: it holds no group",
+    ("swall/live_wire.py", "key"): "the same: only a device repository has what is said live",
     ("swall/devices.py", "key"): "as above",
     ("swall/project_archive.py", "key"): "a project's repository, not a group",
     ("swall/device_project.py", "key"): "a project's repository, not a group",

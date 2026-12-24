@@ -572,6 +572,7 @@ def status(store):
                            key=lambda d: d["name"].casefold()),
             unread=sum(_news(m, view["messages"], me, local.get("read", [])) for m in mine),
             asks=sum(of == gid for of in local.get("asks", {}).values()),
+            asks_new=any(of == gid and key not in local.get("read", []) for key, of in local.get("asks", {}).items()),
             last_at=last and last["at"], last_preview=" ".join(last["body"].split())[:100] if last else ""))
     rows.sort(key=lambda r: r["name"].casefold())
     rows.sort(key=lambda r: (r["joined"], r["last_at"] or ""), reverse=True)
