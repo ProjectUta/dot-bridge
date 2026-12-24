@@ -1433,6 +1433,7 @@ def sweep(store, now=None):
     return failures
 
 
+_REMOTE_WORK = re.compile(r"[0-9a-f]{24}\.md")
 _TAKING = re.compile(session_inbox.NAME.pattern.removesuffix(r"\.json") + r"\.taking")
 
 
@@ -1443,7 +1444,10 @@ def _sweep_sessions(store, now):
     of a folder nothing is written in any more. The hooks record sessions whether or not anything was handed off here
     yet (no data/handoff)."""
     failures = []
-    folders = [(Path(session_inbox.sessions_dir(store.data)), (session_inbox.SESSION_FILE,))]
+    remote = store.data / "remote"   # what a session was told and allowed, and what its AI wrote to give another
+    folders = [(Path(session_inbox.sessions_dir(store.data)), (session_inbox.SESSION_FILE,)),
+               *((remote / name, (session_inbox.SESSION_FILE,)) for name in ("told", "turns")),
+               (remote / "send", (_REMOTE_WORK,))]
     if not handoff_dir(store.data).is_symlink():
         folders += [(Path(session_inbox.expired_dir(store.data)), (session_inbox.EXPIRED,)),
                     (Path(session_inbox.claimed_dir(store.data)), (session_inbox.NAME, _TAKING)),
@@ -1461,7 +1465,7 @@ def _sweep_sessions(store, now):
             try:
                 if (any(p.fullmatch(path.name) for p in patterns)
                         and path.lstat().st_mtime < now - SESSION_DAYS * 86400
-                        and not (session_inbox.SESSION_FILE.fullmatch(path.name)
+                        and not ((session_inbox.SESSION_FILE.fullmatch(path.name) or _REMOTE_WORK.fullmatch(path.name))
                                  and _session_runs(store.data, path.stem))):
                     path.unlink(missing_ok=True)
             except OSError as error:

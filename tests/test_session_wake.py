@@ -844,6 +844,23 @@ class FollowTests(_Open):
         self.assertFalse(handoff.settle_sessions(self.store, self.config))
         self.assertEqual((self.outcomes(), self.handoff_notices()), ([("queued_for_session", None)], []))
 
+    def test_what_a_remote_group_kept_of_a_session_goes_with_it(self):
+        self.session("open-session")
+        self.session("gone-session", pid=self.gone)
+        remote = self.data / "remote"
+        for folder, end in (("told", ".json"), ("turns", ".json"), ("send", ".md")):
+            (remote / folder).mkdir(parents=True)
+            for name in ("open-session", "gone-session"):
+                (remote / folder / (key(name) + end)).write_text("{}", "utf-8")
+        (remote / "send/notes.md").write_text("not ours", "utf-8")
+        names = lambda: sorted(p.relative_to(remote).as_posix() for p in remote.rglob("*.*") if p.is_file())
+        before = names()
+        handoff.sweep(self.store)
+        self.assertEqual(names(), before)   # not a week old
+        handoff.sweep(self.store, now=time.time() + (handoff.SESSION_DAYS + 1) * 86400)
+        self.assertEqual(names(), sorted(["send/notes.md", "send/" + key("open-session") + ".md",
+                                          *(f"{f}/{key('open-session')}.json" for f in ("told", "turns"))]))
+
     def test_receipts_and_bells_nobody_needs_go(self):
         self.session("open-session")
         used, unused = self.work, self.folder / "unlinked"

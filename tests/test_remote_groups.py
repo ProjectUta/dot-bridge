@@ -149,8 +149,8 @@ class RemoteGroupsFixture(DevicesFixture):
 
     def session(self, name, **options):
         """A Claude Code session open in b's folder, as its hooks record it."""
-        session_inbox.register(self.b._store.data, self.folders["notebook"], name, title=name,
-                               **dict(dict(pid=os.getpid(), can_wake=True), **options))
+        session_inbox.register(self.b._store.data, self.folders["notebook"], name,
+                               **dict(dict(title=name, pid=os.getpid(), can_wake=True), **options))
         return session_inbox.session_key(name)
 
     def begin(self, later=0):
@@ -621,7 +621,7 @@ class RemoteGroupTests(RemoteGroupsFixture):
     def ai(self, api, name, work, body="Work"):
         """What a session of api's says: given (work), a list of targets, or the answer to a message."""
         with patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": name}):
-            by = groups.this_session(api._store)
+            by = groups.this_session(api._store, self.gid)
             if isinstance(work, str):
                 return groups.answer(self.config, api._store, work, body)
             return groups.send(self.config, api._store, self.gid, work, body, by=by)

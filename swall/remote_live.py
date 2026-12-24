@@ -70,6 +70,7 @@ class Said:
 
     def __init__(self, path):
         self.path, self.offset, self.rows, self.state = path, None, [], "idle"
+        self.title = ""     # the name Claude Code gave the session by itself
 
     def look(self):
         """Read on. Returns whether anything changed."""
@@ -88,13 +89,16 @@ class Said:
             return False
         whole = raw.rfind(b"\n") + 1
         self.offset += whole
-        before = self.state, len(self.rows), self.rows[-1:]
+        before = self.title, self.state, len(self.rows), self.rows[-1:]
         for line in raw[:whole].splitlines()[1 if first else 0:]:
-            if b'"type":"user"' in line or b'"type":"assistant"' in line:
+            if line.startswith(b'{"type":"ai-title"'):
+                with contextlib.suppress(ValueError, KeyError):
+                    self.title = str(json.loads(line)["aiTitle"])
+            elif b'"type":"user"' in line or b'"type":"assistant"' in line:
                 with contextlib.suppress(ValueError, AttributeError, TypeError, KeyError):
                     self.take(json.loads(line))
         self.rows = self.rows[-SAID:]
-        return before != (self.state, len(self.rows), self.rows[-1:])
+        return before != (self.title, self.state, len(self.rows), self.rows[-1:])
 
     def take(self, row):
         kind, message = row.get("type"), row.get("message") or {}
@@ -268,6 +272,12 @@ def heard(store, state=None):
     return rows
 
 
+def own_title(store, gid, key, given):
+    """What this computer calls one of its sessions in the group; given: the user's own name for it, or None."""
+    said = (session_inbox.read(_own(store.data)) or {}).get("said") or {}
+    return next((one["title"] for one in said.get("groups", {}).get(gid, ()) if one["id"] == key), _title(given or ""))
+
+
 def view(store, gid, now=None):
     """For the group's window: the sessions on every computer, and what waits for the user's answer."""
     now = time.time() if now is None else now
@@ -392,7 +402,7 @@ class Live:
         recorded = session_inbox.recorded(self.store.data)
         by_folder = {}
         for gid, binding in bound.items():
-            folder = binding["folder"]
+            folder, share = binding["folder"], binding.get("share", True)
             if folder not in by_folder:
                 by_folder[folder] = [row for row in handoff.open_sessions(self.store, folder) if row["open"]]
             there = sorted(by_folder[folder], key=lambda row: -row["last_active"])[:SESSIONS]
@@ -408,17 +418,18 @@ class Live:
                     seen.add(row["id"])
                     talking = talking or said.state == "busy"
                 rows[gid].append(dict(
-                    id=row["id"], title=_title(row["title"] or self._first(said) or row["short"]),
+                    # The name the session got by itself, and what was said first, say what it is about.
+                    id=row["id"], title=_title(row["title"] or share and self._named(said) or row["short"]),
                     state=said.state if said else "idle",
                     at=said.rows[-1][1] if said and said.rows else _iso(row["last_active"]),
-                    said=said.last() if said and binding.get("share", True) else []))
+                    said=said.last() if said and share else []))
         self.said = {key: said for key, said in self.said.items() if key in seen}
         asks = [ask for row, ask in asks_here(self.store, state) if now - row["at"] >= QUICK]
         return dict(groups=rows, asks=asks[:40], replies=self._replies(state, now)), talking
 
     @staticmethod
-    def _first(said):
-        return next((text for who, _, text in said.rows if who == "user"), "") if said else ""
+    def _named(said):
+        return said and (said.title or next((text for who, _, text in said.rows if who == "user"), ""))
 
     def _replies(self, state, now):
         """The user's answers that the other computer has not acted on yet."""

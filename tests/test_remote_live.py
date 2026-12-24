@@ -133,6 +133,14 @@ class RemoteLiveTests(RemoteGroupsFixture):
         self.pass_time()
         row, = self.seen()["sessions"]
         self.assertEqual((row["title"], row["said"]), ("Work", []))
+        # Nor does the name of a session nobody named say it: Claude Code makes one of what was said.
+        self.wrote(dict(type="ai-title", aiTitle="A secret plan", sessionId="Work"))
+        self.key = self.session("Work", title=None, transcript=str(self.transcript))
+        self.pass_time()
+        self.assertEqual(self.seen()["sessions"][0]["title"], "Work")   # the start of its ID
+        self.choose(share=True)
+        self.pass_time()
+        self.assertEqual(self.seen()["sessions"][0]["title"], "A secret plan")
         self.act(self.b, "state", group=self.gid, state="left")
         self.sync(self.b)
         self.sync(self.a)

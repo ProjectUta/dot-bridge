@@ -695,15 +695,16 @@ def change(config, store, action, values):
     return send(config, store, values["group"], values["to"], values["body"])
 
 
-def this_session(store):
-    """The AI session that runs this command, as by says it: Claude Code names it to what it runs."""
+def this_session(store, gid):
+    """The AI session that runs this command, as by says it: Claude Code names it to what it runs. Its title is the one
+    the group's window shows (remote_live), which says no more than the user lets it."""
     given = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
     key = session_inbox.session_key(given) if given else ""
     row = session_inbox.recorded(store.data).get(key)
     if row is None:
         return dict(id="", title="")
-    title = " ".join("".join(c if c.isprintable() else " " for c in row.get("title") or "").split())
-    return dict(id=key, title=title[:80])
+    from . import remote_live
+    return dict(id=key, title=remote_live.own_title(store, gid, key, row.get("title")))
 
 
 def answer(config, store, message, body):
@@ -716,7 +717,7 @@ def answer(config, store, message, body):
     p.require(item is not None and _mine(item, data["repo"]["me"]) and "answers" not in item, "没有这条消息")
     asker = item.get("by", {}).get("id")
     return send(config, store, item["group"], [item["from"] + "/" + asker] if asker else [], body, answers=message,
-                by=this_session(store))
+                by=this_session(store, item["group"]))
 
 
 def answer_command(config, store, message, file, runner=None):

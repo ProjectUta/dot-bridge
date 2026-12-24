@@ -90,7 +90,7 @@ def targets(store, gid):
     """[(what --to calls it, what to say of it, target)]: the computers of the group, and the sessions open there."""
     state = store.read()
     group = next(g for g in groups.status(store)["groups"] if g["id"] == gid)
-    mine = groups.this_session(store)["id"]
+    mine = groups.this_session(store, gid)["id"]
     lang, rows = i18n.current(store.data), []
     sessions = remote_live.view(store, gid)["sessions"]
     for device in group["devices"]:
@@ -125,7 +125,7 @@ def command(config, store, args, runner=None):
             to.append(target)
     body = sendcli._body(args.file)
     p.require(len(body) <= letters.MAX_REPLY_CHARS, "信件超过大小上限")
-    by = groups.this_session(store)
+    by = groups.this_session(store, gid)
     job = groups.send(config, store, gid, to, body, by=by)["job"]
     try:
         devices.sync(config, store, runner)
