@@ -39,8 +39,7 @@ class Cloud:
     def request(self, suffix, method="GET", body=None, *, size=None, offset=0, binary=False):
         try:
             if self.token is None:
-                exe, gh = send.gh_command(self.config, None, timeout=20)
-                self.token = gh([exe, "auth", "token", "--hostname", "github.com"]).decode().strip()
+                self.token = send.github_token(self.config)
             host = "uploads" if size is not None else "api"
             headers = {"Accept": "application/octet-stream" if binary else "application/vnd.github+json"}
             if offset:
