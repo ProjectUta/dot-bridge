@@ -298,6 +298,10 @@ class ShellTests(_Shells):
                 entries = installer.hook_groups(self.install.root, self.work)
                 self.assertEqual(list(entries), ["SessionStart", "UserPromptSubmit", "SessionEnd", "FileChanged",
                                                  "PermissionRequest"])
+                # The one that could stand in the way of what the user does there: its failure decides nothing.
+                self.assertEqual({row["command"].split(" --repo ")[0].rpartition(" ")[2]: row["onFailure"]
+                                  for groups in entries.values() for group in groups for row in group["hooks"]
+                                  if "onFailure" in row}, {"handoff-permit": "continue"})
                 powershell = os.name == "nt" and found is None
                 for groups in entries.values():
                     for row in groups[0]["hooks"]:

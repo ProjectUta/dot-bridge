@@ -543,13 +543,17 @@ def hook_entry(root, folder, sub=REPORT, shell=None):
     Windows always did), where the sh form runs, as this installation's session report always has; on Windows without
     Git Bash it would run it in PowerShell, but "shell": "powershell" says so for any version that knows the field.
     (Before Claude Code 2.1.310 that field started PowerShell 7 only, with no fallback to Windows PowerShell: so it is
-    not written where Git Bash is.) WAKE runs in the background and wakes the session when it exits 2."""
+    not written where Git Bash is.) WAKE runs in the background and wakes the session when it exits 2. PERMIT says
+    "onFailure": "continue": on Windows without Git Bash, Claude Code else denies what it was about to ask when such a
+    hook fails (one written for a Git Bash that has gone since) or takes too long."""
     shell = shell or hook_shell()
     entry = {"type": "command", "command": hook_command(root, folder, sub, shell)}
     if shell == "powershell":
         entry["shell"] = "powershell"
     if sub == WAKE:
         entry["asyncRewake"] = True
+    if sub == PERMIT:
+        entry["onFailure"] = "continue"
     return entry
 
 
