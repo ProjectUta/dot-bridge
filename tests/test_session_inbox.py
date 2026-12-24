@@ -28,7 +28,7 @@ from swall import handoff, hooks, outbox, scan as scanning, session_inbox, webui
 from swall.analyze import SCHEMA_VERSION
 from swall.state import Store, handed_keys, pending_keys
 from swall.state import read_json, write_json
-from tests.test_groupadmin import KEY, LETTER
+from tests.test_groupadmin import KEY, LETTER, add_command
 from tests.test_handoff_redo import _Flow
 from tests.test_hooks import HookFixture
 from tests.test_outbox import A, B, GROUP, INBOX
@@ -297,7 +297,8 @@ class ShellTests(_Shells):
         naming it, where it finds none. Elsewhere always sh."""
         bash = Path("C:/Program Files/Git/bin/bash.exe")
         for found in (bash, None):
-            with self.subTest(git_bash=found), patch.object(installer, "git_bash", return_value=found):
+            with self.subTest(git_bash=found), patch.object(installer, "git_bash", return_value=found), \
+                    patch.object(installer, "claude_version", return_value=(2, 1, 138)):   # one that needs a shell
                 entries = installer.hook_groups(self.install.root, self.work)
                 self.assertEqual(list(entries), ["SessionStart", "UserPromptSubmit", "SessionEnd", "FileChanged"])
                 powershell = os.name == "nt" and found is None
@@ -1001,7 +1002,7 @@ class GateTests(_On):
     def test_without_the_prompt_hook_no_running_session_takes_it(self):
         path = self.work / ".claude/settings.local.json"
         settings = json.loads(path.read_text("utf-8"))
-        command = settings["hooks"].pop("UserPromptSubmit")[0]["hooks"][0]["command"]   # taken out by hand
+        entry = settings["hooks"].pop("UserPromptSubmit")[0]["hooks"][0]   # taken out by hand
         path.write_text(json.dumps(settings), encoding="utf-8")
         self.assertTrue(hooks.active(self.root, self.work))   # the card: the reminder is on
         self.assertTrue(self.preview(A)["groups"][0]["session_hooks"])
@@ -1009,7 +1010,7 @@ class GateTests(_On):
         result = self.api.handoff_confirm(self.preview(A)["token"], "claude-cli", "running")
         self.assertEqual((result["ok"], result["code"]), (False, "session_hooks_off"))
         # With commands of the user's after it, it is theirs: as not there.
-        settings["hooks"]["UserPromptSubmit"] = [{"hooks": [{"type": "command", "command": command + "; echo mine"}]}]
+        settings["hooks"]["UserPromptSubmit"] = [{"hooks": [add_command(entry)]}]
         path.write_text(json.dumps(settings), encoding="utf-8")
         self.assertFalse(self.preview(A)["groups"][0]["running_hooks"])
         _hooks_on(self.root, self.work)   # what the tick writes
@@ -1025,7 +1026,7 @@ class GateTests(_On):
         settings = json.loads(path.read_text("utf-8"))
         settings["hooks"]["SessionStart"][0]["hooks"] = [
             entry for entry in settings["hooks"]["SessionStart"][0]["hooks"]
-            if installer._hook_call(entry["command"], (self.root,))[1] != installer.REPORT]   # taken out by hand
+            if installer._hook_call(installer._command_text(entry), (self.root,))[1] != installer.REPORT]   # taken out by hand
         path.write_text(json.dumps(settings), encoding="utf-8")
         self.assertTrue(hooks.active(self.root, self.work, installer.HANDOFF))
         group = self.preview(A)["groups"][0]
@@ -1153,9 +1154,9 @@ class UninstallTests(unittest.TestCase):
             with redirect():
                 installer.merge_settings(root, work, "Wren", False, running=True)   # the user ticked them
             merged = json.loads(settings.read_text("utf-8"))
-            self.assertEqual([h["command"] for g in merged["hooks"]["UserPromptSubmit"] for h in g["hooks"]],
+            self.assertEqual([installer._command_text(h) for g in merged["hooks"]["UserPromptSubmit"] for h in g["hooks"]],
                              ["echo mine", installer.hook_command(root, work, "handoff-inbox")])
-            self.assertEqual([h["command"] for h in merged["hooks"]["SessionEnd"][0]["hooks"]],
+            self.assertEqual([installer._command_text(h) for h in merged["hooks"]["SessionEnd"][0]["hooks"]],
                              [installer.hook_command(root, work, "session-end")])
             # Positive control: taking back only the session report's event, as before, leaves the others running.
             with patch.object(installer, "HOOK_EVENTS", installer.HOOK_EVENTS[:1]):

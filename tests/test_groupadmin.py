@@ -166,6 +166,16 @@ class CloneLocationTests(unittest.TestCase):
         self.assertEqual(read_json(self.config)["repos"][0]["path"], str(dest))
 
 
+def add_command(entry):
+    """The user adds a command of their own after a hook of this installation's (an argument, to one without a shell):
+    it is theirs from then on. Returns the entry."""
+    if "args" in entry:
+        entry["args"] = [*entry["args"], "--mine"]
+    else:
+        entry["command"] += " && echo mine"
+    return entry
+
+
 class GroupAdminFixture(RepositoryFixture):
     clone_names = ("writer", "workspace")
     author, email = "alice", "alice@example.invalid"
@@ -865,7 +875,7 @@ class GroupAdminTests(GroupAdminFixture):
         self.add(workdir=self.work.repo)
         settings = read_json(self.settings)
         entries = settings["hooks"]["SessionStart"][0]["hooks"]
-        extended = dict(entries[0], command=entries[0]["command"] + " && echo mine")
+        extended = add_command(dict(entries[0]))
         entries.extend((dict(entries[0], timeout=75), extended))
         write_json(self.settings, settings)
         admin.remove_group(self.config, self.store, KEY)

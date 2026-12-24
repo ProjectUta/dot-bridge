@@ -12,6 +12,7 @@ if sys.platform == "darwin":
     except ImportError:
         pass
 
+import install_snapshot
 from swall import desktop, health, i18n, toolrun
 from swall.tray import core
 
@@ -21,6 +22,11 @@ from swall.tray import core
 WINDOWS_UI_LANGUAGE = i18n._windows_ui_language
 i18n._windows_ui_language = lambda: 0x0804            # Chinese (Simplified)
 i18n._mac_preferred_languages = lambda: ["zh-Hans"]
+
+# Nor must the Claude Code installed here: its version says how the hooks are written (install_snapshot.hook_shell). None
+# counts as new. CLAUDE_VERSION is the real question (tests.test_hooks_no_shell).
+CLAUDE_VERSION = install_snapshot.claude_version
+install_snapshot.claude_version = lambda root: None
 
 # On a Mac the temporary folder is under a link (/var, really /private/var). What is made in it goes by its real path,
 # as the folders Dot Bridge records do.
