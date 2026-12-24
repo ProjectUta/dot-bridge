@@ -202,7 +202,8 @@ def changed(config, previous, runner=None):
     repo = previous["repo"]
     key, branch = repo["key"], repo["branch"]
     p.require(groupadmin.parse_link(key) == key, HOST_ERROR)
-    exe, gh = send.gh_command(config, runner, timeout=5)
+    # On a busy computer gh alone takes 7 to 18 s: cut off sooner, nothing would arrive for as long as it is busy.
+    exe, gh = send.gh_command(config, runner, timeout=30)
     route = "repos/" + key + "/git/ref/heads/" + quote(branch, safe="/")
     ref = json.loads(gh([exe, "api", route]))
     p.require(isinstance(ref, dict) and ref.get("ref") == "refs/heads/" + branch

@@ -4,7 +4,8 @@ import os
 import secrets
 import tempfile
 import unittest
-from unittest.mock import Mock
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from swall import device_mail, device_protocol as p, device_repo
 from swall.state import Store
@@ -103,6 +104,19 @@ class ProtocolTests(unittest.TestCase):
         runner.return_value = json.dumps(dict(result, ref="refs/heads/other"))
         with self.assertRaises(ValueError):
             device_repo.changed({}, previous, runner)
+
+    def test_ref_probe_waits_for_a_busy_computer(self):
+        # 7 to 18 s were measured for one probe while the computer was busy.
+        previous = dict(repo=dict(key="Fern/dot-bridge-devices", branch="main"), pin="a"*40)
+        found = json.dumps(dict(ref="refs/heads/main", object=dict(type="commit", sha="b"*40))).encode()
+
+        def run(tools, name, args, *, timeout, **more):
+            if timeout < 20:
+                raise TimeoutError
+            return SimpleNamespace(returncode=0, stdout=found, stderr=b"")
+
+        with patch("swall.toolrun.Tools.run", run), patch("swall.toolrun.Tools.path", return_value="gh"):
+            self.assertTrue(device_repo.changed({}, previous))
 
     def test_prefix_and_rewrite(self):
         roster = p.fold(self.raw)
