@@ -769,8 +769,10 @@ button {
   padding: 0;
 }
 
+/* On every page. Important: many components set their own display further down, or in setup.css, which would win over
+   this one and show what is hidden. No other display is important, but to hide as well. */
 .is-hidden-el {
-  display: none;
+  display: none !important;
 }
 
 /* A button whose label changes while it works (data-widest: its labels, one a line) is always as wide as the

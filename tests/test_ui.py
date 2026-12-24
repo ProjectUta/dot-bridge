@@ -3252,26 +3252,28 @@ const assert = require("node:assert/strict");
     def test_setup_preview_and_native_handshake(self):
         subprocess.run(["node", "tests/setup_preview.js"], cwd=WEB.parents[1], check=True, timeout=10)
 
-    def test_setup_page_keeps_every_hidden_element_hidden(self):
-        # setup.css 在 dotbridge.css 之后加载，许多组件自带 display（单类或组合类），会盖过通用的 .is-hidden-el：
-        # 露出没有文字的蓝按钮、每一步的上一步/稍后再说/完成、同时摊开的 CLI 与 API 面板。
-        # 页面末尾这条 !important 压过所有普通声明，与优先级和先后无关；两张样式表里别的 !important 的 display
-        # 只能是 none（dotbridge.css 里聊天页按群聊/设备会话藏元素的规则），只会多藏、不会把元素放出来；
+    def test_every_page_keeps_every_hidden_element_hidden(self):
+        # 许多组件自带 display（单类或组合类），写在通用的 .is-hidden-el 后面（setup.css 整张都在后面），会盖过它：
+        # 引导页露出没有文字的蓝按钮、每一步的上一步/稍后再说/完成、同时摊开的 CLI 与 API 面板；设置里露出没有群
+        # 开着时的“先停一停自动交给 AI”、点了只会报错的“卸载”。通用规则里的 !important 压过所有普通声明，与优先级和
+        # 先后无关；两张样式表里别的 !important 的 display 只能是 none（dotbridge.css 里聊天页按群聊/设备会话藏元素的规则），只会多藏、不会把元素放出来；
         # 脚本也不写行内的 display（.style.display、整段 style、setAttribute("style") 都算），所以任何带 is-hidden-el
         # 的元素都藏得住。
         page = (WEB / "v2/setup.html").read_text("utf-8")
         css = (WEB / "v2/setup.css").read_text("utf-8")
         shared = (WEB / "v2/dotbridge.css").read_text("utf-8")
-        script = (WEB / "v2/setup.js").read_text("utf-8")
+        scripts = {name: (WEB / "v2" / name).read_text("utf-8") for name in ("setup.js", "drawer.js", "chat.js", "devices.js")}
         self.assertIn('<html lang="zh-CN" class="setup-page"', page)
         self.assertEqual(re.findall(r'<link rel="stylesheet" href="([\w.]+)">', page), ["dotbridge.css", "setup.css"])
-        self.assertRegex(css, r"\n\.setup-page \.is-hidden-el \{\s*display: none !important;\s*\}\s*$")
-        self.assertEqual(len(re.findall(r"display\s*:[^;{}]*!\s*important", css)), 1)
+        for name in ("drawer.html", "chat.html"):
+            self.assertIn('<link rel="stylesheet" href="dotbridge.css">', (WEB / "v2" / name).read_text("utf-8"))
+        self.assertRegex(shared, r"\n\.is-hidden-el \{\s*display: none !important;\s*\}\n")
         important = re.findall(r"display\s*:([^;{}]*)!\s*important", css + shared)
         self.assertEqual({value.strip() for value in important}, {"none"})
         self.assertNotIn("important", page)
-        self.assertNotRegex(script, r"setProperty\(|\.style\.cssText|\.style\.display|\.style\s*(?:=(?!=)|\[)"
-                                    r"|setAttribute\(\s*[\"']style")
+        self.assertNotRegex(scripts["setup.js"], r"setProperty\(|\.style\.cssText|\.style\s*(?:=(?!=)|\[)|setAttribute\(\s*[\"']style")
+        for name, script in scripts.items():
+            self.assertNotRegex(script, r"\.style\.display", name)
 
     def test_setup_says_what_could_not_be_saved_beside_each_preference(self):
         # 第 1 步每一项都是选了就存，没有保存按钮，存好了也不说（选中的就在眼前）；存不了的原因写在各自的卡片里，不在几张卡之后。
