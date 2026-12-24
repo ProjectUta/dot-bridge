@@ -397,11 +397,12 @@ def _bell_watched(data, folder):
             groups = json.loads(handle.read().decode("utf-8-sig"))["hooks"]["FileChanged"]
         watched = {part for group in groups for part in str(group.get("matcher") or "").split("|")
                    if os.path.isabs(part)}
-        commands = [entry.get("command") for group in groups for entry in group["hooks"]]
+        commands = [" ".join(map(str, [entry.get("command"), *(entry.get("args") or ())]))
+                    for group in groups for entry in group["hooks"]]
     except (OSError, ValueError, LookupError, TypeError, AttributeError, RecursionError):
         return False
     bell = bell_path(data, folder)
-    if (not any(isinstance(command, str) and f" {WAKE} " in command for command in commands)
+    if (not any(f" {WAKE} " in command for command in commands)
             or place(bell) not in {place(path) for path in watched}):
         return False
     if os.path.isdir(os.path.dirname(bell)):

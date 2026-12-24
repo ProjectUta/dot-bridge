@@ -2,7 +2,7 @@
  * setup wizard's default one, joining a group, creating a bridge, and a group's "Working folder…" card. Each has the
  * text field and "Choose folder…" (the system's picker, opened at the folder in the field, else where the place
  * says). The three of a group list the clones found on this device under it: "Use this" only puts the path into the
- * field, nothing is chosen for the user. What a folder must be is checked by the backend, in one place for all four
+ * field, nothing is linked for the user. What a folder must be is checked by the backend, in one place for all four
  * (groupadmin.check_workdir, for the wizard check_default_workdir): why one is refused is said where the place says
  * its failures, and by its code the field is marked until it changes; the mark and the reason come and go together.
  * Paths and the backend's sentences go on the page with textContent only. */
@@ -41,7 +41,7 @@
 
   // The rows of the folders found (client_add_group_check's workdir_candidates, client_workdir_candidates) in boxEl,
   // whose list is #<its id>-list: a path and "Use this"; nothing found, nothing shown. They are drawn once, when their
-  // field appears, and stay as they are, so pressing "Use this" moves nothing.
+  // field appears, and stay as they are, so pressing "Use this" moves nothing. Returns the paths shown.
   function renderFound(boxEl, found, use) {
     var listEl = document.getElementById(boxEl.id + "-list");
     while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
@@ -70,6 +70,7 @@
       listEl.appendChild(rowEl);
     });
     boxEl.classList.toggle("is-hidden-el", !rows.length);
+    return rows.map(function (row) { return row.path; });
   }
 
   // A place's field. opts:
@@ -173,7 +174,7 @@
       sync: sync,
       picking: picking,
       clear: function () { mark(null); },
-      showFound: function (found) { renderFound(opts.found, found, put); },
+      showFound: function (found) { return renderFound(opts.found, found, put); },
       // What was asked with the folder in the field failed: said, and the field marked if it is the folder.
       fail: function (res, fallbackKey, where) {
         mark(res && REFUSED.indexOf(res.code) !== -1 ? res : null);

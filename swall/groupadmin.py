@@ -147,14 +147,14 @@ def clone_stage(store, key, dest, preview):
 # a folder without the code (a clone's place, a device card's project) takes its sentence from here. Claude settings
 # that cannot be written in the folder have codes of their own (swall.hooks): the folder itself is fine then.
 WORKDIR_REFUSED = {
-    "root": ("workdir_invalid", "请选择 Git 工作树根目录"),
+    "root": ("workdir_invalid", "该文件夹不在任何 Git 项目里，请选你平时打开这个项目的文件夹"),
     "missing": ("workdir_invalid", "找不到该文件夹"),
     "wide": ("workdir_invalid", "工作目录不能是用户主目录或磁盘根目录"),
     "install": ("workdir_overlap", "工作目录不能与 Dot Bridge 安装目录重叠"),
     "data": ("workdir_overlap", "工作目录不能与 Dot Bridge 数据目录重叠"),
     "clone": ("workdir_overlap", "工作目录与 Dot Bridge 克隆重叠"),
     "group": ("workdir_overlap", "路径与其他群组的目录重叠"),
-    "origin": ("workdir_mismatch", "工作目录的 origin 与群组不符"),
+    "origin": ("workdir_mismatch", "该文件夹里是别的 Git 仓库，不是这个群的（origin 对不上）"),
     "broad": ("workdir_too_broad", "该文件夹不是 Git 工作树，它的下一层却有 Git 项目：写在这里的说明会被下面所有项目的会话读到。"
                                    "请选其中一个项目，或单独建一个文件夹"),
     "repo": ("workdir_repo_conflict", "该文件夹已关联另一个仓库的群，不同仓库的群不能共用一个文件夹"),
@@ -248,8 +248,9 @@ def check_workdir(folder, key=None, *, offline=False, remote="origin", store=Non
 
     It is there, a folder, and not misplaced. Then by the group it is for (entry: its configuration entry, or what is
     known of it while joining; None: as for a default group):
-    - a repository's default group: unless offline (no Git process then, and nothing in the folder is looked at), the
-      root of a clone of the group's repository on GitHub (key; None: of any); remote: the remote that is the
+    - a repository's default group: unless offline (no Git process then, and nothing in the folder is looked at), a
+      clone of the group's repository on GitHub (key; None: of any). Any folder in it will do: the root of the clone is
+      what is checked and returned, so nobody has to know which folder that is. remote: the remote that is the
       repository (a device card's project folder may have it as Dot Bridge's own remote);
     - another group of the repository (subgroup): any folder, another project's or none of Git's (a small project
       borrows the group), but not one with projects in it (_holds_projects).
@@ -271,7 +272,7 @@ def check_workdir(folder, key=None, *, offline=False, remote="origin", store=Non
         if _holds_projects(path):
             raise _refused("broad")
     elif not offline:
-        _clone_root(path, key, remote)
+        path = _clone_root(path, key, remote, inside=True)
     if store is not None:
         _check_locations(store, repos, clone, path, current, entry)
     return path
@@ -300,18 +301,24 @@ def check_default_workdir(folder, lang):
         raise not_a_folder(lang)
 
 
-def _clone_root(path, key, remote="origin"):
+def _clone_root(path, key, remote="origin", *, inside=False):
+    """The root of the clone of key that path is, or with inside is in. A folder inside is another one than what was
+    checked before, so where it is, is looked at again (misplaced: a home folder kept in Git, say)."""
     git = Git(path, create_hooks=False)
     try:
         top = git.text("rev-parse", "--show-toplevel")
     except GitError:
         top = ""
-    if not top or Path(top).resolve() != path:
+    top = Path(top).resolve() if top else None
+    if top is None or top != path and not inside:
         raise _refused("root")
+    why = misplaced(top, Path.home().resolve(), ROOT) if top != path else None
+    if why:
+        raise _refused(why)
     actual = _remote_repo(git, remote)
     if actual is None or key is not None and actual.casefold() != key.casefold():
         raise _refused("origin")
-    return path
+    return top
 
 
 def _remote_repo(git, remote="origin"):

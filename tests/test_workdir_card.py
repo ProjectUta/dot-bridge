@@ -1,8 +1,8 @@
 """The sidebar's working folder card: a group's "⋯" menu, "Working folder…", for every group (read-only too).
 
 Node runs the real sidebar page in tests/fake_dom.js, with the preview data of mock.js or a fake backend. The card
-shows the folder linked now (or that there is none), links a folder typed or picked with the system's picker or one
-of the folders found on this computer, changes it and unlinks it. Done, it shows the new state in place and says
+has the folder linked now in its field (or says there is none), links a folder typed or picked with the system's picker
+or one of the folders found on this computer, changes it and unlinks it. Done, it shows the new state in place and says
 nothing more; a failure is said under the field and what was typed stays. Its words follow the interface language,
 also when switched while it is open.
 """
@@ -48,11 +48,12 @@ async function openFromMenu(page, name, item) {
   await page.settle();
   return items;
 }
-// What the card shows: whether it is open, the group, the folder now, Unlink offered, the buttons, the error.
+// What the card shows: whether it is open, the group, the folder linked now (the tip of the line that says whether one
+// is), Unlink offered, the buttons, the folder in the field, the error.
 const card = () => ({
   open: byId("workdir-card").classList.contains("is-open"),
   target: byId("workdir-target").textContent,
-  now: text("workdir-now"),
+  now: byId("workdir-now").title || text("workdir-now"),
   none: byId("workdir-now").classList.contains("is-none"),
   unlink: !byId("workdir-unlink-btn").classList.contains("is-unoffered") && !byId("workdir-unlink-btn").disabled,
   link: !byId("workdir-link-btn").disabled,
@@ -132,7 +133,7 @@ run(async () => {
                             input: "", error: null});
   assert.equal(document.activeElement, byId("workdir-input"));
 
-  // Link: the buttons keep their words and wait; then the folder is shown and the field is empty again.
+  // Link: the buttons keep their words and wait; then the folder in the field is the one linked: nothing to press.
   type(page, "  /work/g  ");
   assert.equal(card().link, true);
   let pending = defer();
@@ -147,8 +148,11 @@ run(async () => {
   pending.resolve({ok: true, group: "o/g", workdir: "/work/g"});
   await page.settle();
   assert.deepEqual(card(), {open: true, target: "Go/g", now: "/work/g", none: false, unlink: true, link: false,
-                            input: "", error: null});
-  assert.equal(byId("workdir-now").title, "/work/g");
+                            input: "/work/g", error: null});
+  assert.deepEqual([byId("workdir-now").title, text("workdir-now")], ["/work/g", "已关联"]);
+  page.fire(byId("workdir-input"), "keydown", {key: "Enter"});   // Enter links nothing then either
+  await page.settle();
+  assert.equal(calls.length, 1);
   assert.equal(byId("workdir-card").getAttribute("aria-busy"), "false");
   assert.equal(toast(), false);
 
@@ -159,6 +163,8 @@ run(async () => {
 
   // A failure: the backend's reason under the field, what was typed stays, the folder shown does not change.
   type(page, "/work/missing");
+  // Another folder in the field: the line over it says which one is linked still.
+  assert.deepEqual([text("workdir-now"), byId("workdir-now").classList.contains("is-path")], ["/work/g", true]);
   answer = {ok: false, code: "workdir_invalid", error: "找不到该文件夹"};
   page.fire(byId("workdir-link-btn"), "click");
   await page.settle();
@@ -223,7 +229,7 @@ run(async () => {
   await window.DotBridgeV2.refresh();
   await page.settle();
   await openFromMenu(page, "Reader", "工作目录…");
-  assert.deepEqual([card().now, card().unlink], ["/work/r", true]);
+  assert.deepEqual([card().now, card().unlink, card().input, card().link], ["/work/r", true, "/work/r", false]);
   answer = {ok: false, error: ""};
   page.fire(byId("workdir-unlink-btn"), "click");
   await page.settle();
@@ -233,11 +239,17 @@ run(async () => {
   groups[1].workdir = "/elsewhere";
   await window.DotBridgeV2.refresh();
   await page.settle();
-  assert.equal(card().now, "/elsewhere");
+  assert.deepEqual([card().now, card().input], ["/elsewhere", "/elsewhere"]);
   delete groups[1].workdir;
   await window.DotBridgeV2.refresh();
   await page.settle();
-  assert.deepEqual([card().now, card().none], ["未关联", true]);
+  assert.deepEqual([card().now, card().none, card().input], ["未关联", true, ""]);
+  // What the user has put into the field meanwhile stays.
+  type(page, "/mine");
+  groups[1].workdir = "/elsewhere";
+  await window.DotBridgeV2.refresh();
+  await page.settle();
+  assert.deepEqual([card().now, card().input, card().link], ["/elsewhere", "/mine", true]);
   groups = groups.slice(0, 1);
   await window.DotBridgeV2.refresh();
   await page.settle();
@@ -260,7 +272,8 @@ run(async () => {
 });
 """
 
-# The card opens with the folders found on this computer: "Use this" only fills the field, nothing moves or is said.
+# The card opens with the folders found on this computer: "Use this" only fills the field, nothing moves or is said. A
+# single one is in the field already; Link is still to be pressed.
 FOUND = HEAD + r"""
 let answer = null, folders = null;
 const calls = [];
@@ -351,7 +364,7 @@ run(async () => {
   page.fire(rows()[0].querySelector("button"), "click");   // a press while it waits does nothing
   pending.resolve({ok: true, group: "o/g", workdir: "/old/g"});
   await page.settle();
-  assert.deepEqual([card().now, card().input], ["/old/g", ""]);
+  assert.deepEqual([card().now, card().input, card().link], ["/old/g", "/old/g", false]);
   assert.deepEqual(found().map(row => row[3]), [false, true, false, false]);
   assert.ok(rows().every((row, i) => row === before[i]));
   assert.deepEqual(calls, [["found", "o/g"], ["link", "o/g", "/old/g"]]);   // not asked again after the link
@@ -362,7 +375,7 @@ run(async () => {
     page.fire(byId("close-workdir-btn"), "click");
     folders = answerNow;
     await openFromMenu(page, "G", "工作目录…");
-    assert.deepEqual([card().open, shown("workdir-found"), card().error], [true, false, null]);
+    assert.deepEqual([card().open, shown("workdir-found"), card().error, card().input], [true, false, null, ""]);
   }
 
   // Something else opened before they came: the card does not open over it.
@@ -427,6 +440,15 @@ run(async () => {
   pending.resolve({ok: true, group: "o/g", candidates: [{path: "/late", source: "default"}]});
   await page.settle();
   assert.equal(card().open, true);
+  // Only one: it is in the field, not linked; nothing was asked of the backend until Link is pressed.
+  const asked = calls.filter(call => call[0] === "link").length;
+  assert.deepEqual([card().input, card().now, card().link, found().length], ["/late", "未关联", true, 1]);
+  assert.equal(calls.filter(call => call[0] === "link").length, asked);
+  answer = {ok: true, group: "o/g", workdir: "/late"};
+  page.fire(byId("workdir-link-btn"), "click");
+  await page.settle();
+  assert.deepEqual(calls[calls.length - 1], ["link", "o/g", "/late"]);
+  assert.deepEqual([card().now, card().link], ["/late", false]);
 });
 """
 
@@ -628,7 +650,7 @@ run(async () => {
   const seen = [];
   for (const lang of ["en", "ja", "zh"]) {
     await switchTo(lang);
-    seen.push([text("workdir-now"), card().error, byId("workdir-input").value, text("workdir-link-btn"),
+    seen.push([card().now, card().error, byId("workdir-input").value, text("workdir-link-btn"),
                byId("workdir-input").getAttribute("placeholder"), text("workdir-found-label")].concat(found()));
   }
   assert.equal(card().open, true);
@@ -837,6 +859,9 @@ class WorkdirCardTests(unittest.TestCase):
                 self.assertEqual((linked["open"], linked["now"], linked["none"], linked["unlink"], linked["link"]),
                                  (True, "D:\\Projects\\field-notes", False, True, False))
                 self.assertEqual(linked["target"], "月沼观测站moonfen/field-notes")
+                # The field has the folder linked: nothing to fill in, and another one found does not take its place.
+                self.assertEqual(linked["input"], "D:\\Projects\\field-notes")
+                self.assertEqual(out[lang + " read-only"]["input"], "")   # two found: the user says which
                 read_only = out[lang + " read-only"]
                 self.assertEqual((read_only["now"], read_only["none"], read_only["unlink"], read_only["target"]),
                                  (nothing[lang], True, False, "芦苇声库demo/reed-songs"))
@@ -864,7 +889,7 @@ class WorkdirCardTests(unittest.TestCase):
                     self.assertIsNone(CJK.search(out[lang + " mismatch"]["error"]))
         self.assertIn("Choose folder…", out["en words"])
         self.assertIn("関連付けを解除", out["ja words"])
-        self.assertEqual(out["en mismatch"]["error"], "The working folder's origin does not match the group.")
+        self.assertEqual(out["en mismatch"]["error"], "This folder holds another Git repository, not the group's (its origin does not match).")
 
     def test_link_change_unlink_and_pick_with_the_backend(self):
         self.node(BACKEND)
@@ -894,12 +919,12 @@ class WorkdirCardTests(unittest.TestCase):
     def test_a_switch_keeps_what_was_typed_and_redraws_the_card(self):
         seen = json.loads(self.node(SWITCH))
         self.assertEqual(seen, [
-            ["Not linked", "Could not link this folder.", "/typed", "Link", "Root folder of a clone on this device",
+            ["Not linked", "Could not link this folder.", "/typed", "Link", "The folder you open this project in",
              "Found on this device:", ["/w", "Claude Code has opened this folder", "Use this", False]],
             ["関連付けなし", "このフォルダーを関連付けられませんでした。", "/typed", "関連付ける",
-             "この端末にあるクローンのルートフォルダー", "この端末で見つかったフォルダー：",
+             "このプロジェクトでいつも開くフォルダー", "この端末で見つかったフォルダー：",
              ["/w", "Claude Code で開いたことのあるフォルダーです", "これを使う", False]],
-            ["未关联", "无法关联这个文件夹。", "/typed", "关联", "仓库在本机的克隆根目录", "在本机找到：",
+            ["未关联", "无法关联这个文件夹。", "/typed", "关联", "你平时打开这个项目的文件夹", "在本机找到：",
              ["/w", "Claude Code 打开过这个文件夹", "用这个", False]],
             ["Could not open the folder picker. Enter the path instead.", "/typed"],
             ["フォルダー選択ダイアログを開けませんでした。パスを直接入力してください。", "/typed"],
@@ -923,7 +948,8 @@ class WorkdirCardTests(unittest.TestCase):
         value = rule(".workdir-now-value")
         for line in ("height: 18px;", "line-height: 18px;", "white-space: nowrap;", "text-overflow: ellipsis;"):
             self.assertIn(line, value)
-        self.assertNotRegex(rule(".workdir-now-value.is-none"), r"height|margin|padding")
+        for state in (".is-none", ".is-path"):
+            self.assertNotRegex(rule(".workdir-now-value" + state), r"height|margin|padding")
         # Nothing found: the list takes no room at all (its own display must not win over the hiding).
         self.assertIn("display: none;", rule(".workdir-found.is-hidden-el"))
         self.assertIn("display: flex;", rule(".workdir-found"))

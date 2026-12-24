@@ -6,6 +6,7 @@ Screenshots go to build/devices-check. All Git writes use a temporary origin.
 
 import json
 import os
+import re
 import shutil
 import time
 import unittest
@@ -935,6 +936,7 @@ class DevicesJourney(unittest.TestCase):
         ask = chat.locator(".remote-ask")
         expect(ask).to_contain_text("「Notebook · 跑测试」想用 Bash，等你点头")
         expect(ask.locator(".remote-ask-text")).to_have_text("npm install")
+        expect(ask).not_to_contain_text("没人回答")   # the user started this turn there: it waits for them
         expect(rows.filter(has_text="跑测试").locator(".remote-session-state")).to_have_text("等你回答")
         expect(self.a.drawer.locator(".remote-nav-item")).to_contain_text("有 1 个问题等你回答")
         self.shot(chat, "s02-asks")
@@ -944,7 +946,11 @@ class DevicesJourney(unittest.TestCase):
         self.shot(chat, "s03-answered")
         self.assertEqual(answered(*waits)["behavior"], "allow")
 
+        # In a turn a message to the group started, nobody may be there: it does not wait for ever, and says so.
+        session_inbox.write(session_ask._turn(self.b.store.data, "跑测试"), dict(prompt_id="p", passes=False))
         waits = asks("跑测试", "Bash", dict(command="rm -r build"))
+        expect(ask).to_contain_text(re.compile(r"\d\d:\d\d 前没人回答，就先跳过这一步"))
+        self.shot(chat, "s03-until")
         ask.locator(".remote-ask-words").fill("先别删，看看里面有什么")
         ask.get_by_text("拒绝", exact=True).click()
         decision = answered(*waits)

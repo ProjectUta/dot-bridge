@@ -728,7 +728,7 @@
       box.appendChild(head);
       if (ask.text) box.appendChild(el("pre", "remote-ask-text", ask.text));
       if (ask.cut) box.appendChild(el("div", "remote-ask-cut", T("remote.ask_cut", { n: ask.cut })));
-      if (ask.until) box.appendChild(el("div", "remote-ask-cut", T("remote.ask_until",
+      if (ask.until) box.appendChild(el("div", "remote-ask-until", T("remote.ask_until",
         { time: window.DotBridgeDevices.formatMessageTime(ask.until) })));
       var picks = st.picks[id] = st.picks[id] || {};
       ask.questions.forEach(function (question, n) {

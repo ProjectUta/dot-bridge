@@ -433,6 +433,19 @@ RUNNING = ("session-start", HANDOFF, "session-end", WAKE, PERMIT)
 # exits 2 on it, a syntax error.
 _SH_RUNG = "; [ $? -eq 75 ] && exit 2; exit 0"
 _PS_RUNG = "; Invoke-Expression 'if ($LASTEXITCODE -eq 75) { exit 2 }'"
+# How a hook without a shell runs main.py (hook_entry): Claude Code starts the Python itself, with this program. As in
+# the shells, only WAKE's 75 becomes 2, and it is 0 with main.py gone or an older one that does not know the subcommand.
+NO_SHELL = "none"
+_RUN = """import runpy, sys
+sys.argv, code = sys.argv[1:], 0
+try:
+    runpy.run_path(sys.argv[0], run_name="__main__")
+except SystemExit as end:
+    code = end.code
+except Exception as error:
+    print(error, file=sys.stderr)
+sys.exit(2 if code == 75 else 0)"""
+_RUNS = (_RUN,)   # and every text it had in a version that is out: any other is the user's (_command_text)
 _PS_QUOTES = "'‘’‚‛"   # PowerShell takes the typographic single quotes for quotes as well
 # Where Claude Code looks for Git Bash when CLAUDE_CODE_GIT_BASH_PATH names none (its install troubleshooting page):
 # Git for Windows' default folders, then the Git installation of the git on PATH.
@@ -487,50 +500,72 @@ def git_bash(environ=None):
 
 
 @lru_cache(maxsize=4)
-def knows_file_changed(root):
-    """Whether Claude Code here knows the FileChanged hook (since 2.1.83). Before 2.1.101 it ignored a settings file whole
-    for one hook event it did not know, and the user's permission rules in it: an older one gets no WAKE, and its
-    sessions take handoffs in at the next prompt; nor PERMIT, whose event came with 2.0.45. One that cannot be asked
-    (none on PATH: the desktop app brings its own) counts as new. Asked once, and only where the hook is not there yet
-    (_merge_wake, merge_settings)."""
+def claude_version(root):
+    """Claude Code's version here, as numbers, or None when it cannot be asked (none on PATH: the desktop app brings its
+    own): that counts as new. () when it did not answer in time (a busy computer): takes_args. Asked once."""
     from swall import backends, locations, tools
     try:
         config = locations.read_config(locations.config_path(root))   # what it names, and never one from a group's folder
         version = tools.version_of(tools.runner("claude", backends.command_prefix(config, "claude")))
+    except subprocess.TimeoutExpired:
+        return ()
     except (OSError, ValueError, subprocess.SubprocessError):
-        return True
-    return version is None or tuple(map(int, version.split("."))) >= (2, 1, 83)
+        return None
+    return version and tuple(map(int, version.split(".")))
 
 
-def hook_shell():
-    """The shell this installation writes its hooks for: "bash" (sh on macOS and Linux; on Windows Git Bash, which a
-    hook naming no shell runs in, in every version of Claude Code that has hooks), "powershell" on Windows without
-    Git Bash (the hook names it: hook_entry)."""
-    return "bash" if os.name != "nt" or git_bash() else "powershell"
+def knows_file_changed(root):
+    """Whether Claude Code here knows the FileChanged hook (since 2.1.83). Before 2.1.101 it ignored a settings file whole
+    for one hook event it did not know, and the user's permission rules in it: an older one gets no WAKE, and its
+    sessions take handoffs in at the next prompt; nor PERMIT, whose event came with 2.0.45. Asked only where the hook is
+    not there yet (_merge_wake, merge_settings)."""
+    version = claude_version(root)
+    return not version or version >= (2, 1, 83)
 
 
-def hook_shell_sure():
-    """Whether hook_shell knows the shell Claude Code runs a hook in: not where git_bash cannot tell (NOT_SURE)."""
-    return os.name != "nt" or git_bash() is not NOT_SURE
+def takes_args(root):
+    """Whether Claude Code here starts a hook that has args itself, without a shell (since 2.1.139). Not one that did not
+    answer in time: written for a shell a hook works in either, and the next start asks again (swall.hooks.current),
+    while one with args is not asked about any more."""
+    version = claude_version(root)
+    return version is None or version >= (2, 1, 139)
+
+
+def hook_shell(root):
+    """The shell this installation (root) writes its hooks for: "bash" on macOS and Linux (sh). On Windows none
+    (NO_SHELL): one Claude Code runs in Git Bash or in PowerShell by the terminal it was opened from (it finds no Git
+    Bash from a Git Bash terminal), and a hook written for the one does nothing in the other. For a Claude Code too
+    old for that (takes_args), "bash" where it finds Git Bash, which a hook naming no shell runs in, else
+    "powershell" (the hook names it: hook_entry)."""
+    if os.name != "nt":
+        return "bash"
+    return NO_SHELL if takes_args(root) else "bash" if git_bash() else "powershell"
+
+
+def hook_shell_sure(root):
+    """Whether hook_shell knows what Claude Code runs a hook in: not where git_bash has to tell and cannot (NOT_SURE)."""
+    return os.name != "nt" or takes_args(root) or git_bash() is not NOT_SURE
 
 
 def entry_shell(entry):
-    """The shell a hook entry of this installation's is written for: "powershell" when it names it or is in
-    PowerShell's form (_ps_command), else "bash"."""
+    """The shell a hook entry of this installation's is written for: NO_SHELL with args (_runs_main), "powershell"
+    when it names it or is in PowerShell's form (_ps_command), else "bash"."""
+    if isinstance(entry, dict) and _runs_main(entry.get("args")):
+        return NO_SHELL
     named = isinstance(entry, dict) and entry.get("shell") == "powershell"
     return "powershell" if named or _PS_HOOK.match(_command_text(entry)) else "bash"
 
 
 def hook_command(root, folder, sub=REPORT, shell=None):
     """The command of a hook this installation writes (sub: its main.py subcommand), for the shell Claude Code runs it
-    in (shell: hook_shell's, found now when not given): PowerShell's (hook_entry names it), else sh's. It runs the
-    installation's own Python (venv_python: the bundled one of a portable install). It never exits 2, with which a
-    UserPromptSubmit hook blocks the prompt: with this installation's folder deleted by hand it does nothing; with a
-    main.py that does not know sub (an older version after a downgrade), or none, it exits 0 all the same. Only
-    WAKE's exits 2, when WAKE says to wake the session (_SH_RUNG)."""
-    if (shell or hook_shell()) == "powershell":
-        return _ps_command(root, folder, sub)
-    return _sh_command(root, folder, sub)
+    in (shell: hook_shell's, found now when not given): PowerShell's (hook_entry names it), else sh's; without a shell,
+    the text it is known by (_command_text). It runs the installation's own Python (venv_python: the bundled one of a
+    portable install). It never exits 2, with which a UserPromptSubmit hook blocks the prompt: with this installation's
+    folder deleted by hand it does nothing (without a shell Claude Code says it cannot start it, and goes on); with a
+    main.py that does not know sub (an older version after a downgrade), or none, it exits 0 all the same. Only WAKE's
+    exits 2, when WAKE says to wake the session (_SH_RUNG)."""
+    form = {"powershell": _ps_command, NO_SHELL: _unguarded_command}.get(shell or hook_shell(root), _sh_command)
+    return form(root, folder, sub)
 
 
 def _sh_command(root, folder, sub=REPORT, python=None):
@@ -556,16 +591,20 @@ def _ps_command(root, folder, sub=REPORT, python=None):
 
 
 def hook_entry(root, folder, sub=REPORT, shell=None):
-    """One hook as it goes into the settings, for the shell found now (hook_shell) unless given. Only one written for
-    PowerShell names its shell: Claude Code runs a hook naming none in Git Bash when it finds one (older versions on
-    Windows always did), where the sh form runs, as this installation's session report always has; on Windows without
-    Git Bash it would run it in PowerShell, but "shell": "powershell" says so for any version that knows the field.
+    """One hook as it goes into the settings, for the shell found now (hook_shell) unless given. Without one, command is
+    the Python and args the rest (_RUN). Only one written for PowerShell names its shell: Claude Code runs a hook naming
+    none in Git Bash when it finds one (older versions on Windows always did), where the sh form runs, as this
+    installation's session report always has; on Windows without Git Bash it would run it in PowerShell, but
+    "shell": "powershell" says so for any version that knows the field.
     (Before Claude Code 2.1.310 that field started PowerShell 7 only, with no fallback to Windows PowerShell: so it is
     not written where Git Bash is.) WAKE runs in the background and wakes the session when it exits 2. PERMIT says
     "onFailure": "continue": on Windows without Git Bash, Claude Code else denies what it was about to ask when such a
     hook fails (one written for a Git Bash that has gone since) or takes too long."""
-    shell = shell or hook_shell()
+    shell = shell or hook_shell(root)
     entry = {"type": "command", "command": hook_command(root, folder, sub, shell)}
+    if shell == NO_SHELL:
+        entry.update(command=venv_python(root).as_posix(), args=[
+            "-I", "-c", _RUN, (root / "main.py").as_posix(), sub, "--repo", Path(folder).as_posix()])
     if shell == "powershell":
         entry["shell"] = "powershell"
     if sub == WAKE:
@@ -645,10 +684,42 @@ def _hook_commands(root, folder, aliases=()):
     return set().union(*_hook_forms(root, folder, aliases).values())
 
 
+def _hook_texts(root, folder, aliases=(), parsed=False):
+    """How this installation's hooks show in the text of a settings file: each command as written or escaped as JSON;
+    without a shell, main.py's path as a string of its own (not of a file that was parsed: its entries tell)."""
+    texts = {text for command in _hook_commands(root, folder, aliases)
+             for text in (command, json.dumps(command)[1:-1], json.dumps(command, ensure_ascii=False)[1:-1])}
+    return texts if parsed else texts | {json.dumps((r / "main.py").as_posix(), ensure_ascii=ascii)
+                                         for r in (root, root.resolve(), *aliases) for ascii in (True, False)}
+
+
+def _runs_main(args):
+    """Whether a hook's args are those of an installation's hook without a shell (hook_entry), perhaps with more of the
+    user's after them."""
+    return (isinstance(args, list) and len(args) > 4 and all(isinstance(arg, str) for arg in args)
+            and args[:2] == ["-I", "-c"] and Path(args[3]).name == "main.py" and args[4] in HOOK_SUBCOMMANDS)
+
+
 def _command_text(entry):
-    if isinstance(entry, dict) and entry.get("type", "command") == "command" and isinstance(entry.get("command"), str):
+    """What a command hook runs, as text. An installation's without a shell reads as sh would have it
+    (_unguarded_command), for _hook_call and _hook_forms; one whose program (_RUN) the user changed, as with commands
+    of theirs after it; of another with args, the user's, only the program."""
+    if not (isinstance(entry, dict) and entry.get("type", "command") == "command" and isinstance(entry.get("command"), str)):
+        return ""
+    if not _runs_main(entry.get("args")):
         return entry["command"]
-    return ""
+    words = [arg if re.fullmatch("[a-z-]+", arg) else quote_path(Path(arg)) for arg in entry["args"][3:]]
+    changed = () if entry["args"][2] in _RUNS else ("&&", "-c")
+    return " ".join([quote_path(Path(entry["command"])), "-I", *words, *changed])
+
+
+def _no_shell_there(hooks, roots):
+    """Whether settings' hooks have one of this installation's without a shell: Claude Code here takes those."""
+    def rows(value):
+        return value if isinstance(value, list) else ()
+    return any(entry_shell(entry) == NO_SHELL and _hook_call(_command_text(entry), roots)[0] in roots
+               for event, _ in HOOK_EVENTS for group in rows(hooks.get(event)) if isinstance(group, dict)
+               for entry in rows(group.get("hooks")))
 
 
 _PS_WORD = f"'((?:[^{_PS_QUOTES}]|" + "|".join(q + q for q in _PS_QUOTES) + ")*)'"
@@ -755,10 +826,10 @@ def _merge_event(event, groups, entries, forms, roots, path, kept=None):
             if mine is None and sub in entries and target in roots and not extended:
                 mine = sub
             if mine is not None and mine not in first and isinstance(entry, dict):
-                first[mine] = {key: value for key, value in entry.items() if key != "shell"}
+                first[mine] = {key: value for key, value in entry.items() if key not in _FORM}
                 shells[mine] = entry_shell(entry)
-    written = {sub: dict(first.get(sub, {}), **(kept[shells[sub]][sub] if kept and sub in shells else entry))
-               for sub, entry in entries.items()}
+    written = {sub: dict(first.get(sub, {}), **(kept or {}).get(shells.get(sub), entries)[sub])
+               for sub in entries}
     for group in groups:
         keep = []
         for entry in group["hooks"]:
@@ -832,9 +903,10 @@ def _merge_wake(groups, root, folder, forms, roots, path, shell, keep_shells=Fal
     found = next((entry for group in groups for entry in group["hooks"] if mine(entry)), None)
     if found is None and not knows_file_changed(root):
         return groups
-    entry = hook_entry(root, folder, WAKE, entry_shell(found) if keep_shells and found else shell)
+    kept = entry_shell(found) if keep_shells and found else NO_SHELL
+    entry = hook_entry(root, folder, WAKE, shell if kept == NO_SHELL else kept)
     if found:
-        entry = dict({key: value for key, value in found.items() if key != "shell"}, **entry)
+        entry = dict({key: value for key, value in found.items() if key not in _FORM}, **entry)
     missing, merged, place = _wake_groups(root, folder, entry), [], None
     for group in groups:
         watched = _watch_root(group)
@@ -902,7 +974,7 @@ def merge_settings(root, folder, me, preview, *, keep_me=False, running=None, al
     there keep the shell they are written for (entry_shell; only the install folder and the form are written again),
     the new ones follow hook_shell (swall.hooks: where Git Bash cannot be told)."""
     path = folder / ".claude/settings.local.json"
-    shell = hook_shell()
+    shell = hook_shell(root)
     snippet = {"env": {"BRIDGE_ME": me}, "hooks": hook_groups(root, folder, running=bool(running), shell=shell)}
     original = None
     try:
@@ -989,6 +1061,16 @@ def merge_settings(root, folder, me, preview, *, keep_me=False, running=None, al
             write_settings_file(backup, original)
         write_settings_file(path, content.encode("utf-8"))
     return _installer_text("Claude 设置已合并", "Merged the Claude settings", "Claude 設定を統合しました")
+
+
+_FORM = ("shell", "args")   # what goes with the form a hook is written in (hook_entry), besides its command
+
+
+def _same_form(entry, now):
+    """Whether a hook in the settings is written as now (hook_entry) is, what the user set on it aside."""
+    def form(hook):
+        return json.dumps([hook.get(key) for key in ("command", *_FORM)])
+    return _same_command(form(entry), {form(now)})
 
 
 def _same_command(command, ours):
@@ -1405,7 +1487,6 @@ def _hook_left(root, folder, aliases):
     it writes it (one the user added commands to is theirs), or settings it could not read, parse or write through a
     link that name it."""
     path = folder / ".claude/settings.local.json"
-    commands = _hook_commands(root, folder, aliases)
     try:
         if not path.is_file():
             return None
@@ -1420,10 +1501,9 @@ def _hook_left(root, folder, aliases):
     except (ValueError, RecursionError):
         settings = None
     if isinstance(settings, dict) and not linked:
-        return remains if strip_settings(settings, commands, False, roots=(root, root.resolve(), *aliases))[1] else None
-    text = raw.decode("utf-8-sig", "replace").replace("\\/", "/")
-    forms = {form for command in commands
-             for form in (command, json.dumps(command)[1:-1], json.dumps(command, ensure_ascii=False)[1:-1])}
+        return remains if strip_settings(settings, _hook_commands(root, folder, aliases), False,
+                                         roots=(root, root.resolve(), *aliases))[1] else None
+    text, forms = raw.decode("utf-8-sig", "replace").replace("\\/", "/"), _hook_texts(root, folder, aliases)
     if os.name == "nt":
         text, forms = text.casefold(), {form.casefold() for form in forms}
     return remains if any(form in text for form in forms) else None
