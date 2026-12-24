@@ -183,6 +183,7 @@ def _write(method, *, persist=False, windows=False):
                                                "client_devices_start_confirm", "client_remote_change")
             if device_write or method.__name__ in ("open_device_chat", "toggle_drawer", "_toggle_requested"):
                 self._device_wake.set()
+                self._live_wake.set()
             if method.__name__ == "client_devices_dismiss_notice":
                 self._refresh(drawer_only=True, groups=[], kinds=["devices"])
             elif device_write:
@@ -467,6 +468,7 @@ class Api(ClientApi):
         self._seen_heads = {}
         self._outbox_wake = Event()
         self._device_wake = Event()
+        self._live_wake = Event()
         self._refresh_version = 0
         self._round_data = None
         self._round_lock = Lock()
@@ -2712,6 +2714,27 @@ def _watch_devices(api, stop, *, setup=False):
         wake.wait(delay)
 
 
+def _watch_live(api, stop):
+    """What goes on in the sessions of the remote groups, here and on the user's other computers, and what they ask
+    (remote_live). Its own thread: the exchange of messages may take a while, an answer should not."""
+    from . import remote_live
+    live = remote_live.Live(api._config, api._store)
+    while not stop.is_set():
+        delay = 5
+        api._live_wake.clear()
+        if not api._leaving.hidden:
+            try:
+                target = (api._chat_target or {}).get("device", "") if api._chat_open else ""
+                delay, changed = live.turn(watched=target.startswith("remote:"))
+                if changed:
+                    api._refresh(groups=[], kinds=["devices"])
+                    health.ring(api._store.data)
+            except Exception:
+                delay = 20   # what cannot be read this moment is looked at again
+        api._live_wake.wait(delay)
+    live.close()
+
+
 def _show_panel(api, panel):
     """The tray asks the sidebar to show this on top: its balloon has been clicked, or it has checked for updates."""
     window = api._window
@@ -3234,6 +3257,7 @@ def _start_shell(webview, api, token, gui, scan_focus):
     def started():
         Thread(target=_deliver_outbox, args=(api, stop), name="dotbridge-outbox", daemon=True).start()
         Thread(target=_watch_devices, args=(api, stop), name="dotbridge-devices", daemon=True).start()
+        Thread(target=_watch_live, args=(api, stop), name="dotbridge-live", daemon=True).start()
         Thread(target=_watch_dock, args=(api, stop), name="dotbridge-dock", daemon=True).start()
         if scan_focus is not None:
             try:
@@ -3257,6 +3281,7 @@ def _start_shell(webview, api, token, gui, scan_focus):
         stop.set()
         api._outbox_wake.set()
         api._device_wake.set()
+        api._live_wake.set()
         api._drawer_card.close()
         api._chat_card.close()
         history.flush_disk_cache(api._store.data, api._history_to_save)

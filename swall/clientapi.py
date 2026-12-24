@@ -12,7 +12,7 @@ import sys
 import time
 
 from . import apibackends, credstore, device_mail, devices, updates
-from . import device_files, device_project, discovery, groupinfo, hooks, locations, projects, remote_groups
+from . import device_files, device_project, discovery, groupinfo, hooks, locations, projects, remote_groups, remote_live
 from .setupapi import SETUP_STEPS, SetupApi
 from .bridgeroot import bridge_root, paths
 from .groups import analysis_allowed, group_github, group_key, group_label, require_writable
@@ -247,7 +247,7 @@ class ClientApi(SetupApi):
         return remote_groups.status(self._store)
 
     def client_remote_messages(self, group):
-        return remote_groups.messages(self._store, group)
+        return remote_live.conversation(self._store, group)
 
     def client_remote_sessions(self, group):
         return remote_groups.sessions(self._store, group)

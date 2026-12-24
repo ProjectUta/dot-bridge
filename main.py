@@ -169,6 +169,11 @@ def cli():
     answer = sub.add_parser("remote-answer", allow_abbrev=False, help="把远程会话的结果发回")
     answer.add_argument("message", metavar="ID")
     answer.add_argument("--file", required=True, metavar="PATH")
+    give = sub.add_parser("remote-send", allow_abbrev=False, help="在远程群组里给别处的 AI 会话派活")
+    give.add_argument("--group", metavar="NAME")
+    give.add_argument("--to", action="append", metavar="NAME[/SESSION]")
+    give.add_argument("--file", metavar="PATH")
+    give.add_argument("--list", action="store_true")
     status = sub.add_parser("send-status", allow_abbrev=False, help="查询发件箱任务的投递状态")
     status.add_argument("task_id", metavar="ID")
     status.add_argument("--json", action="store_true")
@@ -613,7 +618,7 @@ def entry(argv=None, *, data=None, config=None, store=None, gh_runner=None):
     if args[:1] and args[0] in SESSION_HOOKS:
         return _session_hook(args, data)
     if args[:1] in (["verify-handoff"], ["ff-reviewed"], ["set-backend"], ["send"], ["handoff"], ["send-status"],
-                    ["remote-answer"]):
+                    ["remote-answer"], ["remote-send"]):
         from swall.state import Store
         return main(args, config=config, store=store or Store(data), gh_runner=gh_runner)
     if args[:1] == ["health"]:
@@ -759,10 +764,11 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
                 here, _ = _report_project(Path.cwd(), config)
                 cwd_repo = here[0] if here and len(here) == 1 else None   # 挂着几个群时由 --group 选
             return sendcli.run(args, config, store, config_path, cwd_repo, gh_runner)
-        if args.command == "remote-answer":
-            from swall import i18n, remote_groups
+        if args.command in ("remote-answer", "remote-send"):
+            from swall import i18n, remote_brief, remote_groups
             try:
-                _say(remote_groups.answer_command(config, store, args.message, args.file, gh_runner))
+                _say(remote_brief.command(config, store, args, gh_runner) if args.command == "remote-send" else
+                     remote_groups.answer_command(config, store, args.message, args.file, gh_runner))
             except ValueError as error:
                 _say(i18n.diagnostic(str(error), i18n.current(store.data)))
                 return 1

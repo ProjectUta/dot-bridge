@@ -416,6 +416,7 @@ REPORT = "session-report"
 HANDOFF = "handoff-inbox"
 WAKE = "handoff-wake"
 PERMIT = "handoff-permit"
+ASK_SECONDS = 86400   # how long PERMIT may wait for the user's answer from another computer (swall.session_ask)
 # The Claude Code hooks this installation writes into a working folder, by event, each as its main.py subcommand, in
 # their order: the session report, and the five that hand letters to a running session (swall.session_inbox). Each
 # event's go into a group without a matcher, but for WAKE, whose groups name the folder's bell (_wake_groups).
@@ -570,7 +571,7 @@ def hook_entry(root, folder, sub=REPORT, shell=None):
     if sub == WAKE:
         entry["asyncRewake"] = True
     if sub == PERMIT:
-        entry["onFailure"] = "continue"
+        entry.update(onFailure="continue", timeout=ASK_SECONDS)
     return entry
 
 

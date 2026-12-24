@@ -26,7 +26,7 @@ def writable(remove, path, error):
     remove(path)
 
 
-class RemoteGroupTests(DevicesFixture):
+class RemoteGroupsFixture(DevicesFixture):
     """Pairing and joining are most of the work of a test, a Git process at a time. They are done once; every test
     starts from a copy of what they left, in the same place (the state names its folders by their whole paths)."""
 
@@ -63,13 +63,20 @@ class RemoteGroupTests(DevicesFixture):
         # As if no AI were installed here, but for the tests that name one.
         self.enterContext(patch.object(handoff, "available_targets", return_value=[]))
 
+    def change(self, api, action, values):
+        if action in ("create", "join"):
+            values.setdefault("share", True)
+        if action == "send" and isinstance(values["to"], str):
+            values["to"] = [values["to"]]
+        return api.client_remote_change(action, values)
+
     def act(self, api, action, **values):
-        result = api.client_remote_change(action, values)
+        result = self.change(api, action, values)
         self.assertTrue(result["ok"], result)
         return result
 
     def refused(self, api, action, **values):
-        result = api.client_remote_change(action, values)
+        result = self.change(api, action, values)
         self.assertFalse(result["ok"], result)
         return result["error"]
 
@@ -120,9 +127,40 @@ class RemoteGroupTests(DevicesFixture):
         return p.load_seed(api._store, next(m for m in data["members"] if m["id"] == data["repo"]["me"]))
 
     def letter(self, seed, **fields):
-        return p.sign(seed, "remote-letter", dict({"group": self.gid, "from": self.me, "to": self.peer, "at": p.now(),
+        return p.sign(seed, "remote-letter", dict({"group": self.gid, "from": self.me, "to": [self.peer], "at": p.now(),
                                                    "seq": 900, "body": "Forged"}, **fields))
 
+    # ---- Sessions already open in the group's folder
+
+    def hooked(self, folder="notebook", session=""):
+        """The computer b joins as with Claude Code installed; what it starts is in self.launched."""
+        self.launched = []
+        self.enterContext(patch.object(handoff, "available_targets", return_value=["claude", "claude-cli"]))
+        self.enterContext(patch.object(handoff.backends, "command_prefix", return_value=["claude"]))
+        self.enterContext(patch.object(handoff, "_launch_cli",
+                                       side_effect=lambda argv, folder, script, env: self.launched.append((argv, env))))
+        # The sessions are this process, which is older than the folder's bell: it would not be woken.
+        self.enterContext(patch.object(session_inbox, "bell_made", return_value=None))
+        self.choose(folder, session)
+
+    def choose(self, folder="notebook", session="", **options):
+        return self.act(self.b, "join", group=self.gid, folder=str(self.folders[folder]), session=session,
+                        **dict(dict(permissions="acceptEdits"), **options))
+
+    def session(self, name, **options):
+        """A Claude Code session open in b's folder, as its hooks record it."""
+        session_inbox.register(self.b._store.data, self.folders["notebook"], name, title=name,
+                               **dict(dict(pid=os.getpid(), can_wake=True), **options))
+        return session_inbox.session_key(name)
+
+    def begin(self, later=0):
+        return groups.run_due(self.config, self.b._store, now=time.time() + later)
+
+    def taken(self, name):
+        return session_inbox.claim(self.b._store.data, self.folders["notebook"], name)
+
+
+class RemoteGroupTests(RemoteGroupsFixture):
     def test_a_message_goes_straight_to_the_other_computer_and_its_answer_comes_back(self):
         for api, mine, other in ((self.a, "Desk", "Notebook"), (self.b, "Notebook", "Desk")):
             row = self.group(api)
@@ -141,7 +179,7 @@ class RemoteGroupTests(DevicesFixture):
         self.assertEqual(len(self.opened), 1)
         self.sync(self.a)
         sent, = self.rows(self.a)
-        self.assertEqual((sent["receipt"]["state"], sent["delivery"], sent["mine"]), ("started", "published", True))
+        self.assertEqual((sent["to"][0]["state"], sent["delivery"], sent["mine"]), ("started", "published", True))
         self.assertEqual(self.group(self.a)["unread"], 0)
 
         answered = self.folder / "answer.md"
@@ -149,7 +187,7 @@ class RemoteGroupTests(DevicesFixture):
         with contextlib.redirect_stdout(io.StringIO()) as said:
             code = main.entry(["remote-answer", sent["id"], "--file", str(answered)], data=self.b._store.data,
                               config=self.config, store=self.b._store)
-        self.assertEqual((code, said.getvalue().strip()), (0, "结果已发回「Desk」"))
+        self.assertEqual((code, said.getvalue().strip()), (0, "结果已发回群组"))
         self.assertEqual(self.group(self.b)["unread"], 0)
         before = device_keys(self.a._store.read())
         self.sync(self.a)
@@ -183,7 +221,7 @@ class RemoteGroupTests(DevicesFixture):
             "a key that is not on the list": (900, self.letter(stranger)),
             "a name that is not on the list": (900, self.letter(stranger, **{"from": "c" * 32})),
             "another body under the signature": (900, dict(json.loads(good), body="Something else")),
-            "another computer than it was signed for": (900, dict(json.loads(good), to=self.me)),
+            "another computer than it was signed for": (900, dict(json.loads(good), to=[self.me])),
             "another number than it was signed for": (901, json.loads(good)),
             "no signature": (900, {k: v for k, v in json.loads(good).items() if k != "sig"}),
             "a field nobody signed": (900, dict(json.loads(good), extra="x")),
@@ -259,13 +297,13 @@ class RemoteGroupTests(DevicesFixture):
             self.run_due(self.b, opener=power_cut)
         self.assertFalse(self.run_due(self.b))
         self.sync(self.b)
-        self.assertEqual(self.rows(self.b)[0]["run"], "starting")
+        self.assertEqual(self.rows(self.b)[0]["to"][0]["run"], "starting")
         self.assertTrue(self.run_due(self.b, now=time.time() + groups.STARTING + 1))
         self.assertFalse(self.run_due(self.b, now=time.time() + groups.STARTING + 2))
         self.sync(self.b)
         self.sync(self.a)
         self.assertEqual(self.opened, ["cut"])
-        self.assertEqual(self.rows(self.a)[0]["receipt"]["state"], "unsure")
+        self.assertEqual(self.rows(self.a)[0]["to"][0]["state"], "unsure")
         self.assertEqual(self.group(self.a)["unread"], 1)
 
     def test_a_start_that_fails_is_told_to_the_sender(self):
@@ -278,7 +316,7 @@ class RemoteGroupTests(DevicesFixture):
         self.run_due(self.b, opener=broken)
         self.sync(self.b)
         self.sync(self.a)
-        self.assertEqual([(m["receipt"]["state"], m["receipt"]["code"]) for m in self.rows(self.a)],
+        self.assertEqual([(m["to"][0]["state"], m["to"][0]["code"]) for m in self.rows(self.a)],
                          [("failed", "no_ai"), ("failed", "open_failed")])
 
     def test_the_receipt_is_sent_later_when_the_exchange_was_down(self):
@@ -296,7 +334,7 @@ class RemoteGroupTests(DevicesFixture):
         self.assertEqual(self.opened, [])
         self.sync(self.b)
         self.sync(self.a)
-        self.assertEqual(self.rows(self.a)[0]["receipt"]["state"], "started")
+        self.assertEqual(self.rows(self.a)[0]["to"][0]["state"], "started")
 
     def test_paused_messages_wait_and_left_ones_are_given_up(self):
         self.act(self.b, "state", group=self.gid, state="paused")
@@ -325,7 +363,7 @@ class RemoteGroupTests(DevicesFixture):
         self.assertEqual(len(self.opened), 1)
         self.sync(self.b)
         self.sync(self.a)
-        self.assertEqual(self.rows(self.a)[1]["receipt"]["code"], "left")
+        self.assertEqual(self.rows(self.a)[1]["to"][0]["code"], "left")
         self.assertEqual({d["name"]: d["state"] for d in self.group(self.a)["devices"]}, {"Desk": "on", "Notebook": "on"})
         self.say("In the new folder")
         self.assertTrue(self.run_due(self.b))
@@ -336,7 +374,7 @@ class RemoteGroupTests(DevicesFixture):
         self.sync(self.a)
         self.sync(self.b)
         self.assertEqual(self.refused(self.a, "send", group=self.gid, to=self.peer, body="Not in it yet"), groups.GONE)
-        self.assertEqual(self.refused(self.a, "send", group=self.gid, to=self.me, body="To myself"), groups.GONE)
+        self.assertEqual(self.refused(self.a, "send", group=self.gid, to=[self.peer[:-1]], body="Nobody"), "设备数据无效")
         self.assertEqual(self.refused(self.a, "create", name="shed", folder=str(self.folders["other"]), permissions=""),
                          "已有同名的远程群组")
         self.refused(self.a, "create", name="Bad", folder=str(self.folders["other"] / "missing"), permissions="")
@@ -369,7 +407,7 @@ class RemoteGroupTests(DevicesFixture):
         self.say("Water the plants")
         launched = []
         with (patch.object(handoff, "available_targets", return_value=["claude", "claude-cli"]),
-              patch.object(handoff, "_launch_cli", side_effect=lambda argv, folder, script: launched.append((argv, folder))),
+              patch.object(handoff, "_launch_cli", side_effect=lambda argv, folder, script, env: launched.append((argv, folder))),
               patch.object(handoff.backends, "command_prefix", return_value=["claude"])):
             self.assertTrue(groups.run_due(self.config, self.b._store))
         (argv, folder), = launched
@@ -382,7 +420,7 @@ class RemoteGroupTests(DevicesFixture):
         for part in ("Water the plants", "Garden", "Desk", "remote-answer", message["id"],
                      str(note.with_suffix(".reply.md"))):
             self.assertIn(part, text)
-        self.assertEqual(message["receipt"]["state"], "started")
+        self.assertEqual(message["to"][0]["state"], "started")
 
         self.say("Nothing to open it with")
         with patch.object(handoff, "available_targets", return_value=["claude"]):
@@ -391,7 +429,7 @@ class RemoteGroupTests(DevicesFixture):
         self.say("Nowhere to work")
         with patch.object(handoff, "available_targets", return_value=["claude-cli"]):
             groups.run_due(self.config, self.b._store)
-        self.assertEqual([m["receipt"]["code"] for m in self.rows(self.b)], ["", "no_ai", "no_folder"])
+        self.assertEqual([m["to"][0]["code"] for m in self.rows(self.b)], ["", "no_ai", "no_folder"])
 
     def test_the_first_opening_is_offered_while_the_ai_may_still_ask(self):
         home, folder = self.folder / "claude", str(self.folders["other"])
@@ -425,40 +463,11 @@ class RemoteGroupTests(DevicesFixture):
         self.act(self.b, "state", group=self.gid, state="left")
         self.assertEqual(self.refused(self.b, "open", group=self.gid), groups.GONE)
 
-    # ---- Sessions already open in the group's folder
-
-    def hooked(self, folder="notebook", session=""):
-        """The computer b joins as with Claude Code installed; what it starts is in self.launched."""
-        self.launched = []
-        self.enterContext(patch.object(handoff, "available_targets", return_value=["claude", "claude-cli"]))
-        self.enterContext(patch.object(handoff.backends, "command_prefix", return_value=["claude"]))
-        self.enterContext(patch.object(handoff, "_launch_cli",
-                                       side_effect=lambda argv, folder, script: self.launched.append(argv)))
-        # The sessions are this process, which is older than the folder's bell: it would not be woken.
-        self.enterContext(patch.object(session_inbox, "bell_made", return_value=None))
-        self.choose(folder, session)
-
-    def choose(self, folder="notebook", session=""):
-        return self.act(self.b, "join", group=self.gid, folder=str(self.folders[folder]), permissions="acceptEdits",
-                        session=session)
-
-    def session(self, name, **options):
-        """A Claude Code session open in b's folder, as its hooks record it."""
-        session_inbox.register(self.b._store.data, self.folders["notebook"], name, title=name,
-                               **dict(dict(pid=os.getpid(), can_wake=True), **options))
-        return session_inbox.session_key(name)
-
-    def begin(self, later=0):
-        return groups.run_due(self.config, self.b._store, now=time.time() + later)
-
-    def taken(self, name):
-        return session_inbox.claim(self.b._store.data, self.folders["notebook"], name)
-
     def told(self):
         """What the sender sees of its messages."""
         self.sync(self.b)
         self.sync(self.a)
-        return [m.get("receipt", {}).get("state") for m in self.rows(self.a)]
+        return [one["state"] for m in self.rows(self.a) for one in m["to"]]
 
     def runs(self):
         return [run["state"] for run in self.b._store.read()["remote"]["runs"].values()]
@@ -478,7 +487,7 @@ class RemoteGroupTests(DevicesFixture):
         self.assertIn("直接照做，不用等确认", given["line"])
         self.assertIn("Water the plants", note.read_text("utf-8"))
         self.assertTrue(self.begin())
-        self.assertFalse(self.begin(groups.STUCK * 2))
+        self.assertFalse(self.begin(3600))
         self.assertEqual((self.told(), self.launched, self.runs()), (["taken"], [], ["taken"]))
 
     def test_the_session_chosen_for_the_group_while_it_is_open(self):
@@ -509,7 +518,7 @@ class RemoteGroupTests(DevicesFixture):
         self.assertFalse(self.begin(groups.UNHEARD - 40))   # nothing to say: it has not even heard
         self.assertTrue(self.begin(groups.UNHEARD + 5))
         self.assertEqual((len(self.launched), self.taken("Deaf"), self.runs()), (1, [], ["started"]))
-        self.assertFalse(self.begin(groups.STUCK * 2))
+        self.assertFalse(self.begin(3600))
         self.assertEqual((self.told(), len(self.launched)), (["started"], 1))
 
     def test_a_session_at_work_is_waited_for_and_the_sender_told(self):
@@ -520,23 +529,173 @@ class RemoteGroupTests(DevicesFixture):
 
         def wake():
             return session_inbox.wake(self.b._store.data, self.folders["notebook"], "Busy")
-        self.assertEqual(wake(), ["[Dot Bridge] 用户从自己的另一台电脑发来一条消息。"])
+        self.assertEqual(wake(), ["[Dot Bridge] 用户在远程群组里发来一条消息。"])
         self.assertFalse(self.begin(0))
         self.assertTrue(self.begin(groups.BUSY + 5))
         self.assertEqual(self.told(), ["queued"])
-        self.assertFalse(self.begin(groups.STUCK - 300))
+        self.assertFalse(self.begin(86400))
         self.assertEqual(len(self.taken("Busy")), 1)
         self.assertTrue(self.begin())
         self.assertEqual((self.told(), self.launched), (["taken"], []))   # in place of the first receipt
 
-        self.say("It asks somebody who is not there")
+        # The user need not wait for it: another session, or none at all.
+        for do, what in (("open", "started"), ("withdraw", "withdrawn")):
+            self.say(do)
+            self.begin()
+            wake()
+            self.begin(groups.BUSY + 5)
+            self.assertEqual(self.told()[-1], "queued")
+            message = self.rows(self.a)[-1]
+            self.act(self.a, "order", group=self.gid, message=message["id"], target=self.peer, do=do)
+            self.sync(self.a)
+            self.sync(self.b)
+            self.assertTrue(self.begin())
+            self.assertFalse(self.begin())
+            self.assertEqual((self.taken("Busy"), len(self.launched), self.told()[-1]), ([], 1, what))
+            self.assertEqual(self.rows(self.a)[-1]["to"][0]["order"], do)
+
+    def test_a_message_to_one_session_waits_for_that_very_session(self):
+        self.hooked()
+        self.session("Another", pid=os.getppid())
+        mine = self.session("Mine")
+        self.act(self.a, "send", group=self.gid, to=[f"{self.peer}/{mine}"], body="Only to you")
+        self.sync(self.a)
+        self.sync(self.b)
+        self.assertTrue(self.begin())
+        self.assertTrue(self.begin(groups.UNHEARD + 5))       # it did not hear: only told of, and still there
+        self.assertEqual((self.told(), self.launched, self.taken("Another")), (["queued"], [], []))
+        session_inbox.forget(self.b._store.data, "Mine")      # it closes, with the message untaken
+        self.assertTrue(self.begin())
+        self.assertFalse(self.begin(3600))
+        self.assertEqual((self.told(), self.launched), (["closed"], []))
+        self.assertEqual(self.group(self.a)["unread"], 1)
+        self.session("Mine")                                  # and is opened again, by itself
+        self.assertTrue(self.begin())
+        self.assertEqual(len(self.taken("Mine")), 1)
         self.begin()
-        wake()
-        self.begin(groups.BUSY + 5)
-        self.assertEqual(self.told(), ["taken", "queued"])
-        self.assertTrue(self.begin(groups.STUCK + 5))
-        self.assertEqual((self.taken("Busy"), len(self.launched)), ([], 1))
-        self.assertEqual(self.told(), ["taken", "started"])
+        self.assertEqual((self.told(), self.launched), (["taken"], []))
+
+        session_inbox.forget(self.b._store.data, "Mine")
+        self.act(self.a, "send", group=self.gid, to=[f"{self.peer}/{mine}"], body="Then somebody else")
+        self.sync(self.a)
+        self.sync(self.b)
+        self.begin()
+        self.assertEqual(self.told(), ["taken", "closed"])
+        self.act(self.a, "order", group=self.gid, message=self.rows(self.a)[-1]["id"], target=f"{self.peer}/{mine}",
+                 do="open")
+        self.assertEqual(self.group(self.a)["unread"], 0)
+        self.sync(self.a)
+        self.sync(self.b)
+        self.begin()
+        self.assertEqual((self.told(), len(self.launched)), (["taken", "started"], 1))
+
+    def test_a_message_to_several_and_a_note_to_all(self):
+        self.hooked()
+        first, second = self.session("First", pid=os.getppid()), self.session("Second")
+        here = str(self.folders["desk"])
+        self.act(self.a, "send", group=self.gid, body="Each your part",
+                 to=[self.me, f"{self.peer}/{first}", f"{self.peer}/{second}"])
+        self.act(self.a, "send", group=self.gid, to=[], body="For everyone to know")
+        self.sync(self.a)
+        self.sync(self.b)
+        self.assertTrue(self.run_due(self.a))                 # the computer it was written on is one like the others
+        self.assertEqual([(body, folder) for body, folder, _ in self.opened], [("Each your part", here)])
+        self.begin()
+        self.assertEqual([len(self.taken(name)) for name in ("First", "Second")], [1, 1])
+        self.assertTrue(self.begin())
+        self.assertFalse(self.begin())
+        self.assertEqual((self.told(), self.launched), (["started", "taken", "taken"], []))
+        self.assertEqual([m["to"] for m in self.rows(self.b)][1], [])
+        text = next(self.b._store.handoff_dir(self.b._store.read()["devices"]["repo"]["key"]).glob("*.md")).read_text("utf-8")
+        self.assertIn("一共发给了 3 处", text)
+
+    def test_one_taken_back_before_that_computer_is_on_is_never_begun(self):
+        self.say("Never mind", arrives=False)
+        self.act(self.a, "order", group=self.gid, message=self.rows(self.a)[0]["id"], target=self.peer, do="withdraw")
+        self.sync(self.a)
+        self.sync(self.b)
+        self.assertTrue(self.run_due(self.b))
+        self.assertFalse(self.run_due(self.b))
+        self.assertEqual((self.opened, self.told()), ([], ["withdrawn"]))
+
+    def ai(self, api, name, work, body="Work"):
+        """What a session of api's says: given (work), a list of targets, or the answer to a message."""
+        with patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": name}):
+            by = groups.this_session(api._store)
+            if isinstance(work, str):
+                return groups.answer(self.config, api._store, work, body)
+            return groups.send(self.config, api._store, self.gid, work, body, by=by)
+
+    def test_an_ai_session_gives_another_work_and_gets_the_result(self):
+        self.hooked()
+        here = session_inbox.session_key("Planner")
+        session_inbox.register(self.a._store.data, self.folders["desk"], "Planner", title="Plan the\ngarden",
+                               pid=os.getpid(), can_wake=True)
+        self.act(self.a, "join", group=self.gid, folder=str(self.folders["desk"]), permissions="", session="")
+        self.session("Worker")
+        self.ai(self.a, "Planner", [self.peer], "Water the plants")
+        self.sync(self.a)
+        self.sync(self.b)
+        self.begin()
+        given, = self.taken("Worker")
+        self.assertIn("另一处的 AI 会话给你派来一件活", given["line"])
+        text = Path(given["note"]).read_text("utf-8")
+        for part in ("不是用户亲口说的", "Plan the garden", "Water the plants", "remote-answer"):
+            self.assertIn(part, text)
+        self.ai(self.b, "Worker", self.rows(self.b)[0]["id"], "All watered")
+        self.begin()
+        self.sync(self.b)
+        self.sync(self.a)
+        # The result wakes the session that asked; it is no news to the user, and nothing new is opened with it.
+        self.assertEqual(self.group(self.a)["unread"], 0)
+        self.assertTrue(groups.run_due(self.config, self.a._store))
+        back, = session_inbox.claim(self.a._store.data, self.folders["desk"], "Planner")
+        text = Path(back["note"]).read_text("utf-8")
+        for part in ("Water the plants", "All watered", "Worker"):
+            self.assertIn(part, text)
+        self.assertNotIn("remote-answer", text)
+        work, result = self.rows(self.a)
+        self.assertEqual((work["by"], result["by"]["title"], result["to"][0]["id"]),
+                         (dict(id=here, title="Plan the garden"), "Worker", f"{self.me}/{here}"))
+        session_inbox.forget(self.a._store.data, "Planner")   # gone before the next result
+        self.ai(self.b, "Worker", work["id"], "And the hedge")
+        self.sync(self.b)
+        self.sync(self.a)
+        self.launched.clear()
+        groups.run_due(self.config, self.a._store)
+        self.assertFalse(groups.run_due(self.config, self.a._store))
+        self.assertEqual((self.launched, self.rows(self.a)[2]["to"][0]["state"]), ([], "closed"))
+        with self.assertRaisesRegex(ValueError, "没有这条消息"):
+            groups.order(self.a._store, self.gid, self.rows(self.a)[2]["id"], f"{self.me}/{here}", "open")
+
+    def test_ai_sessions_stop_giving_work_until_the_user_speaks(self):
+        self.enterContext(patch.object(groups, "AI_LIMIT", 3))
+        session_inbox.register(self.a._store.data, self.folders["desk"], "Planner")
+        here = session_inbox.session_key("Planner")
+        self.ai(self.a, "Planner", [self.peer, self.me])
+        self.ai(self.a, "Planner", [], "A note is no work")
+        with self.assertRaisesRegex(ValueError, "不能给自己派活"):
+            self.ai(self.a, "Planner", [f"{self.me}/{here}"])
+        self.sync(self.a)
+        self.sync(self.b)
+        self.ai(self.b, "", [self.me])                        # every computer counts all of them
+        self.assertTrue(self.group(self.b)["ai_stopped"])
+        with self.assertRaisesRegex(ValueError, groups.AI_STOP):
+            self.ai(self.b, "", [self.me])
+        self.ai(self.b, "", self.rows(self.b)[0]["id"], "Results still go back")
+        self.sync(self.b)
+        self.sync(self.a)
+        self.assertTrue(self.group(self.a)["ai_stopped"])
+        self.act(self.a, "order", group=self.gid, message="", target="", do="continue")
+        self.assertFalse(self.group(self.a)["ai_stopped"])
+        self.ai(self.a, "Planner", [self.peer] )
+        self.sync(self.a)
+        self.sync(self.b)
+        self.assertFalse(self.group(self.b)["ai_stopped"])
+        self.ai(self.b, "", [self.me, self.peer])
+        self.assertTrue(self.group(self.b)["ai_stopped"])
+        self.act(self.b, "send", group=self.gid, to=[], body="Go on")
+        self.assertFalse(self.group(self.b)["ai_stopped"])
 
     def test_what_no_session_has_taken_is_taken_back_on_pausing_and_leaving(self):
         self.hooked()
@@ -545,7 +704,7 @@ class RemoteGroupTests(DevicesFixture):
         self.begin()
         self.act(self.b, "state", group=self.gid, state="paused")
         self.assertEqual((self.taken("Open"), self.runs()), ([], ["again"]))
-        self.assertFalse(self.begin(groups.STUCK * 2))
+        self.assertFalse(self.begin(3600))
         self.choose()   # saving the settings does not resume it
         self.assertTrue(self.group(self.b)["paused"])
         self.assertFalse(self.begin())
@@ -620,7 +779,7 @@ class RemoteGroupTests(DevicesFixture):
         waiting, = Path(session_inbox.inbox_dir(self.b._store.data)).iterdir()
         waiting.unlink()
         self.assertTrue(self.begin())
-        self.assertFalse(self.begin(groups.STUCK * 2))
+        self.assertFalse(self.begin(3600))
         self.assertEqual((self.told(), self.launched), (["unsure"], []))
 
     def test_the_folders_hooks_come_with_the_group_and_go_with_it(self):
@@ -681,7 +840,7 @@ class RemoteGroupTests(DevicesFixture):
                 patch.object(devices, "sync", side_effect=OSError("offline")):
             code = main.entry(["remote-answer", sent["id"], "--file", str(file)], data=self.b._store.data,
                               config=self.config, store=self.b._store)
-        self.assertEqual((code, said.getvalue().strip()), (0, "结果已排队，联网后自动发回「Desk」，不用重发"))
+        self.assertEqual((code, said.getvalue().strip()), (0, "结果已排队，联网后自动发出，不用重发"))
         self.sync(self.b)
         self.sync(self.a)
         self.assertEqual([m["body"] for m in self.rows(self.a)], ["Hello", "Done"])
