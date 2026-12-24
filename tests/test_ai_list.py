@@ -60,16 +60,21 @@ def left_out(text, names):
     return [name for name in names if name not in text] if any(name in text for name in names) else []
 
 
+def lists_them(line, suffix):
+    """Whether a line of a page's messages or of a document (.md) names two of the AIs or more."""
+    if suffix == ".md":
+        return bool(re.search(r"Claude[^.。]{0,16}Codex", line))
+    return sum(name in line for name in labels()) >= 2
+
+
 def sentences():
     """{place: text} of the messages of the interface that name two of the AIs or more, and of the lines of the READMEs
     and of SPEC.md that name two side by side ("Claude, Codex", "the Claude desktop app, Codex"): they list them."""
-    known = labels()
     files = [*sorted((V2 / "i18n").glob("*.js")), *sorted((ROOT / "swall" / "catalog").glob("*.py")),
              *(ROOT / name for name in (*READMES, "SPEC.md"))]
     return {f"{path.relative_to(ROOT).as_posix()}:{number}": line for path in files
             for number, line in enumerate(path.read_text("utf-8").splitlines(), 1)
-            if (re.search(r"Claude[^.。]{0,16}Codex", line) if path.suffix == ".md"
-                else sum(name in line for name in known) >= 2)}
+            if lists_them(line, path.suffix)}
 
 
 def has_command(backend):
@@ -158,18 +163,25 @@ class SupportedListTests(unittest.TestCase):
                 patch.dict(handoff.CLI_LABELS, {backend: name + " CLI"}):   # made from NAMES when it is imported
             found = [line for line in missing() if line.endswith(f": {backend}")]
             self.assertEqual(found, [f"{place}: {backend}" for place in places() if place not in FIRST])
-        self.assertGreater(len(found), 60)
+        self.assertGreater(len(found), 50)
 
     def test_the_lists_and_the_sentences_are_found_where_they_are(self):
         # Without this, a pattern that finds nothing any more would leave its files out of the check.
         listed = {place.partition(":")[0] for place in places() if place.endswith("(a list of the ids)")}
         self.assertLessEqual(WITH_LISTS, listed)
         named = {place.partition(":")[0] for place in sentences()}
-        self.assertLessEqual({f"swall/web/v2/i18n/{name}.js" for name in ("folders", "rules", "transfer", "wizard")}
-                             | {"swall/catalog/devices.py", *READMES}, named)   # SPEC.md lists them nowhere now
+        self.assertLessEqual(set(READMES), named)   # the interface and SPEC.md list them nowhere now
         for name in READMES:   # the sentence about sessions that are running, with a word after "Claude"
             self.assertTrue(any(text.startswith("- **") for place, text in sentences().items()
                                 if place.startswith(name + ":")), name)
+
+    def test_no_message_of_the_interface_lists_the_ais(self):
+        # The windows name only the AIs that are installed. The one place that says which are supported (the setup
+        # wizard, when there is none) has them from tools.NAMES.
+        self.assertEqual({place: line for place, line in sentences().items() if place.startswith("swall/")}, {})
+        for line, listed in (('"hint": "Open this folder in Claude Code, Codex, or Antigravity",', True),
+                             ('"hint": "Open this folder in your AI tool",', False)):   # positive control
+            self.assertEqual([lists_them(line, suffix) for suffix in (".js", ".py")], [listed] * 2, line)
 
     def test_the_guide_for_an_ai_names_every_ai_or_none(self):
         # INSTALL-WITH-AI.md is pasted into whichever AI one has, and names none so far.

@@ -72,6 +72,9 @@ def shells():
     return found
 
 
+os.environ.pop("CLAUDE_CODE_ENTRYPOINT", None)   # the hooks run as in a session of the user's, also under claude -p
+
+
 def run_shell(argv, command, stdin=b""):
     env = {k: v for k, v in os.environ.items() if not k.startswith("MSYS")}   # as Claude Code starts it
     return subprocess.run(argv + [command], input=stdin, capture_output=True, env=env, timeout=120)

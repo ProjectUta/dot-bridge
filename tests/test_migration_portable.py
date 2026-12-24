@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
-from swall import credstore, ghauth, hooks, migration_portable as migration, registration, startup, updates  # noqa: F401 (hooks: loaded before sys.modules is patched)
+from swall import credstore, ghauth, hooks, migration_portable as migration, registration, runtime, startup, updates  # noqa: F401 (hooks: loaded before sys.modules is patched)
 from swall import remove_portable as replace
 
 # A group with a working folder, as config.json has it (the hooks step finds its group by github).
@@ -17,6 +17,7 @@ GROUP = dict(path="swall/project", github="example/group", me="Alice")
 @unittest.skipUnless(sys.platform == "win32", "Windows migration")
 class UpgradeTests(unittest.TestCase):
     def setUp(self):
+        runtime.host()   # what it finds is kept: not first asked while a test has ctypes.windll replaced
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.root = self.home / "Example Install"
         self.enterContext(patch.dict(migration.os.environ, {key: str(self.home) for key in

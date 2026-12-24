@@ -171,9 +171,12 @@ class Delivery(unittest.TestCase):
         for path in (codex, self.gemini):
             self.assertFalse(path.parent.exists())
         shown = api.client_preferences()["global_instructions_preview"]
-        self.assertEqual(shown["missing"], ["Claude Code", "Codex CLI", "Antigravity"])
+        self.assertEqual(shown["files"], [])
         self.assertTrue(api.client_set_preferences({"global_instructions": True, "global_confirm": shown["confirm"]})["ok"])
-        self.assertIn("not installed", api.client_preferences()["project_instructions_status"])
+        prefs = api.client_preferences()
+        said = prefs["project_instructions_status"] + json.dumps(prefs["global_instructions_preview"])
+        for tool in ("Claude Code", "Codex CLI", "Antigravity"):   # none is installed: none is named
+            self.assertNotIn(tool, said)
         for path in (codex, self.gemini):
             path.parent.mkdir()
         # Installed after the user turned it on: written from the next start or change on.
@@ -324,7 +327,7 @@ class Delivery(unittest.TestCase):
         self.assertEqual(target.read_bytes(), b"tracked")
         self.assertEqual(exclude.read_bytes(), original)
         status = devices.status(self.store)["project_instructions_status"]
-        for label in ("Codex", "Antigravity", "CLAUDE.local.md", "Git tracks CLAUDE.local.md in " + str(self.root)):
+        for label in ("CLAUDE.local.md", "Git tracks CLAUDE.local.md in " + str(self.root)):
             self.assertIn(label, status)
 
     def test_browser_stage_validation_and_removal(self):

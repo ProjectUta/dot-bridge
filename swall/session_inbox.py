@@ -393,6 +393,14 @@ def _bell_watched(data, folder):
             and place(bell_path(data, folder)) in {place(path) for path in watched})
 
 
+def any_recorded(data):
+    """Whether a Claude Code session was ever recorded here (and not forgotten since)."""
+    try:
+        return any(map(SESSION_FILE.fullmatch, os.listdir(sessions_dir(data))))
+    except OSError:
+        return False
+
+
 def forget(data, session_id):
     try:
         os.unlink(_row(data, session_id))
@@ -528,6 +536,8 @@ def run(args, data, stdin=None, stdout=None, stderr=None):
         stream = sys.stdin if stdin is None else stdin
         if command not in HOOKS or folder is None or stream is None or stream.isatty():
             return 0   # never wait for someone typing: Claude Code pipes the input and closes it
+        if os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk-"):
+            return 0   # claude -p, or a program with the Agent SDK: nobody reads what it says, so no letter goes there
         raw = stream.buffer.read(INPUT_MAX + 1) if hasattr(stream, "buffer") else stream.read().encode("utf-8")
         event = _event(raw)
         session_id = _session_id(event)

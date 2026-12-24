@@ -770,7 +770,8 @@ run(async () => {
   running = true;
   await openFromMenu(page, "G", "工作目录…");
   assert.deepEqual(row(), [true, true, false]);
-  assert.equal(tick().closest("label").textContent.trim(), "在这个文件夹的会话里带进交接单");
+  assert.equal(tick().closest("label").querySelector(".setting-label").textContent, "在这个文件夹的会话里带进交接单");
+  assert.ok(!shown("workdir-running-desc"));       // what it writes is told only where it is offered to be turned on
   // Off: the folder linked again with them taken out, the reminder left as it is.
   answer = {ok: true, group: "o/g", workdir: "/work/g", session_hooks: true, running_hooks: false};
   tick().checked = false;

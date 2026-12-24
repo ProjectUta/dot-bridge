@@ -434,6 +434,18 @@ class Git:
         return list(self._raw_changes("log", "--format=commit%x00%H", "--no-show-signature", "--no-notes", "--root",
                                       "--ignore-missing", "--no-walk", *commits, paths=(path,)))
 
+    def versions(self, sha, path, *, count):
+        """What the last count commits that changed path did to it, newest first, along the first parents from sha (a
+        merge counts as one commit, against its first parent), as _raw_changes gives it."""
+        return list(self._raw_changes("log", "--format=commit%x00%H", "--no-show-signature", "--no-notes", "--root",
+                                      "--first-parent", "--diff-merges=first-parent", f"--max-count={count}", sha,
+                                      paths=(path,)))
+
+    def holding(self, commit, tip):
+        """The commits in the history of tip that have commit in theirs, itself included."""
+        out = self.run("rev-list", "--ancestry-path", f"{commit}..{tip}", "--").stdout.decode("ascii")
+        return {commit, *out.split()}
+
     def merge_parents(self, old, pinned):
         """区间内每个合并提交的父提交数。"""
         out = self.run("rev-list", "--merges", "--parents", f"{old}..{pinned}", "--").stdout.decode("ascii")

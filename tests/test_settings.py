@@ -86,8 +86,8 @@ class SchemaTests(unittest.TestCase):
         self.assertIs(value({"drawer_on_top": "no"}, "drawer_on_top"), True)     # only false is off
         self.assertIs(value({"drawer_on_top": False}, "drawer_on_top"), False)
         self.assertIs(value({"project_instructions": 1}, "project_instructions"), True)     # only false is off
-        self.assertIs(value({"drawer_auto_hide": 0}, "drawer_auto_hide"), True)  # likewise
-        self.assertIs(value({"drawer_auto_hide": False}, "drawer_auto_hide"), False)
+        self.assertIs(value({"drawer_pinned": 1}, "drawer_pinned"), False)       # only true is on
+        self.assertIs(value({"drawer_pinned": True}, "drawer_pinned"), True)
         self.assertEqual(value({"reminder_mode": "loud"}, "reminder_mode"), "normal")
         self.assertIsNone(value({"close_action": "minimize"}, "close_action"))
         self.assertIsNone(value({"handoff_target": ""}, "handoff_target"))
@@ -142,12 +142,12 @@ class SchemaTests(unittest.TestCase):
         keys = written_keys(code_sources())
         self.assertGreater(len(keys), 15)   # the pattern still finds the writers
         self.assertEqual({key: files for key, files in keys.items() if key not in SCHEMA}, {})
-        # client_set_preferences writes the keys it accepts.
+        # client_set_preferences writes the keys it accepts (auto_handoff_paused goes to config.json: autohandoff.pause).
         from swall import clientapi
         import inspect
         accepted = set(re.findall(r'"([a-z_]+)"', re.search(r"values\.keys\(\) - \{([^}]*)\}",
                                                            inspect.getsource(clientapi.ClientApi)).group(1)))
-        self.assertEqual(accepted - {"global_confirm"} - set(SCHEMA), set())
+        self.assertEqual(accepted - set(SCHEMA), {"global_confirm", "auto_handoff_paused"})
 
     def test_positive_control_a_key_written_outside_the_schema_is_found(self):
         source = ('backends.update_setting(self._store.data, "secret_mode", True)\n'

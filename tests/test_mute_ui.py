@@ -75,9 +75,10 @@ run(async () => {
   assert.equal(document.querySelectorAll("#group-nav-list .pill-unread").length, 1);
   let items = await menu(page);
   const labels = items.map(el => el.querySelector(".group-menu-text").textContent);
-  // After "Invite members", before "Leave group"; the reminder modes can be chosen.
-  assert.equal(labels.indexOf("静音此群…"), labels.indexOf("邀请成员") + 1);
-  assert.equal(labels.indexOf("退出群"), labels.indexOf("静音此群…") + 1);
+  // After "Invite members", with "Hand to AI automatically" next to it, before "Leave group"; the reminder modes can be
+  // chosen.
+  const at = labels.indexOf("邀请成员");
+  assert.deepEqual(labels.slice(at, at + 4), ["邀请成员", "静音此群…", "自动交给 AI…", "退出群"]);
   assert.equal(document.querySelector("#group-context-menu .group-menu-section").textContent, "提醒模式");
   assert.ok(items.filter(el => el.getAttribute("role") === "menuitemradio").every(el => !el.disabled));
   await click(page, items[labels.indexOf("静音此群…")]);

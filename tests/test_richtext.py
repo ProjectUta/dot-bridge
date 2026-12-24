@@ -30,6 +30,21 @@ class RichTextTests(unittest.TestCase):
         ])
         self.assertEqual(parse("**`code`**")[0]["inlines"], [span("code", bold=True, code=True)])
 
+    def test_a_list_inside_another_keeps_its_place_and_the_numbers_go_on(self):
+        source = "1. 甲\n\n   - a\n   - b\n     1) 深\n\n2. 乙\n\t* c\n3. 丙\n\n段\n\n  - 单独\n    - 套着\n段\n    - 不是"
+        shape = [(b["type"], b.get("level", 0), b.get("start", 1), ["".join(s["text"] for s in item) for item in b.get("items", [])])
+                 for b in parse(source)]
+        self.assertEqual(shape, [
+            ("list", 0, 1, ["甲"]), ("list", 1, 1, ["a", "b"]), ("list", 2, 1, ["深"]),
+            ("list", 0, 2, ["乙"]), ("list", 1, 1, ["c"]), ("list", 0, 3, ["丙"]), ("paragraph", 0, 1, []),
+            ("list", 0, 1, ["单独"]), ("list", 1, 1, ["套着"]), ("paragraph", 0, 1, [])])
+        self.assertEqual(drawn_text(source), "1. 甲\n\n  - a\n  - b\n\n    1. 深\n\n2. 乙\n\n  - c\n\n3. 丙\n\n段\n\n"
+                                             "- 单独\n\n  - 套着\n\n段\n    - 不是")
+        deep = parse("\n".join("  " * n + "- x" for n in range(6)))
+        self.assertEqual([b.get("level", 0) for b in deep], [0, 1, 2, 3, 3, 3])
+        # Four columns in and not inside a list: as written.
+        self.assertEqual([b["type"] for b in parse("    - 代码")], ["paragraph"])
+
     def test_code_fence_preserves_source_and_unknown_syntax_stays_text(self):
         self.assertEqual(parse("```py\n**literal**\n\n<script>\n```\n\n![image](url)"), [
             {"type": "code", "text": "**literal**\n\n<script>"},
@@ -43,7 +58,7 @@ class RichTextTests(unittest.TestCase):
     def test_drawn_text_is_the_text_of_the_blocks(self):
         source = ("# 标题\n段一 **粗** `码` [链接](https://example.org)\n\n- 甲\n- 乙\n7. 丙\n\n> 引\n> 用\n---\n"
                   "```NOT-DRAWN info\n代码\n```\n~~~ ALSO-NOT-DRAWN\n波浪\n~~~")
-        self.assertEqual(drawn_text(source), "标题\n\n段一 粗 码 链接 (https://example.org)\n\n- 甲\n- 乙\n\n1. 丙\n\n"
+        self.assertEqual(drawn_text(source), "标题\n\n段一 粗 码 链接 (https://example.org)\n\n- 甲\n- 乙\n\n7. 丙\n\n"
                                              "> 引\n> 用\n\n---\n\n代码\n\n波浪")
         self.assertEqual(drawn_text(" \n"), "")
 

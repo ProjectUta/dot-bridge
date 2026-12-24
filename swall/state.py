@@ -42,7 +42,7 @@ GROUP_STATE_FIELDS = (
 # Tables by Store.key(group key, ...): one entry for each letter, mention or status file.
 GROUP_ITEM_FIELDS = (
     "handled", "handed_off_at", "handoff_backends", "handoffs", "plans", "mentions", "mention_retries", "seen",
-    "shown", "own_status_commits", "handled_at", "local_unread", "known")
+    "shown", "own_status_commits", "handled_at", "local_unread", "known", "auto_handoffs")
 # Tables by repository (owner/name, casefolded), for every group in it: kept while one of them is.
 REPO_STATE_FIELDS = ("repo_info",)
 
@@ -345,13 +345,20 @@ def handed(record):
     return isinstance(record, dict) and record.get("outcome") not in (None, "failed", "unclaimed")
 
 
-def handed_keys(state):
-    """Letters handed off to where they went (handed). They stay waiting and counted until they are marked as read,
-    but make neither the tray blink nor the window come up again, not after a day either: one notice a day after
-    says they are still not marked as read (handoff.remind). Another version of the letter is another key."""
+def by_user(record):
+    """Whether the user made this handoff (origin "clicked", or none: before there was another), not swall.autohandoff:
+    of a letter that went on its own the user knows nothing yet."""
+    return isinstance(record, dict) and record.get("origin") != "auto"
+
+
+def handed_keys(state, *, auto=False):
+    """Letters the user handed off to where they went (handed). They stay waiting and counted until they are marked as
+    read, but make neither the tray blink nor the window come up again, not after a day either: one notice a day after
+    says they are still not marked as read (handoff.remind). Another version of the letter is another key. auto: those
+    that went on their own (by_user) as well; without it they are letters waiting like any other."""
     records = state.get("handoffs", {})
     return {key for key, rows in (records.items() if isinstance(records, dict) else ())
-            if isinstance(rows, list) and any(handed(r) for r in rows)}
+            if isinstance(rows, list) and any(handed(r) and (auto or by_user(r)) for r in rows)}
 
 
 def queued_reads(state):
@@ -913,7 +920,7 @@ class Store:
             if not different_blob and not keep_handoff:
                 state["handed_off_at"].pop(key, None)
                 state.get("handoff_backends", {}).pop(key, None)
-            if status == "read_elsewhere" and not keep_handoff and key not in handed_keys(state):
+            if status == "read_elsewhere" and not keep_handoff and key not in handed_keys(state, auto=True):
                 self.drop_handoff(item, state=state)   # one an AI may be working from stays (handoff.sweep)
             if delivery:
                 self.record_delivery(state, *delivery)

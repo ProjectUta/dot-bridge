@@ -17,7 +17,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import install_snapshot as installer
-from swall import handoff, health, hooks, session_inbox, webui
+from swall import backends, handoff, health, hooks, session_inbox, tools, webui
 from swall.state import read_json, write_json
 from tests import test_session_inbox as base
 from tests.test_groupadmin import KEY
@@ -189,6 +189,18 @@ class RecordTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertIsNone(self.start("startup", pid=value)["pid"])
 
+    def test_where_nobody_reads_nothing_is_recorded_or_taken_in(self):
+        """claude -p and the Agent SDK run the folder's hooks too; those the user looks at name other ways in."""
+        for how, there in (("sdk-cli", False), ("sdk-py", False), ("cli", True), ("claude-vscode", True), ("", True)):
+            with self.subTest(how=how), patch.dict(os.environ, CLAUDE_CODE_ENTRYPOINT=how):
+                session_inbox.deliver(self.data, self.work, SAID)   # for whoever speaks next
+                self.assertEqual(run(self.data, self.work, "session-start", "seen", source="startup")[0], 0)
+                said = run(self.data, self.work, "handoff-inbox", "seen")
+                self.assertEqual((said, session_inbox.any_recorded(self.data)),
+                                 ((0, SAID + "\n" if there else "", ""), there))
+                session_inbox.claim(self.data, self.work, "another")
+                session_inbox.forget(self.data, "seen")
+
     def test_a_turn_it_was_woken_for_is_not_the_user_speaking(self):
         self.start("startup")
         path = Path(session_inbox.sessions_dir(self.data)) / (key("one") + ".json")
@@ -352,10 +364,25 @@ class FolderTests(HookFixture):
         now = read_json(self.path)
         for how in (self.start, lambda: hooks.sync(self.root, read_json(self.config))):
             older = read_json(self.path)
-            del older["hooks"]["FileChanged"]   # as a version before the bell wrote them
+            del older["hooks"]["FileChanged"], older["hooks"]["PermissionRequest"]   # as an earlier version wrote them
             write_json(self.path, older)
             how()
             self.assertEqual(read_json(self.path), now)
+        # A Claude Code that does not know such an event would ignore the whole file, the user's permission rules with it.
+        self.addCleanup(installer.knows_file_changed.cache_clear)
+        for version, there in (("2.1.82", False), ("2.1.83", True), (None, True)):
+            with self.subTest(version=version), patch.object(tools, "version_of", return_value=version), \
+                    patch.object(backends, "command_prefix", return_value=["claude"]):
+                installer.knows_file_changed.cache_clear()
+                write_json(self.path, older)
+                self.start()
+                self.assertEqual(read_json(self.path), now if there else older)
+                self.assertTrue(hooks.current(self.root, self.wd))   # nothing is written again at each start
+                self.assertTrue(hooks.takes_handoffs(self.root, self.wd))
+                if there:   # there already, it stays, and nobody asks
+                    installer.knows_file_changed.cache_clear()
+                    with patch.object(tools, "version_of", side_effect=AssertionError):
+                        self.start()
         # Not ticked: neither starting nor upgrading adds it.
         self.link(None, False)
         self.start()

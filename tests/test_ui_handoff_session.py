@@ -82,7 +82,7 @@ run(async () => {
 
     def test_groups_that_went_different_ways_are_all_told(self):
         self.node(r"""
-const row = (outcome, s) => ({group: "o/g", filename: "2.md", outcome, session: s || null});
+const row = (outcome, s, wakes) => ({group: "o/g", filename: "2.md", outcome, session: s || null, can_wake: wakes});
 const say = results => window.DotBridgeHandoff.outcomeText({ok: true, target: {label: "Claude Code CLI"}, results});
 const a = {short: "a", title: "One"}, b = {short: "b", title: "Two"};
 run(async () => {
@@ -93,6 +93,9 @@ run(async () => {
                    ["Sent to the session “One”", "Sent to 2 sessions",
                     "Sent to the session “One”; the rest: Started Claude Code CLI in a new terminal",
                     "Started Claude Code CLI in a new terminal"]);
+  // One that cannot be woken has not seen it: said as on the letter's own line.
+  assert.deepEqual([say([row("queued_for_session", a, false)]), say([row("queued_for_session", a, true)])],
+                   [DotBridgeI18n.T("handoff.record_speak", {title: "One"}), "Sent to the session “One”"]);
 });
 """)
 

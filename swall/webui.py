@@ -44,8 +44,7 @@ from .state import FileLock, LockBusy, _mutex, _plain_directory, queued_reads, r
 _METHODS = ("get_state", "select", "send", "mark_read", "mark_read_many", "handoff_preview", "handoff_confirm",
             "handoff_sessions", "client_open_handoff_note", "client_set_device_handoff_folder", "ignore", "open_letter",
             "ack", "close", "get_change", "get_settings", "set_backend", "set_language",
-            "client_window_drag", "client_window_moved", "client_drawer_on_top", "set_drawer_on_top",
-            "client_drawer_auto_hide", "set_drawer_auto_hide",
+            "client_window_drag", "client_window_moved", "client_drawer_pinned", "set_drawer_pinned",
             "client_drawer_minimize", "client_drawer_close", "client_chat_minimize", "client_drawer_hold") + CLIENT_METHODS
 _ICON = Path(__file__).with_name("web") / "app.ico"
 _ICON_DARK = _ICON.with_name("app-dark.ico")  # 深色任务栏用：描边换成浅色，不然看着小一圈
@@ -203,6 +202,15 @@ def _write(method, *, persist=False, windows=False):
                 self._outbox_wake.set()
         return result
     return _with_result_code(operation)
+
+
+def _one_at_a_time(method):
+    """While letters are handed off here, none goes on its own (handoff.sending)."""
+    @wraps(method)
+    def operation(self, *args, **kwargs):
+        with handoff.sending(self._store):
+            return method(self, *args, **kwargs)
+    return operation
 
 
 def _windows_only(method):
@@ -420,6 +428,8 @@ class Api(ClientApi):
     client_leave_group_preview = _read(ClientApi.client_leave_group_preview)
     client_leave_group_confirm = _write(ClientApi.client_leave_group_confirm)
     set_group_label = _write(ClientApi.set_group_label)
+    client_auto_handoff = _read(ClientApi.client_auto_handoff)
+    client_set_auto_handoff = _write(ClientApi.client_set_auto_handoff)
     client_link_workdir = _write(ClientApi.client_link_workdir)
     client_unlink_workdir = _write(ClientApi.client_unlink_workdir)
     client_workdir_candidates = _read(ClientApi.client_workdir_candidates)
@@ -468,8 +478,8 @@ class Api(ClientApi):
         self._drawer_dock = None  # bounds of the display it is docked to; None while it floats
         self._drawer_side = "right"   # the edge of that display it is docked to (the last one while it floats)
         self._drawer_inner = None  # docked, but floating on this display while its side is not an outer edge
-        self._drawer_auto_hide = prefs.default("drawer_auto_hide")   # docked, it tucks itself away at that edge
-        self._dock = DockState(lambda: self._drawer_dock is not None and self._drawer_auto_hide)   # out, or tucked away
+        self._drawer_pinned = prefs.default("drawer_pinned")   # the pin in its top bar: it stays out, and above other windows
+        self._dock = DockState(lambda: self._drawer_dock is not None and not self._drawer_pinned)   # out, or tucked away
         self._dock_native = None  # where the pointer is, the tab at the edge (win_dock, mac_dock), once windows exist
         self._dock_wake = Event()
         self._drawer_quiet = False  # the sidebar's next show leaves the keyboard where it is (the pointer brought it)
@@ -962,6 +972,7 @@ class Api(ClientApi):
         return {"ok": False, "code": code, "error": t("handoff_failed_" + code, self._lang())}
 
     @_persist
+    @_one_at_a_time
     def handoff_confirm(self, token, target, mode=None, session=None, repo=None):
         """Hand off what handoff_preview showed to the target the user chose. Each letter gets a record in
         handoffs[key], a failed attempt too. A waiting letter an AI was opened with (handoff.OPENED) is then marked as
@@ -1058,7 +1069,8 @@ class Api(ClientApi):
                                             token=tokens.get(entry["key"]),
                                             **({} if running is None else dict(running, mode=went)))
                 records.append((entry["key"], record))
-                row = dict(entry["ref"], outcome=outcome["outcome"], read=False, mode=went, session=record.get("to"))
+                row = dict(entry["ref"], outcome=outcome["outcome"], read=False, mode=went, session=record.get("to"),
+                           can_wake=record.get("can_wake"))
                 row.update((k, outcome[k]) for k in ("code", "error") if outcome.get(k))
                 results.append(row)
                 if (entry["source"] == "pending" or entry.get("again")) and outcome["outcome"] in handoff.OPENED:
@@ -1194,8 +1206,8 @@ class Api(ClientApi):
     @_windows_only
     def toggle_drawer(self, force=None):
         """ClientApi.toggle_drawer. A sidebar tucked away at its edge is open all the same: showing it, or a
-        toggle, brings it out; false closes it. A toggle tucks a docked one that is out away (with auto-hide off it
-        closes it), as the tray and the shortcut do (the page's shortcut toggles)."""
+        toggle, brings it out; false closes it. A toggle tucks a docked one that is out away (a pinned one it
+        closes), as the tray and the shortcut do (the page's shortcut toggles)."""
         if force is not None and type(force) is not bool:
             raise ValueError(t("arg_invalid", self._lang()))
         self._drawer_quiet = False
@@ -1248,32 +1260,18 @@ class Api(ClientApi):
         return {"ok": True}
 
     @_read
-    def client_drawer_on_top(self):
-        """Whether the sidebar stays above other windows (the pin in its top bar; on by default)."""
-        return {"ok": True, "on_top": _drawer_on_top(self._settings())}
+    def client_drawer_pinned(self):
+        """Whether the sidebar is pinned (the pin in its top bar): it stays out, and above other windows."""
+        return {"ok": True, "pinned": self._drawer_pinned}
 
     @_read
-    def set_drawer_on_top(self, on_top):
+    def set_drawer_pinned(self, pinned):
         """Pin or unpin the sidebar: kept for the next start and applied to the open window in place."""
-        if type(on_top) is not bool:
+        if type(pinned) is not bool:
             raise ValueError(t("arg_invalid", self._lang()))
-        backends.update_setting(self._store.data, "drawer_on_top", on_top)
-        _apply_on_top(self, on_top)
-        return {"ok": True, "on_top": on_top}
-
-    @_read
-    def client_drawer_auto_hide(self):
-        """Whether a docked sidebar tucks itself away at its edge (the switch under Personalization; on by default)."""
-        return {"ok": True, "auto_hide": self._drawer_auto_hide}
-
-    @_read
-    def set_drawer_auto_hide(self, auto_hide):
-        """Turn that on or off: kept for the next start and applied to the open sidebar at once."""
-        if type(auto_hide) is not bool:
-            raise ValueError(t("arg_invalid", self._lang()))
-        backends.update_setting(self._store.data, "drawer_auto_hide", auto_hide)
-        _apply_auto_hide(self, auto_hide)
-        return {"ok": True, "auto_hide": auto_hide}
+        backends.update_setting(self._store.data, "drawer_pinned", pinned)
+        _apply_pin(self, pinned)
+        return {"ok": True, "pinned": pinned}
 
     @_read
     def client_choose_workdir(self, start=None):
@@ -1676,13 +1674,16 @@ def _fit_drawer(api, window, monitors):
 def _docked_place(api, monitors):
     """Where the sidebar docked at api._drawer_dock goes on these displays (placement.docked_on). If its side is
     not an outer edge any more (a display beside it), it floats there and docks again once the side is outer
-    (api._drawer_inner). A display that comes back gets its docked sidebar back (find)."""
-    kept = api._drawer_dock or api._drawer_inner
+    (api._drawer_inner). A display that comes back gets its docked sidebar back (find). An unpinned one changes its
+    level with that (_drawer_on_top)."""
+    kept, was = api._drawer_dock or api._drawer_inner, _drawer_on_top(api)
     rect, dock, api._drawer_side = placement.docked_on(kept, api._drawer_side, monitors)
     if dock is None:
         api._drawer_dock, api._drawer_inner = None, kept
     else:
         api._drawer_dock, api._drawer_inner = kept or dock, None
+    if _drawer_on_top(api) != was:
+        _apply_on_top(api)
     return rect
 
 
@@ -1692,7 +1693,7 @@ def _animating(card):
 
 def _docked_side(api):
     """The side the sidebar is docked to, for its animator: it slides past that edge, whether or not it tucks itself
-    away there (_drawer_auto_hide). False while it floats."""
+    away there (_drawer_pinned). False while it floats."""
     return api._drawer_side if api._drawer_dock is not None else False
 
 
@@ -1707,9 +1708,9 @@ def _drawer_dropped(api, rect, place, monitors):
     """The user released the sidebar at rect: at the outer left or right edge of its display's work area
     it docks there, anywhere else it floats where it was left (and is never tucked away). Kept for the
     next start, with the side it is or was docked to last (drawer_side: where a floating one docks when its
-    place is lost). Auto-hide is the switch's alone (set_drawer_auto_hide): no drag changes it."""
+    place is lost). The pin is the user's alone (set_drawer_pinned): no drag changes it."""
     snapped = placement.snap(rect, monitors)
-    side = api._drawer_side
+    side, was = api._drawer_side, _drawer_on_top(api)
     if snapped is None:
         target, dock = placement.floating(rect, monitors), None
     else:
@@ -1720,6 +1721,8 @@ def _drawer_dropped(api, rect, place, monitors):
     api._drawer_rect, api._drawer_dock, api._drawer_side, api._drawer_inner = target, dock, side, None
     _save_window(api._store.data, drawer_bounds=target,
                  drawer_docked={"monitor": dock, "side": side} if dock else False, drawer_side=side)
+    if _drawer_on_top(api) != was:
+        _apply_on_top(api)
     api._dock_wake.set()
 
 
@@ -1816,7 +1819,7 @@ def _dock_step(api, now):
             api._drawer_quiet = False   # only for the show that brought it out
         return _DOCK_STEP
     if dock.phase == "shown" and not dock.docked():
-        return _DOCK_IDLE         # floating, or auto-hide is off: never tucked away
+        return _DOCK_IDLE         # floating or pinned: never tucked away
     seen = native.sample()   # (inside, pressed, on_tab), or None: nothing seen this time
     if seen is None:
         dock.unseen()
@@ -1876,12 +1879,13 @@ def _untuck(api, started_ms=None):
     return True
 
 
-def _apply_auto_hide(api, on):
-    """Auto-hide has been switched. Off: a sidebar tucked away at its edge comes out, without the keyboard, and
-    stays. On: a docked one tucks itself away again once the pointer has been on it and left."""
-    if on != api._drawer_auto_hide:
-        api._drawer_auto_hide = on
-        if not on:
+def _apply_pin(api, pinned):
+    """The pin has been switched. On: a sidebar tucked away at its edge comes out, without the keyboard, and stays.
+    Off: a docked one tucks itself away again once the pointer has been on it and left."""
+    if pinned != api._drawer_pinned:
+        api._drawer_pinned = pinned
+        _apply_on_top(api)
+        if pinned:
             if api._dock.undocked():
                 _reveal_tucked(api, quiet=True)
         elif api._drawer_open:
@@ -2012,17 +2016,27 @@ def _minimize_card(window, card):
         card.motion.miniaturize()
 
 
-def _drawer_on_top(settings):
-    return prefs.value(settings, "drawer_on_top")
+def _saved_pin(settings):
+    """The pin as it was left. Never saved: before it kept the sidebar out it kept it above other windows. One that
+    floats stays pinned if it was; a docked one is not, and tucks itself away."""
+    if prefs.saved(settings, "drawer_pinned"):
+        return prefs.value(settings, "drawer_pinned")
+    return prefs.value(settings, "drawer_docked") is False and prefs.value(settings, "drawer_on_top")
 
 
-def _apply_on_top(api, on_top):
+def _drawer_on_top(api):
+    """Whether the sidebar stays above other windows: pinned, or docked. What slides out where the pointer rests on
+    the tab must be seen, and an unpinned one goes away by itself."""
+    return api._drawer_pinned or api._drawer_dock is not None
+
+
+def _apply_on_top(api):
     """Change the open sidebar's level without recreating it. WinForms sets TopMost (SetWindowPos with
     HWND_TOPMOST or HWND_NOTOPMOST) on its UI thread. On macOS the card worker asks the animator, which
     knows whether an open has lowered the window for a moment and must put back the new level later."""
-    window, card = api._window, api._drawer_card
+    window, card, on_top = api._window, api._drawer_card, _drawer_on_top(api)
     if window is None or window.native is None:
-        return  # Not created yet: the window starts with the saved value.
+        return  # Not created yet: the window starts at its level.
     if sys.platform == "win32":
         from System import Action
         form = window.native
@@ -2934,7 +2948,7 @@ def _toggle_requested(api, started_ms, *, hotkey=False, in_sight=None):
     elif api._drawer_open and in_sight is False:
         return {"ok": True}   # clicked again before it has come into sight: it is on its way
     if api._drawer_open and api._dock_native is not None and api._dock.tuck():
-        _tuck(api, started_ms)   # docked, auto-hide on: tucked away at its edge, not in the tray; the chat card stays
+        _tuck(api, started_ms)   # docked, not pinned: tucked away at its edge, not in the tray; the chat card stays
         return {"ok": True}
     with api._window_lock:
         api._drawer_raised = None
@@ -2978,7 +2992,9 @@ def _start_shell(webview, api, token, gui, scan_focus):
     monitors = _monitors(webview)
     settings = api._settings()
     api._drawer_rect, api._drawer_dock, api._drawer_side = placement.sidebar(settings, monitors)
-    api._drawer_auto_hide = prefs.value(settings, "drawer_auto_hide")
+    api._drawer_pinned = _saved_pin(settings)
+    if not prefs.saved(settings, "drawer_pinned"):
+        _save_window(api._store.data, drawer_pinned=api._drawer_pinned)   # a later drag must not change the answer
     kept = settings.get("drawer_docked")
     if api._drawer_dock is None and kept is not False:   # docked, but a display is beside its side now
         api._drawer_inner = list(placement.find(kept.get("monitor") if isinstance(kept, dict) else None, monitors)[0])
@@ -2994,7 +3010,7 @@ def _start_shell(webview, api, token, gui, scan_focus):
         name = "chat" if chat else "drawer"
         options = dict(width=width, height=height, x=x, y=y, hidden=True,
                        min_size=_CHAT_MIN_SIZE if chat else (1, 1),
-                       resizable=chat, on_top=not chat and _drawer_on_top(settings), frameless=True, easy_drag=False,
+                       resizable=chat, on_top=not chat and _drawer_on_top(api), frameless=True, easy_drag=False,
                        transparent=vibrant, background_color=color,
                        vibrancy=vibrant, shadow=sys.platform != "win32", js_api=_NoBridgeAttributes())
         if sys.platform == "darwin" and webview.screens:

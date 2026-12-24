@@ -500,7 +500,7 @@ class ClientApiTests(unittest.TestCase):
             with patch("swall.backends.update_settings", side_effect=error):   # a write call
                 self.assertEqual(self.api.set_language("ja"), {"ok": False, "error": message, "code": "roster_missing"})
             with patch("swall.backends.update_setting", side_effect=error):   # a read call
-                self.assertEqual(self.api.set_drawer_on_top(True),
+                self.assertEqual(self.api.set_drawer_pinned(True),
                                  {"ok": False, "error": message, "code": "roster_missing"})
         other = ValueError(original)
         other.ui_code = 7   # only a string is a client code
@@ -508,7 +508,7 @@ class ClientApiTests(unittest.TestCase):
             with patch("swall.backends.update_settings", side_effect=plain):
                 self.assertEqual(self.api.set_language("ja"), {"ok": False, "error": message})
             with patch("swall.backends.update_setting", side_effect=plain):
-                self.assertEqual(self.api.set_drawer_on_top(True), {"ok": False, "error": message})
+                self.assertEqual(self.api.set_drawer_pinned(True), {"ok": False, "error": message})
 
     def test_theme_persistence_validation_and_shared_lock(self):
         self.assertEqual(self.api.client_theme(), "system")
@@ -760,7 +760,7 @@ class ClientApiTests(unittest.TestCase):
             from datetime import datetime
             self.assertEqual(data["groups"], [dict(group="chat", label="chat", me="Me", unread=2, new=2, pending=1,
                                                     scanned_at=None, not_scanned=False, scope="repo",
-                                                    awaiting_write=False,
+                                                    awaiting_write=False, auto_handoff=False,
                                                     last_activity="2026-12-02T09:30:00", reminder_mode="dnd",
                                                     reminder_follow=True, alarm=False, band="active", shown_name="chat",
                                                     exposure="unknown", group_name="chat",
@@ -768,6 +768,7 @@ class ClientApiTests(unittest.TestCase):
                                                     muted=False, can_mute=False, mute_reason="not_member",
                                                     activity=datetime.fromisoformat("2026-12-02T09:30:00").timestamp())])
             self.assertIs(data["group_list_quiet_open"], False)
+            self.assertIs(type(data["auto_handoff_offered"]), bool)
             self.assertEqual(data["starred"], [dict(group="chat", label="chat", filename=parent, title="topic")])
             self.assertEqual(data["pending"], [dict(kind="letter", group="chat", label="chat", filename=parent, title="topic", sender="Pal",
                               display_name="friend", departed=False, queue_key=self.store.item_key(item), blob="same", is_new=True)])

@@ -21,7 +21,7 @@ from .parser import valid_filename
 from . import repoinfo
 from . import settings as prefs
 from .settings import CLOSE_ACTIONS, THEMES   # webui takes CLOSE_ACTIONS from here
-from . import analyze, announcements, outbox, backends, changes, desktop, gitio, health, history, i18n, richtext, send, verdict
+from . import analyze, announcements, outbox, autohandoff, backends, changes, desktop, gitio, handoff, health, history, i18n, richtext, send, session_inbox, verdict
 
 SETUP_METHODS = ("client_handshake", "client_preferences", "client_set_preferences", "client_set_backend",
                   "set_handoff_default",
@@ -50,7 +50,8 @@ CLIENT_METHODS = SETUP_METHODS + ("open_setup_wizard", "client_setup_health", "c
                   "client_groups", "client_discovered", "client_discovery_ignore",
                   "client_letters", "client_body", "client_search_messages", "client_status", "client_theme",
                   "set_theme", "set_tray_enabled", "client_uninstall", "set_close_action", "set_hotkey", "set_remarks",
-                  "set_reminder_mode", "set_group_label", "client_unlink_workdir",
+                  "set_reminder_mode", "set_group_label", "client_auto_handoff", "client_set_auto_handoff",
+                  "client_unlink_workdir",
                   "client_choose_workdir", "client_workdir_candidates", "client_scan_now",
                   "client_open_group", "client_chat_target", "client_chat_focus",
                   "client_open_review", "drawer_data", "chat_data", "open_chat", "close_chat", "toggle_drawer", "star_topic",
@@ -374,6 +375,9 @@ class ClientApi(SetupApi):
                     project_instructions_files=hooks.files(root, self._config),
                     device_save_dir=prefs.value(settings, "device_save_dir"),
                     device_save_path=str(device_files.save_folder(self._store, prefs.value(settings, "device_save_dir"))),
+                    # Letters that go to an AI on their own: stopped for now in every group, and whether any has it on.
+                    auto_handoff_paused=autohandoff.paused(self._config),
+                    auto_handoff_used=any(map(autohandoff.enabled, self._repos.values())),
                     default_workdir=self._default_workdir(settings), code="ok", backend=chosen,
                     choice_required=chosen is None, skip_notice=i18n.t("no_ai_confirm", lang))
 
@@ -391,8 +395,10 @@ class ClientApi(SetupApi):
                 or type(values.get("project_instructions", True)) is not bool
                 or type(values.get("global_instructions", True)) is not bool
                 or type(values.get("group_list_quiet_open", True)) is not bool
+                or type(values.get("auto_handoff_paused", True)) is not bool
                 or values.keys() - {"language", "default_workdir", "device_save_dir", "project_instructions",
-                                    "global_instructions", "global_confirm", "group_list_quiet_open"}
+                                    "global_instructions", "global_confirm", "group_list_quiet_open",
+                                    "auto_handoff_paused"}
                 or ("global_confirm" in values) != (values.get("global_instructions") is True)):
             raise ValueError(i18n.t("arg_invalid", lang))
         if values.get("global_instructions") is True and values["global_confirm"] != self._global_preview()["confirm"]:
@@ -409,7 +415,11 @@ class ClientApi(SetupApi):
         if folder is not None:
             from .groupadmin import check_default_workdir
             check_default_workdir(folder, lang)
-        backends.update_settings(self._store.data, values)
+        if "auto_handoff_paused" in values:   # config.json's, with the groups' own switches
+            autohandoff.pause(self._group_config_path(), self._store, values.pop("auto_handoff_paused"))
+            self._reload_groups()
+        if values:
+            backends.update_settings(self._store.data, values)
         if "project_instructions" in values or "global_instructions" in values:
             from . import groupadmin
             groupadmin.apply_project_settings(self._group_config_path(), self._config, self._store, turned_on=[
@@ -581,6 +591,7 @@ class ClientApi(SetupApi):
                 summary["legacy_hook_folder"] = repo["path"]
             request = state.get("join_requests", {}).get(group, {})
             summary["awaiting_write"] = bool(repo.get("readonly") and request.get("sent"))
+            summary["auto_handoff"] = autohandoff.enabled(repo)
             groups.append(summary)
             remarks = self._remarks(settings, group)
             record = changes.scoped_record(state["repos"].get(group, {}), repo)
@@ -654,7 +665,7 @@ class ClientApi(SetupApi):
         hotkey = prefs.value(settings, "hotkey")
         return dict(ok=True, groups=groups, pending=warnings + pending, starred=starred,
                     group_list_quiet_open=prefs.value(settings, "group_list_quiet_open"),
-                    discovered=discovery.view(self._config, state, settings),
+                    auto_handoff_offered=self._auto_offered(), discovered=discovery.view(self._config, state, settings),
                     reminder_mode=backends.reminder_setting(settings)[0],
                     hotkey=hotkey, hotkey_ready=self._hotkey_ready(hotkey),
                     status=self.client_status(), theme=self.client_theme(), language=i18n.effective(settings),
@@ -897,6 +908,28 @@ class ClientApi(SetupApi):
         self._reload_groups()
         return result
 
+    def _auto_offered(self):
+        """Whether the groups' menus offer to hand letters to an AI on their own: where there is a Claude Code, whose
+        open sessions take them in. One that runs in an editor only is not found, but its sessions are recorded."""
+        return (any(target in handoff.RUNNING for target in self._available_targets())
+                or session_inbox.any_recorded(self._store.data))
+
+    def _auto_handoff_group(self, group):
+        if not isinstance(group, str) or group not in self._repos:
+            raise ValueError(i18n.t("missing_repo", self._lang()))
+        return self._repos[group]
+
+    def client_auto_handoff(self, group):
+        """Whether letters of this group go to an AI on their own, from whom, and whether one could now
+        (autohandoff.view)."""
+        return autohandoff.view(self._store, self._config, self._auto_handoff_group(group), self._group_config_path())
+
+    def client_set_auto_handoff(self, group, on, names):
+        """names: everyone who is trusted (the members of client_auto_handoff), not only who changed."""
+        autohandoff.save(self._group_config_path(), self._store, self._auto_handoff_group(group), on, names)
+        self._reload_groups()
+        return self.client_auto_handoff(group)
+
     def client_link_workdir(self, group, folder, confirmed=True, session_hooks=None, running_hooks=None,
                             legacy_hooks=False):
         """Links (or changes) a group's working folder; a read-only group too: only this device's files change.
@@ -1107,12 +1140,16 @@ class ClientApi(SetupApi):
         current = {row["filename"]: row["queue_key"] for row in result["letters"]
                    if row.get("pending") and row.get("queue_key")}
         handed = records_by_letter(self._store, state, group, lang, current)
+        held = autohandoff.held(self._store, self._config, repo, state, queued,
+                                locations.root_of_config(self._group_config_path())) if full else {}
         for row in result["letters"]:
             if row["filename"] in handed:
                 # Every handoff of this letter, oldest first: where it went, when, and how. It stays waiting until it
                 # is marked as read; one that is not can be handed off again from these.
                 row["handoffs"] = handed[row["filename"]]
             if full:
+                if row.get("pending"):   # why it has not gone to an AI on its own, where it could
+                    row["auto_held"] = held.get(row.get("queue_key"))
                 row["seen"] = row["folder"] == "inbox" and (row["filename"] in opened or row["filename"] in quiet)
                 if row["folder"] == "inbox" and row["filename"] in quiet:
                     row["quiet"] = True

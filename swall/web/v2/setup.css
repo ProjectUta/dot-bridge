@@ -1892,13 +1892,3 @@ html[data-theme="dark"] .setup-btn--danger {
   opacity: 0.5;
   cursor: default;
 }
-
-/* Hidden stays hidden on this page. This sheet loads after dotbridge.css and many
-   components above set their own display, which would otherwise win over the shared
-   .is-hidden-el rule (empty buttons, Back/Later/Finish on every step, both AI panels at
-   once). An important declaration beats every normal one whatever its specificity or
-   order, so a more specific component rule added later cannot bring a hidden card or
-   button back; no other display declaration that reaches this page is important. */
-.setup-page .is-hidden-el {
-  display: none !important;
-}

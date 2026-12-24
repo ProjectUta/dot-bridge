@@ -112,9 +112,9 @@ MESSAGES = {
         '作業フォルダーを開けませんでした。',
     ),
     'project_rules': (
-        '两项都默认打开。“工作目录里的 AI 交接说明”写在关联的工作目录的 CLAUDE.local.md 里（Git 会忽略它）。“全局 AI 说明”在有群或别的设备时，把同一段写在 Claude Code 的全局 CLAUDE.md、Codex CLI 的 AGENTS.md、Antigravity 的 GEMINI.md 末尾。关掉即删除这一段，你自己写的内容不动。会话开头的信件提醒在各群的“工作目录…”里设。',
-        "Both are on by default. AI handoff instructions in working folders go into CLAUDE.local.md in the linked working folders (Git ignores it). Once you have a group or another device, Global AI instructions add the same section at the end of the global CLAUDE.md for Claude Code, AGENTS.md for Codex CLI and GEMINI.md for Antigravity. Turning either off removes only that section; what you wrote stays. The letter reminder at the start of sessions is set in each group's Working folder….",
-        'どちらも既定でオンです。「作業フォルダーの AI 引き継ぎ説明」は、関連付けた作業フォルダーの CLAUDE.local.md に書き込みます（Git の対象外）。「グローバルな AI 説明」は、グループかほかの端末があるとき、Claude Code のグローバル CLAUDE.md、Codex CLI の AGENTS.md、Antigravity の GEMINI.md の末尾に同じ説明を追加します。オフにするとその説明だけを削除し、ご自身の内容はそのままです。セッション開始時の手紙のリマインダーは各グループの「作業フォルダー…」で設定します。',
+        '两项都默认打开。“工作目录里的 AI 交接说明”写在关联的工作目录的 CLAUDE.local.md 里（Git 会忽略它）。“全局 AI 说明”在有群或别的设备时，把同一段写在本机 AI 工具的全局说明文件末尾。关掉即删除这一段，你自己写的内容不动。会话开头的信件提醒在各群的“工作目录…”里设。',
+        "Both are on by default. AI handoff instructions in working folders go into CLAUDE.local.md in the linked working folders (Git ignores it). Once you have a group or another device, Global AI instructions add the same section at the end of the global instruction files of the AI tools on this device. Turning either off removes only that section; what you wrote stays. The letter reminder at the start of sessions is set in each group's Working folder….",
+        'どちらも既定でオンです。「作業フォルダーの AI 引き継ぎ説明」は、関連付けた作業フォルダーの CLAUDE.local.md に書き込みます（Git の対象外）。「グローバルな AI 説明」は、グループかほかの端末があるとき、この端末の AI ツールのグローバルな説明ファイルの末尾に同じ説明を追加します。オフにするとその説明だけを削除し、ご自身の内容はそのままです。セッション開始時の手紙のリマインダーは各グループの「作業フォルダー…」で設定します。',
     ),
     'project_unlinked': (
         '此群未关联工作目录。',
@@ -160,11 +160,6 @@ MESSAGES = {
         '这些文件夹的 .gitignore 让 Git 不忽略 CLAUDE.local.md，Dot Bridge 没往里写，免得本机路径被提交：{folders}。',
         "The .gitignore in {folders} keeps Git from ignoring CLAUDE.local.md, so Dot Bridge did not write into it: this device's paths would be committed.",
         '{folders} の .gitignore により CLAUDE.local.md が Git の対象外にならないため、Dot Bridge は書き込んでいません。この端末のパスがコミットされてしまうためです。',
-    ),
-    'rules_not_installed': (
-        '未安装，已跳过：{tools}。',
-        'Skipped (not installed): {tools}.',
-        '未インストールのためスキップしました（{tools}）。',
     ),
     'workdir_unlinked': (
         '已取消关联',

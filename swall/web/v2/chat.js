@@ -1934,7 +1934,8 @@
         container.appendChild(h);
       } else if (bType === "list") {
         var listEl = document.createElement(block.ordered ? "ol" : "ul");
-        listEl.className = block.ordered ? "body-ol" : "body-ul";
+        listEl.className = (block.ordered ? "body-ol" : "body-ul") + (block.level > 0 ? " body-level-" + Math.min(block.level, 3) : "");
+        if (block.ordered && Number.isInteger(block.start)) listEl.setAttribute("start", String(block.start));
         (block.items || []).forEach(function (item) {
           var li = document.createElement("li");
           if (typeof item === "string") {
@@ -2461,6 +2462,8 @@
       var handoffLine = window.DotBridgeHandoff.recordLine(lastHandoff, function (text) { showToast(text); }, {
         key: handoffKey(msg),
         group: msg.group || state.groupId,
+        unread: Boolean(msg.pending),
+        held: msg.auto_held ? { code: msg.auto_held.code, who: msg.auto_held.who, sender: formatMessageSender(msg, false) } : null,
         more: earlier,
         onGo: function (way) { handOff(msg, false, way); }
       });
@@ -2999,8 +3002,9 @@
       var starKey = state.groupId + "/" + msgKey;
       var starred = Object.prototype.hasOwnProperty.call(starPending, starKey) ? starPending[starKey] : Boolean(m.starred);
       // What the card is made from. Not in it: the star, which changes in place, "seen", which only takes the New
-      // badge away, and when a running session was reached (rung_at), which only the record line says.
-      var unrung = { starred: null, seen: null };
+      // badge away, and what only the record line says: when a running session was reached (rung_at), and why the
+      // letter did not go to the AI by itself (auto_held).
+      var unrung = { starred: null, seen: null, auto_held: null };
       if (Array.isArray(m.handoffs)) {
         unrung.handoffs = m.handoffs.map(function (r) { return Object.assign({}, r, { rung_at: null }); });
       }
@@ -3729,6 +3733,7 @@
         handoffs: (Array.isArray(m.handoffs) ? m.handoffs : []).map(function (r) {
           return [r.id, r.outcome, r.note, r.label, r.rung_at];
         }),
+        auto_held: m.auto_held ? [m.auto_held.code, m.auto_held.who] : null,   // why it did not go to the AI by itself
         starred: Boolean(m.starred),
         risk_level: m.risk_level || null,
         suspicious_instructions: m.suspicious_instructions || [],

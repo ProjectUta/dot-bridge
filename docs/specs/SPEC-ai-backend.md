@@ -148,7 +148,7 @@ Gemini CLI 已弃用：个人 Google 账号登录被拒（"client is no longer s
 
 - `swall/`：`tools.py` 的各张表；`backends.py` 的 `LABELS`、`AUTH_ENV`；`handoff.py` 的 `TARGETS`；`setupapi.py` 的 `GUIDES`；`hooks.py` 的全局说明文件；`portable.py`、`send.py`、`i18n.py` 里各一处；
 - 安装：`install_snapshot.py` 的 `CLI_BACKENDS` 与 `install_command`、`install_windows.ps1`、`install_mac.sh`、`config.example.json`、`main.py` 的路径检查；
-- 前端：`mock.js` 的假数据、`devices.js` 的 `formatTargetLabel`、三语文字里点到各家名字的句子；
+- 前端：`mock.js` 的假数据、`devices.js` 的 `formatTargetLabel`。界面的三语文字不并列各家的名字（没装的不点名），测试守着；
 - 三份 README 与 `SPEC.md` 里并列各家的句子。`INSTALL-WITH-AI.md` 现在一家都不点名；要点名就得写全。
 
 这个测试查不出行为，下面几处要自己写、自己测：

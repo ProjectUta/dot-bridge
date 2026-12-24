@@ -478,6 +478,8 @@ def current(root, folder):
                 if not installer._same_command(command, {now["command"]}) or entry.get("shell") != now.get("shell"):
                     return False
                 found.add(mine)
+    if running and installer.PERMIT not in found and not installer.knows_file_changed(root):
+        found.add(installer.PERMIT)   # left out, as merging does
     return {installer.REPORT, *(installer.RUNNING if running else ())} <= found
 
 
@@ -1650,19 +1652,17 @@ def tell(root, store):
 
 def preview_globals(root, config, data, lang=None):
     """What turning the global files on writes, for the window to show first: the files (each installed tool's), those
-    left out as a commit would take them along (_out_of_git) or as they are links, the tools not installed, and the
-    section."""
-    files, in_git, linked, missing = [], [], [], []
-    for tool, path in targets().items():
+    left out as a commit would take them along (_out_of_git) or as they are links, and the section."""
+    files, in_git, linked = [], [], []
+    for path in targets().values():
         if not path.parent.is_dir():
-            missing.append(tool)
             continue
         try:
             _out_of_git(_target(path), root)
             files.append(str(path))
         except (OSError, LeftAlone) as error:
             (linked if _why(error) == "linked" else in_git).append(str(path))
-    return dict(files=files, in_git=in_git, linked=linked, missing=missing, body=_bodies(root, config, data, lang)[1])
+    return dict(files=files, in_git=in_git, linked=linked, body=_bodies(root, config, data, lang)[1])
 
 
 def clear(root, *, preview=False):
@@ -1803,15 +1803,11 @@ def files(root, config):
 
 
 def status(root, data, lang):
-    """The settings' line about the sections: tools not installed (while the global files are on), and each section
-    that is not as the settings say, by its file and why (_why)."""
+    """The settings' line about the sections, with each one that is not as the settings say, by its file and why (_why).
+    A tool that is not installed is not named."""
     from . import i18n
     document = _document(Path(root)) or {"folders": [], "globals": []}
     parts = [i18n.t("project_rules", lang)]
-    if setting(data, "global_instructions"):
-        missing = [tool for tool, path in targets().items() if not path.parent.is_dir()]
-        if missing:
-            parts.append(i18n.t("rules_not_installed", lang, tools=", ".join(missing)))
     def named(rows, field, why, name):
         return ", ".join(name(row) for row in rows if row.get(field) == why)
     folders_, globals_ = document["folders"], document["globals"]

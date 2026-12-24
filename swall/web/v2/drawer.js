@@ -30,8 +30,6 @@
   var remindTrackEl = document.getElementById("remind-track");
   var remindDescEls = Array.prototype.slice.call(remindPanelEl.querySelectorAll("[data-remind-desc]"));
 
-  var autoHideBtnEl = document.getElementById("auto-hide-btn");
-  var autoHideSwitchEl = document.getElementById("auto-hide-switch");
 
   var cardBackdropEl = document.getElementById("card-backdrop");
   var remarkCardEl = document.getElementById("remark-card");
@@ -75,6 +73,7 @@
   var settingApiTestEl = document.getElementById("setting-api-test");
   var settingApiSaveEl = document.getElementById("setting-api-save");
   var settingHandoffEl = document.getElementById("setting-handoff");
+  var settingAutoPauseBtnEl = document.getElementById("setting-auto-pause-btn");
   var handoffDefaultBtnEl = document.getElementById("handoff-default-btn");
   var settingCloseEl = document.getElementById("setting-close");
   var uninstallRow = document.getElementById("setting-uninstall");
@@ -1017,6 +1016,8 @@
     muteLoading: false,
     muteBusy: false,
     muteRequest: 0,
+    // Asks again how the "Hand to AI automatically" dialog's group stands, while that is open.
+    autoDialog: null,
     // The working folder card: the group it is about while it is open ({group, label, workdir, own: the card has
     // changed the folder itself}), and whether a call it made is out. workdirAsk counts the times it was asked to
     // open or close, so the folders found that come back for an earlier one do not open it. Escape, a menu or a
@@ -1397,46 +1398,37 @@
 
   var PIN_STRINGS = {
     zh: {
-      label: "置顶侧边栏",
-      on: "已置顶：侧边栏总在其他窗口上面。点击取消置顶",
-      off: "未置顶：点击让侧边栏总在其他窗口上面",
-      failed: "切换置顶失败"
+      label: "钉住侧边栏",
+      on: "已钉住：一直显示，总在其他窗口上面。点击松开",
+      off: "没钉住：贴着屏幕边时，鼠标离开就收起。点击钉住",
+      failed: "没能切换图钉"
     },
     en: {
-      label: "Keep sidebar on top",
-      on: "Pinned: the sidebar stays above other windows. Click to unpin",
-      off: "Not pinned: click to keep the sidebar above other windows",
-      failed: "Could not change pinning"
+      label: "Pin the sidebar",
+      on: "Pinned: the sidebar stays open, above other windows. Click to unpin",
+      off: "Not pinned: at the screen edge, the sidebar hides when the pointer leaves it. Click to pin",
+      failed: "Could not change the pin"
     },
     ja: {
-      label: "サイドバーを最前面に固定",
-      on: "固定中：サイドバーは常にほかのウィンドウより手前に表示されます。クリックで解除",
-      off: "固定していません。クリックするとサイドバーを常に手前に表示します",
+      label: "サイドバーを固定",
+      on: "固定中：サイドバーは開いたままで、常にほかのウィンドウより手前に表示されます。クリックで解除",
+      off: "固定していません。画面の端では、ポインターが離れるとサイドバーが隠れます。クリックで固定",
       failed: "固定を切り替えられませんでした"
     }
   };
-  var drawerOnTop = true;
+  var drawerPinned = false;
 
   function P(key) {
     return (PIN_STRINGS[getUiLang()] || PIN_STRINGS.zh)[key];
   }
 
-  function renderPin(onTop) {
-    if (typeof onTop === "boolean") drawerOnTop = onTop;
+  function renderPin(pinned) {
+    if (typeof pinned === "boolean") drawerPinned = pinned;
     if (!pinBtnEl) return;
-    pinBtnEl.classList.toggle("is-pinned", drawerOnTop);
-    pinBtnEl.setAttribute("aria-checked", drawerOnTop ? "true" : "false");
+    pinBtnEl.classList.toggle("is-pinned", drawerPinned);
+    pinBtnEl.setAttribute("aria-checked", drawerPinned ? "true" : "false");
     pinBtnEl.setAttribute("aria-label", P("label"));
-    pinBtnEl.title = P(drawerOnTop ? "on" : "off");
-  }
-
-  // The switch under Personalization: whether a docked sidebar tucks itself away at the edge. No drag changes it.
-  var drawerAutoHide = true;
-
-  function renderAutoHide(on) {
-    drawerAutoHide = on;
-    autoHideBtnEl.setAttribute("aria-checked", on ? "true" : "false");
-    autoHideSwitchEl.classList.toggle("is-on", on);
+    pinBtnEl.title = P(drawerPinned ? "on" : "off");
   }
 
   // The window buttons at the right end of the top bar. Close puts both windows away at once, whatever is
@@ -1714,10 +1706,11 @@
   // a group) go to the working folder card, which opens once the folders found on this device are here. Until then
   // the folder card stays and the button pressed waits (also in the folder card drawn again meanwhile); then the one
   // takes the other's place in the same turn, so nothing is left empty in between. The folder card closed meanwhile,
-  // or something else opened: the working folder card does not come.
+  // or something else opened: the working folder card does not come. The dialog of what goes to the AI by itself goes
+  // there the same way (openAutoDialog; offerRunning as openWorkdirCard's).
   var folderChoiceWait = null;
 
-  function promptLinkProjectFolder(groupKey, groupLabel, button) {
+  function promptLinkProjectFolder(groupKey, groupLabel, button, offerRunning) {
     if (!groupKey) return;
     var dialog = state.activeDrawerDialog &&state.activeDrawerDialog.isOpen() ? state.activeDrawerDialog : null;
     var flow = state.addFlow;
@@ -1733,7 +1726,7 @@
       if (dialog) dialog.close();
       closeAllSheets(true);
       return true;
-    });
+    }, offerRunning);
     wait.ask = state.workdirAsk;   // as openWorkdirCard took it: a later count means the wait is off
     if (button) holdFolderChoice(button, groupKey);
   }
@@ -3157,6 +3150,17 @@
       }
     }));
 
+    // Only where there is a Claude Code to take letters in; on already, it stays to be turned off.
+    if (groupObj.auto_handoff === true || !(state.data && state.data.auto_handoff_offered === false)) {
+      groupContextMenuEl.appendChild(createMenuItem({
+        label: T("shell.menu_auto"),
+        sub: groupObj.auto_handoff === true ? T("shell.menu_auto_on") : "",
+        onClick: function () {
+          openAutoDialog(groupObj);
+        }
+      }));
+    }
+
     addMenuDivider(groupContextMenuEl);
 
     groupContextMenuEl.appendChild(createMenuItem({
@@ -4047,6 +4051,7 @@
         muted: g.muted === true,
         can_mute: g.can_mute === true,
         mute_reason: g.mute_reason || "",
+        auto_handoff: g.auto_handoff === true,
         band: g.band || "",
         shown_name: g.shown_name || "",
         renamed: Boolean(g.renamed),
@@ -4755,11 +4760,15 @@
       return Promise.resolve(null);
     }
     var seq = ++state.projRulesSeq;
+    var turn = autoPauseTurn;
     return Promise.resolve(window.DotBridgeData.preferences()).then(function (prefs) {
       if (seq !== state.projRulesSeq) return prefs;
       if (prefs && prefs.ok !== false) {
+        // Asked for before the pause was pressed, or before that was saved: its switch stays as it is on the page.
+        if (autoPauseSaving || turn !== autoPauseTurn) prefs.auto_handoff_paused = state.preferences.auto_handoff_paused;
         state.preferences = prefs;
         renderProjectInstructionsSection();
+        renderAutoPause();
       }
       return prefs;
     }).catch(function () {
@@ -5224,8 +5233,44 @@
     if (state.contextMenuOpen && !state.batchBusy) updateContextMenuLabels();
   });
 
+  // The switch that stops every group's "Hand to AI automatically" (preferences: auto_handoff_paused). It is there while
+  // a group has that on or it is paused, as things are when the settings open: it does not go under the user's hand.
+  function renderAutoPause(opening) {
+    var prefs = state.preferences || {};
+    var paused = prefs.auto_handoff_paused === true;
+    if (opening) {
+      document.getElementById("setting-auto-pause").classList.toggle("is-hidden-el", !paused && prefs.auto_handoff_used !== true);
+    }
+    settingAutoPauseBtnEl.classList.toggle("is-on", paused);
+    settingAutoPauseBtnEl.setAttribute("aria-checked", paused ? "true" : "false");
+  }
+
+  var autoPauseSaving = false;
+  var autoPauseTurn = 0;   // counts the presses and the answers to them
+  function toggleAutoPause() {
+    if (autoPauseSaving || !state.preferences) return;
+    function show(paused) {
+      state.preferences.auto_handoff_paused = paused;
+      renderAutoPause();
+    }
+    var prev = state.preferences.auto_handoff_paused === true;
+    autoPauseSaving = true;
+    autoPauseTurn += 1;
+    show(!prev);
+    Promise.resolve(window.DotBridgeData.setPreferences({ auto_handoff_paused: !prev })).catch(function () {
+      return null;
+    }).then(function (res) {
+      autoPauseSaving = false;
+      autoPauseTurn += 1;
+      if (res && res.ok !== false) return;
+      show(prev);
+      showToast(joinError(res, "shell.auto_save_failed"));
+    });
+  }
+
   function openSettingsModal(instant) {
     closeAllCards();
+    var alone = nothingElseOpened();
     state.aiSectionOpen = false;
     state.apiPendingBackend = null;
     state.apiFeedback = { kind: "", text: "" };
@@ -5237,12 +5282,14 @@
     fetchSetupHealth();
     fetchApiProviders();
     fetchAppUpdateStatus(true);
-    fetchProjectInstructionsPreferences();
+    var prefsRead = fetchProjectInstructionsPreferences();   // which rows there are goes by them: the card waits for both
     foundGroups.openIgnored();
     if (instant) {
       showFloatingCard(settingsCardEl, true);
     }
-    window.DotBridgeData.getSettings().then(function (settings) {
+    Promise.all([window.DotBridgeData.getSettings(), prefsRead]).then(function (read) {
+      if (!instant && !alone()) return;
+      var settings = read[0];
       if (settings && settings.ok === false) {
         showToast(settings.error || T("shell.settings_load_failed"));
         if (instant) closeAllCards();
@@ -5253,6 +5300,7 @@
       renderSettingsAiSection();
       renderSettingsUpdateSection();
       renderProjectInstructionsSection();
+      renderAutoPause(true);
       if (!instant) {
         showFloatingCard(settingsCardEl, false);
       }
@@ -7047,6 +7095,202 @@
     });
   }
 
+  /* ====== 自动交给 AI：一个群的开关与信任的人 ====== */
+
+  // Why nothing can go by itself from this group now (client_auto_handoff's why; paused is its own field), and the
+  // button where a press helps: to the working folder card, to link a folder or to turn on the hooks that take
+  // handoffs in.
+  var AUTO_WHY = {
+    paused: { says: "shell.auto_why_paused" },
+    no_workspace: { says: "shell.auto_why_no_workspace", button: "handoff.link_btn" },
+    hooks_off: { says: "shell.auto_why_hooks_off", button: "shell.auto_hooks_btn" },
+    no_analysis: { says: "shell.auto_why_no_analysis" },
+    not_github: { says: "shell.auto_why_not_github" },
+    muted: { says: "shell.auto_why_muted" },
+    group_alert: { says: "shell.auto_why_group_alert" },
+    no_session: { says: "shell.auto_why_no_session" }
+  };
+
+  // It opens once the backend has said how the group stands, so that nothing comes into it later.
+  function openAutoDialog(groupObj) {
+    closeGroupMenu();
+    closeAllCards();
+    var alone = nothingElseOpened();
+    askAuto(groupObj.group).then(function (res) {
+      if (!alone()) return;
+      if (res.ok === false) showToast(joinError(res, "shell.auto_load_failed"));
+      else showAutoDialog(groupObj, res);
+    });
+  }
+
+  function askAuto(group) {
+    return Promise.resolve().then(function () {
+      return window.DotBridgeData.autoHandoff(group);
+    }).catch(function () { return null; }).then(function (res) { return res || { ok: false }; });
+  }
+
+  // The group's switch and the people it trusts. Every press is saved at once, one call at a time: what is pressed
+  // while one is out shows and goes with the next. One that fails goes back to what was saved, and why is said.
+  // Nothing in the dialog moves: what is said beside the list and under it keeps its place unseen when it no longer
+  // holds. The people stay to be ticked while the switch is off, in grey.
+  function showAutoDialog(groupObj, saved) {
+    var group = groupObj.group;
+    var label = groupObj.label || group;
+    var on = false;
+    var trusted = [];
+    var saving = false;
+    var pressed = false;   // something was pressed since the call that is out was made
+    var asks = 0;
+
+    function part(tag, className, key) {
+      var el = document.createElement(tag);
+      el.className = className;
+      return key ? setKeyText(el, key) : el;
+    }
+    function add(parent, children) {
+      children.forEach(function (el) { parent.appendChild(el); });
+      return parent;
+    }
+
+    var switchEl = part("button", "switch-btn");
+    switchEl.type = "button";
+    switchEl.setAttribute("role", "switch");
+    setKeyAttr(switchEl, "aria-label", "shell.auto_title");
+    switchEl.appendChild(part("span", "switch-knob"));
+    var hintEl = part("span", "setting-sub auto-none-ticked", "shell.auto_none_ticked");
+    var listEl = part("div", "auto-people-list");
+    var peopleEl = add(part("div", "auto-people"), [
+      add(part("div", "auto-people-head"), [part("span", "setting-label", "shell.auto_people"), hintEl]), listEl]);
+    peopleEl.setAttribute("role", "group");
+    setKeyAttr(peopleEl, "aria-label", "shell.auto_people");
+    var whyTextEl = part("div", "device-dialog-hint");
+    var whyBtn = part("button", "btn-soft");
+    whyBtn.type = "button";
+    var whyEl = add(part("div", "auto-why"), [whyTextEl, whyBtn]);
+
+    function people() {
+      return (Array.isArray(saved.members) ? saved.members : []).filter(function (m) { return m && m.name; });
+    }
+
+    function take(res) {
+      saved = res;
+      on = res.on === true;
+      trusted = people().filter(function (m) { return m.trusted === true; }).map(function (m) { return m.name; });
+    }
+
+    function personRow(name) {
+      var box = part("input", "sheet-checkbox");
+      box.type = "checkbox";
+      box.value = name;
+      box.addEventListener("change", function () {
+        trusted = trusted.filter(function (n) { return n !== name; }).concat(box.checked ? [name] : []);
+        press();
+      });
+      var nameEl = part("span", "auto-person-name");
+      nameEl.textContent = name;
+      nameEl.title = name;
+      return add(part("label", "auto-person"), [box, nameEl]);
+    }
+
+    var listed = null;
+    function paint() {
+      switchEl.classList.toggle("is-on", on);
+      switchEl.setAttribute("aria-checked", on ? "true" : "false");
+      peopleEl.classList.toggle("is-off", !on);
+      var names = people().map(function (m) { return m.name; });
+      hintEl.classList.toggle("is-unseen", !on || !names.length || trusted.length > 0);
+      if (listed !== names.join("\n")) {
+        listed = names.join("\n");
+        clearChildren(listEl);
+        add(listEl, names.length ? names.map(personRow) : [part("div", "setting-sub", "shell.auto_nobody")]);
+      }
+      listEl.querySelectorAll("input").forEach(function (box) { box.checked = trusted.indexOf(box.value) !== -1; });
+      var why = AUTO_WHY[saved.paused === true ? "paused" : saved.ready === true ? "" : saved.why];
+      whyEl.classList.toggle("is-unseen", !why);
+      if (!why) return;
+      setKeyText(whyTextEl, why.says);
+      whyBtn.classList.toggle("is-hidden-el", !why.button);
+      if (why.button) setKeyText(whyBtn, why.button);
+    }
+
+    function press() {
+      asks += 1;   // an answer asked for before this press is out of date
+      paint();
+      if (saving) pressed = true;
+      else save();
+    }
+
+    function save() {
+      saving = true;
+      pressed = false;
+      Promise.resolve().then(function () {
+        return window.DotBridgeData.setAutoHandoff(group, on, trusted.slice());
+      }).catch(function () { return null; }).then(function (res) {
+        var failed = !res || res.ok === false;
+        if (!failed && pressed) {
+          saved = res;
+          save();
+          return;
+        }
+        saving = false;
+        take(failed ? saved : res);
+        paint();
+        if (failed) showToast(joinError(res, "shell.auto_save_failed"));
+        else refresh();
+      });
+    }
+
+    switchEl.addEventListener("click", function () {
+      on = !on;
+      press();
+    });
+    whyBtn.addEventListener("click", function () {
+      promptLinkProjectFolder(group, label, whyBtn, true);
+    });
+
+    take(saved);
+    paint();
+    var modal = openDrawerDialog({
+      hideConfirm: true,
+      extraClass: "auto-dialog",
+      onClose: function () { state.autoDialog = null; },
+      build: function (body, api) {
+        setKeyText(api.cancelBtn, "common.close");
+        setKeyAttr(api.dialog.querySelector(".icon-close"), "aria-label", "common.close");
+        var nameEl = part("bdi", "auto-dialog-group setting-sub");
+        nameEl.textContent = label;
+        nameEl.title = label;
+        add(api.dialog.querySelector(".device-modal-title"), [part("span", "", "shell.auto_title"), nameEl]);
+        add(body, [
+          part("div", "device-dialog-hint", "shell.auto_desc"),
+          add(part("div", "setting-toggle-row"), [part("span", "setting-label", "shell.auto_title"), switchEl]),
+          peopleEl,
+          add(part("div", "auto-notes"), [part("div", "setting-sub", "shell.auto_note_risk"),
+            part("div", "setting-sub", "shell.auto_note_session")]),
+          whyEl
+        ]);
+      }
+    });
+    state.autoDialog = function () {
+      if (state.data && !state.data.load_failed && !findGroupByKey(group)) {   // left meanwhile
+        modal.close();
+        return;
+      }
+      if (saving) return;
+      var ask = ++asks;
+      askAuto(group).then(function (res) {
+        if (ask !== asks || saving || !modal.isOpen() || res.ok === false) return;
+        take(res);
+        paint();
+      });
+    };
+  }
+
+  // Back from another window, where a session may have been opened or closed.
+  window.addEventListener("focus", function () {
+    if (state.autoDialog) state.autoDialog();
+  });
+
   function confirmLeaveGroup() {
     if (state.leaveBusy || state.leaveLoading || !state.leaveTarget || !state.leaveTarget.previewHash) return;
     var target = state.leaveTarget;
@@ -7152,9 +7396,10 @@
     workdirUnlinkBtnEl.classList.toggle("is-unoffered", !canUnlink);
     workdirHooksEl.disabled = busy;
     // The hooks for running sessions go with the reminder: off while it is. Ticked off, it is there to tick on
-    // again only for that folder while the reminder stays on (runningOff); else only the handoff dialog writes them.
-    workdirRunningEl.disabled = busy || !(target && target.workdir && target.hooks
-                                          && (target.running || target.runningOff === target.workdir));
+    // again only for that folder while the reminder stays on (runningOff); else only the handoff dialog writes them,
+    // or this card where it was opened to turn them on (runningOffer: as that dialog's, the tick turns the reminder on).
+    workdirRunningEl.disabled = busy || !(target && target.workdir && (target.runningOffer
+      || target.hooks && (target.running || target.runningOff === target.workdir)));
     workdirCardEl.setAttribute("aria-busy", busy ? "true" : "false");
   }
 
@@ -7190,6 +7435,7 @@
     workdirHooksEl.checked = Boolean(target.hooks);
     workdirRunningEl.checked = Boolean(target.running);
     workdirRunningRowEl.classList.toggle("is-hidden-el", !target.runningShown);
+    document.getElementById("workdir-running-desc").classList.toggle("is-hidden-el", !target.runningOffer);
     syncWorkdirButtons();
   }
 
@@ -7198,28 +7444,35 @@
   // folders read, about a second at most; if they cannot be had, the card opens without them. Closed, or something
   // else opened meanwhile (a dialog too, whoever opened it), the card does not come. handover is for the group's
   // folder card, which asked and stays until then: told whether the card still comes, it says whether it does
-  // (not if the folder card was closed meanwhile) and goes, in the same turn as the card comes.
-  function openWorkdirCard(groupObj, instant, handover) {
+  // (not if the folder card was closed meanwhile) and goes, in the same turn as the card comes. offerRunning: the card
+  // is opened to turn on the hooks for running sessions, so their tick is there though the folder has none.
+  function openWorkdirCard(groupObj, instant, handover, offerRunning) {
     if (!groupObj || !groupObj.group) return;
     closeGroupMenu();
     closeAllCards();
-    var asked = state.workdirAsk;
-    var dialogs = dialogsOnScreen();
+    var alone = nothingElseOpened();
     Promise.resolve().then(function () {
       return window.DotBridgeData.workdirCandidates(groupObj.group);
     }).catch(function () {
       return null;
     }).then(function (res) {
-      var still = asked === state.workdirAsk && dialogsOnScreen().every(function (el) {
-        return dialogs.indexOf(el) !== -1;
-      });
+      var still = alone();
       if (handover) still = handover(still);
       var ok = res && res.ok !== false;
       if (still) {
         showWorkdirCard(groupObj, ok ? res.candidates : null, instant, ok ? res.session_hooks : null,
-                        ok && res.running_hooks === true);
+                        ok && res.running_hooks === true, offerRunning === true);
       }
     });
+  }
+
+  // For what opens once its answer is here: a question to ask then, whether nothing else was opened or closed meanwhile.
+  function nothingElseOpened() {
+    var asked = state.workdirAsk;
+    var dialogs = dialogsOnScreen();
+    return function () {
+      return asked === state.workdirAsk && dialogsOnScreen().every(function (el) { return dialogs.indexOf(el) !== -1; });
+    };
   }
 
   // What is modal on the page: the sidebar's dialogs (those of a device and of the handoff are the same kind), the
@@ -7234,9 +7487,10 @@
   // is written into the folder unless the user ticks it. running: the linked folder has the hooks for running
   // sessions. Their tick is there only then (only the handoff dialog's tick writes them; here they can be turned
   // off, and on again at once), and stays while the card is open, greyed once the folder changes or the reminder
-  // goes off. A group linked the old way (legacy: the folder is its own clone, legacy_hook_folder) has the ticks of
-  // that folder and nothing to unlink.
-  function showWorkdirCard(groupObj, found, instant, hooks, running) {
+  // goes off. offerRunning: it is there to turn them on, with what it writes, for any folder linked here. A group
+  // linked the old way (legacy: the folder is its own clone, legacy_hook_folder) has the ticks of that folder and
+  // nothing to unlink.
+  function showWorkdirCard(groupObj, found, instant, hooks, running, offerRunning) {
     var fresh = findGroupByKey(groupObj.group) || groupObj;
     state.workdirTarget = {
       group: fresh.group,
@@ -7245,7 +7499,8 @@
       legacy: Boolean(!fresh.workdir && fresh.legacy_hook_folder),
       hooks: hooks === true,
       running: Boolean(running),
-      runningShown: Boolean(running),
+      runningShown: Boolean(running || offerRunning),
+      runningOffer: Boolean(offerRunning),
       runningOff: null,
       own: false
     };
@@ -7394,8 +7649,9 @@
     }, "groupadmin.workdir_hooks_failed");
   }
 
-  // The tick of the hooks for running sessions, there while the linked folder has them: off takes them out of
-  // it (what waits there for a session is taken back) and leaves the reminder; on again at once puts them back.
+  // The tick of the hooks for running sessions, there while the linked folder has them (or the card was opened to turn
+  // them on): off takes them out of it (what waits there for a session is taken back) and leaves the reminder; on
+  // again at once puts them back.
   function toggleWorkdirRunning() {
     var target = state.workdirTarget;
     if (!target || state.workdirBusy || !target.workdir) return;
@@ -11539,6 +11795,8 @@
       openLeaveGroupCard(groups[0], true);
     } else if (openParam === "mute" && firstWritable) {
       openMuteCard(firstWritable, true);
+    } else if (openParam === "auto" && firstWritable) {
+      openAutoDialog(firstWritable);
     } else if (openParam === "workdir" && groups[0]) {
       var qWorkdirGroup = window.DotBridgeData.getQueryParam("group");
       openWorkdirCard(groups.find(function (g) { return g && g.group === qWorkdirGroup; }) || groups[0], true);
@@ -11711,6 +11969,7 @@
 
       prunePendingSelection(data, state.chatTarget);
       syncWorkdirCard();
+      if (state.autoDialog && !focusOnly) state.autoDialog();
 
       var nextSig = computeDrawerSignature(data, state.chatTarget);
       if (nextSig !== state.lastRenderSig) {
@@ -12092,6 +12351,8 @@
     window.DotBridgeHandoff.saveDefault(settingHandoffEl.value, showToast);
   });
 
+  settingAutoPauseBtnEl.addEventListener("click", toggleAutoPause);
+
   handoffDefaultBtnEl.addEventListener("click", function () {
     window.DotBridgeHandoff.toggleMenu({ key: "sidebar", anchor: handoffDefaultBtnEl, onError: showToast });
   });
@@ -12254,29 +12515,18 @@
 
   if (pinBtnEl) {
     pinBtnEl.addEventListener("click", function () {
-      var previous = drawerOnTop;
+      var previous = drawerPinned;
       renderPin(!previous);
-      window.DotBridgeData.setDrawerOnTop(!previous).then(function (res) {
+      window.DotBridgeData.setDrawerPinned(!previous).then(function (res) {
         if (!res || res.ok === false) {
           renderPin(previous);
           showToast((res && res.error) || P("failed"));
-        } else if (typeof res.on_top === "boolean") {
-          renderPin(res.on_top);
+        } else if (typeof res.pinned === "boolean") {
+          renderPin(res.pinned);
         }
       });
     });
   }
-
-  autoHideBtnEl.addEventListener("click", function () {
-    var previous = drawerAutoHide;
-    renderAutoHide(!previous);
-    window.DotBridgeData.setDrawerAutoHide(!previous).then(function (res) {
-      if (!res || res.ok === false) {
-        renderAutoHide(previous);
-        showToast((res && res.error) || T("shell.auto_hide_failed"));
-      }
-    });
-  });
 
   if (minimizeBtnEl) {
     minimizeBtnEl.addEventListener("click", function () {
@@ -13080,7 +13330,7 @@
       ev.preventDefault();
       closeContextMenu();
       var nextOpen = !drawerEl.classList.contains("is-open");
-      // The backend toggles: a docked sidebar is tucked away at its edge then (with auto-hide on), as with the global
+      // The backend toggles: a docked sidebar is tucked away at its edge then (unless it is pinned), as with the global
       // shortcut (macOS has none; this one is the shortcut there).
       window.DotBridgeData.toggleDrawer(window.DotBridgeData.hasBackend() ? null : nextOpen).then(function (res) {
         if (res && res.ok === false) {
@@ -13115,11 +13365,8 @@
   window.DotBridgeData.bindWindowDrag(drawerEl.querySelector(".drawer-top"), "drawer");
   window.DotBridgeData.onReady(function () {
     renderWindowButtons();
-    window.DotBridgeData.drawerOnTop().then(function (res) {
-      if (res && res.ok !== false) renderPin(res.on_top);
-    });
-    window.DotBridgeData.drawerAutoHide().then(function (res) {
-      if (res && res.ok !== false) renderAutoHide(res.auto_hide);
+    window.DotBridgeData.drawerPinned().then(function (res) {
+      if (res && res.ok !== false) renderPin(res.pinned);
     });
   });
 

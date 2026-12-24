@@ -7,7 +7,15 @@
  *   busy    it is reached after 1 second and takes the letter after 20
  *   silent  nothing happens
  *   closed  it closes after 4 seconds without taking it
- * With ?handoff=cli as well, one press goes to the default session. */
+ * With ?handoff=cli as well, one press goes to the default session.
+ * ?auto= : "Hand to AI automatically" of the first group (its dialog: ?open=auto; the pause switch: ?open=settings).
+ *   on            on, two people ticked; its letters: three sent by themselves (waiting, reached but busy, taken), and one
+ *                 for each reason (auto_held.code) for which a letter was not
+ *   off           off, one person ticked
+ *   no_workspace, hooks_off, no_session   on, and the reason why nothing can be sent now
+ *   paused        on, and paused in the settings
+ *   fail          on, and nothing can be saved
+ *   live          on; letter m1 is sent by itself after 4 seconds, reached at 5, busy at 8 and taken at 11 */
 (function () {
   "use strict";
 
@@ -28,7 +36,7 @@
   // What the preview takes for a setting that is not saved: the defaults of swall/settings.py (tests.test_settings
   // checks they are the same, and the two lists above too).
   var SETTING_DEFAULTS = {"theme": "system", "reminder_mode": "normal", "hotkey": "Alt+Z", "tray_enabled": false,
-                          "close_action": null, "drawer_on_top": true, "drawer_auto_hide": true};
+                          "close_action": null, "drawer_pinned": false};
   var MOD_ORDER = ["Ctrl", "Alt", "Shift"];
   var MOD_ALIASES = {
     ctrl: "Ctrl",
@@ -853,8 +861,7 @@
       })(),
       tray_enabled: Boolean(readStorage(TRAY_KEY, SETTING_DEFAULTS.tray_enabled)),
       close_action: readStorage(CLOSE_KEY, SETTING_DEFAULTS.close_action),
-      drawer_on_top: SETTING_DEFAULTS.drawer_on_top,
-      drawer_auto_hide: SETTING_DEFAULTS.drawer_auto_hide,
+      drawer_pinned: SETTING_DEFAULTS.drawer_pinned,
       drawer_open: true,
       chat_open: getQueryParam("chat_open") !== "0",
       // syncMockCounts() (second half of this file) writes the status line before every fetch.
@@ -2209,6 +2216,7 @@
         muted: g.muted === true,
         can_mute: !g.readonly,
         mute_reason: g.readonly ? "readonly" : null,
+        auto_handoff: Boolean(g.auto_handoff && g.auto_handoff.on && g.auto_handoff.from.length),
         // As drawer_data (clientapi.group_order): the preview's groups are listed in that order already.
         band: g.band || "active",
         shown_name: g.label || g.group,
@@ -2355,6 +2363,77 @@
         DotBridgeData.clientMarkRead(group, filename);
       });
     }
+  }
+
+  // ?auto= (see the head of this file): letters sent to the AI by themselves, and how the first group is set for it.
+  var autoPreset = nativeCard ? null : getQueryParam("auto");
+  if (["on", "off", "no_workspace", "hooks_off", "no_session", "paused", "fail", "live"].indexOf(autoPreset) === -1) {
+    autoPreset = null;
+  }
+  var mockAutoPaused = autoPreset === "paused";
+  if (autoPreset) mockAutoLetters();
+
+  function mockAutoRecord(title, change) {
+    return Object.assign({ id: "rec-auto-" + (++mockHandoffCounter), at: Date.now() / 1000, target: "claude-cli",
+      label: "Claude Code CLI", mode: "running", outcome: "queued_for_session", code: null, claimed_at: null,
+      session: { short: "1a2b1000", title: title }, can_wake: true, rung_at: null, note: true, origin: "auto" }, change);
+  }
+
+  function mockAutoLetters() {
+    var groupObj = mockState.groups[0];
+    var letters = mockState.messagesByGroup[groupObj.group];
+    var longName = "northern-marsh-tide-gauge-observatory-7";   // as long as an account's name can be
+    groupObj.members.push(longName);
+    groupObj.auto_handoff = { on: autoPreset !== "off", from: autoPreset === "off" ? ["reedfox"] : ["reedfox", longName] };
+    if (autoPreset === "no_workspace") groupObj.workdir = null;
+    groupObj.running_hooks = Boolean(groupObj.workdir) && autoPreset !== "hooks_off";
+    var first = letters.filter(function (m) { return m.filename === "m1"; })[0];
+    var model = letters.filter(function (m) { return m.filename === "m2"; })[0];
+    var now = Date.now() / 1000;
+    if (autoPreset === "live") {
+      var record = mockAutoRecord(MOCK_SESSIONS[0].title, {});
+      [[4, function (at) { record.at = at; first.handoffs = [record]; }],
+        [5, function (at) { record.rung_at = at; }],
+        [11, function (at) { Object.assign(record, { outcome: "claimed", claimed_at: at }); }]].forEach(function (step) {
+        setTimeout(function () {
+          step[1](Date.now() / 1000);
+          if (window.DotBridgeV2 && window.DotBridgeV2.refresh) window.DotBridgeV2.refresh();
+        }, step[0] * 1000);
+      });
+      return;
+    }
+    if (autoPreset !== "on") return;
+    first.handoffs = [mockAutoRecord(MOCK_SESSIONS[0].title, { at: now - 60 })];
+    model.handoffs = [mockAutoRecord(MOCK_SESSIONS[0].title, { at: now - 600, outcome: "claimed", claimed_at: now - 590 })];
+    /* i18n-exempt-begin: preview user content (letters) */
+    [
+      { title: "雨量筒换新", handoffs: [mockAutoRecord(MOCK_SESSIONS[1].title, { at: now - 30, rung_at: now - 20 })] },
+      { title: "潮位换算脚本", auto_held: { code: "pusher_other", who: longName } },
+      { title: "东岸样点照片", auto_held: { code: "pusher_unknown", who: null } },
+      { title: "清理旧数据目录", risk_level: "medium", auto_held: { code: "risk", who: null } },
+      { title: "风向标读数", risk_level: null, key_points: [], auto_held: { code: "no_analysis", who: null } },
+      { title: "周报格式", auto_held: { code: "group_alert", who: null } },
+      { title: "芦苇高度记录", auto_held: { code: "no_session", who: null } },
+      { title: "值班表", auto_held: { code: "paused", who: null } },
+      { title: "浮标电池", auto_held: { code: "many", who: null } }
+    ].forEach(function (sample, i) {
+      var name = "a" + (i + 1);
+      letters.push(Object.assign(clone(model), { key: groupObj.group + "/inbox/" + name, filename: name, from: "reedfox",
+        sender: "reedfox", type: "提问", time: "2032-04-11T15:" + (10 + i) + ":00", summary: "请看一下“" + sample.title + "”。",
+        queue_key: JSON.stringify([groupObj.group, name, mockHexHash("auto:" + name)]), handoffs: [] }, sample));
+    });
+    /* i18n-exempt-end */
+  }
+
+  // As client_auto_handoff answers.
+  function mockAutoState(groupObj) {
+    var rule = groupObj.auto_handoff || { on: false, from: [] };
+    var why = !groupObj.workdir ? "no_workspace" : groupObj.running_hooks !== true ? "hooks_off"
+      : groupObj.muted === true ? "muted" : autoPreset === "no_session" ? "no_session" : null;
+    return clone({ ok: true, group: groupObj.group, on: rule.on, paused: mockAutoPaused,
+      members: (groupObj.members || []).filter(function (name) { return name !== groupObj.me; }).map(function (name) {
+        return { name: name, trusted: rule.from.indexOf(name) !== -1 };
+      }), ready: !why, why: why });
   }
 
   // Whether an AI has got what was handed off: then it is marked as read (not for the folder or a copied prompt).
@@ -2547,7 +2626,7 @@
   }
 
   function mockGlobalPreview() {
-    return { files: MOCK_GLOBAL_FILES.slice(), in_git: [], linked: [], missing: [], confirm: "mock-confirm",
+    return { files: MOCK_GLOBAL_FILES.slice(), in_git: [], linked: [], confirm: "mock-confirm",
       body: "<!-- BEGIN Dot Bridge -->\n" + previewText("preview.global_rules_sample") + "\n<!-- END Dot Bridge -->\n" };
   }
 
@@ -3218,6 +3297,7 @@
         pending: computeMockPending(),
         starred: mockState.starred,
         group_list_quiet_open: mockState.group_list_quiet_open === true,
+        auto_handoff_offered: true,
         discovered: mockDiscovered(),
         reminder_mode: mockState.reminder_mode,
         hotkey: mockState.hotkey,
@@ -3865,7 +3945,8 @@
             }
             msg.handoffs = (msg.handoffs || []).concat([record]);
             if (outcome.outcome === "queued_for_session") mockSessionMeets(record, l.group, l.filename, into);
-            results.push(Object.assign({ group: l.group, filename: l.filename, blob: null, mode: way, session: said }, outcome));
+            results.push(Object.assign({ group: l.group, filename: l.filename, blob: null, mode: way, session: said,
+              can_wake: into ? into.can_wake : null }, outcome));
           });
         });
         var ok = results.some(function (r) { return r.outcome !== "failed"; });
@@ -4002,28 +4083,13 @@
       return Promise.resolve({ ok: true });
     },
 
-    // The sidebar's pin: whether it stays above other windows (on unless switched off).
-    drawerOnTop: function () {
+    // The sidebar's pin. On: it stays out, above other windows. Off: docked, it tucks itself away at the edge once
+    // the pointer has left it.
+    drawerPinned: function () {
       if (isPywebviewPresent()) {
-        return callApi("client_drawer_on_top", []);
+        return callApi("client_drawer_pinned", []);
       }
-      return Promise.resolve({ ok: true, on_top: mockState.drawer_on_top !== false });
-    },
-
-    // Whether a docked sidebar tucks itself away at the edge once the pointer has left it (on unless switched off).
-    drawerAutoHide: function () {
-      if (isPywebviewPresent()) {
-        return callApi("client_drawer_auto_hide", []);
-      }
-      return Promise.resolve({ ok: true, auto_hide: mockState.drawer_auto_hide });
-    },
-
-    setDrawerAutoHide: function (autoHide) {
-      if (isPywebviewPresent()) {
-        return callApi("set_drawer_auto_hide", [autoHide]);
-      }
-      mockState.drawer_auto_hide = autoHide;
-      return Promise.resolve({ ok: true, auto_hide: autoHide });
+      return Promise.resolve({ ok: true, pinned: mockState.drawer_pinned });
     },
 
     // What keeps a docked sidebar out while the pointer is away, all of it (reasons) for the page loaded at
@@ -4044,13 +4110,12 @@
       return Promise.resolve({ ok: true, current: true });
     },
 
-    setDrawerOnTop: function (onTop) {
-      var flag = onTop === true;
+    setDrawerPinned: function (pinned) {
       if (isPywebviewPresent()) {
-        return callApi("set_drawer_on_top", [flag]);
+        return callApi("set_drawer_pinned", [pinned]);
       }
-      mockState.drawer_on_top = flag;
-      return Promise.resolve({ ok: true, on_top: flag });
+      mockState.drawer_pinned = pinned;
+      return Promise.resolve({ ok: true, pinned: pinned });
     },
 
     // The sidebar's window buttons: minimize only the sidebar; close it. Closing puts both windows away in the tray
@@ -4952,6 +5017,24 @@
         sha: mockHexHash("pushed:" + previewHash).slice(0, 40) });
     },
 
+    // Whether letters of the people ticked in this group go to the AI by themselves, and why they cannot now; on and
+    // names (all that are ticked) save it. Both answer {group, on, paused, members: [{name, trusted}], ready, why}.
+    autoHandoff: function (group) {
+      if (isPywebviewPresent()) return callApi("client_auto_handoff", [group]);
+      var groupObj = findMockGroup(group);
+      return Promise.resolve(groupObj ? mockAutoState(groupObj) : { ok: false, error: previewText("preview.group_missing") });
+    },
+
+    setAutoHandoff: function (group, on, names) {
+      if (isPywebviewPresent()) return callApi("client_set_auto_handoff", [group, on === true, names]);
+      var groupObj = findMockGroup(group);
+      if (!groupObj || autoPreset === "fail") {
+        return Promise.resolve({ ok: false, error: previewText(groupObj ? "preview.op_failed" : "preview.group_missing") });
+      }
+      groupObj.auto_handoff = { on: on === true, from: names.slice() };
+      return Promise.resolve(mockAutoState(groupObj));
+    },
+
     leaveGroupPreview: function (key) {
       if (isPywebviewPresent()) {
         return callApi("client_leave_group_preview", [key]);
@@ -5599,6 +5682,10 @@
         device_save_path: setupMock.device_save_dir || "/demo/files",
         backend: setupMock.backend,
         choice_required: Boolean(setupMock.choice_required),
+        auto_handoff_paused: mockAutoPaused,
+        auto_handoff_used: mockState.groups.some(function (g) {
+          return Boolean(g.auto_handoff && g.auto_handoff.on && g.auto_handoff.from.length);
+        }),
         skip_notice: setupMockMsg(setupMock.language, "skip_notice")
       }));
     },
@@ -5610,7 +5697,7 @@
       if (!values || typeof values !== "object" || !Object.keys(values).length
           || Object.keys(values).some(function (k) {
             return ["language", "default_workdir", "device_save_dir", "project_instructions",
-              "global_instructions", "global_confirm", "group_list_quiet_open"].indexOf(k) === -1;
+              "global_instructions", "global_confirm", "group_list_quiet_open", "auto_handoff_paused"].indexOf(k) === -1;
           })) {
         return Promise.resolve({ ok: false, error: previewText("preview.invalid_args") });
       }
@@ -5651,6 +5738,12 @@
           return Promise.resolve({ok: false, error: setupMockMsg(setupMock.language, "invalid_argument")});
         }
         mockState.group_list_quiet_open = values.group_list_quiet_open;
+      }
+      if (Object.prototype.hasOwnProperty.call(values, "auto_handoff_paused")) {
+        if (typeof values.auto_handoff_paused !== "boolean" || autoPreset === "fail") {
+          return Promise.resolve({ok: false, error: setupMockMsg(setupMock.language, "invalid_argument")});
+        }
+        mockAutoPaused = values.auto_handoff_paused;
       }
       if (Object.prototype.hasOwnProperty.call(values, "default_workdir")) {
         var wd = values.default_workdir;
