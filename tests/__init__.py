@@ -30,6 +30,10 @@ tempfile.tempdir = os.path.realpath(tempfile.gettempdir())
 _home = tempfile.TemporaryDirectory()
 os.environ.pop("CLAUDE_CONFIG_DIR", None)
 os.environ.update(HOME=_home.name, USERPROFILE=_home.name, CODEX_HOME=os.path.join(_home.name, ".codex"))
+if os.name == "nt":
+    # Without it Windows has no LocalApplicationData for this home, and a PowerShell that runs long enough writes its
+    # module cache to Microsoft/ in the folder the tests run in.
+    os.makedirs(os.path.join(_home.name, "AppData", "Local"))
 
 # Every private Git home a test makes would run the Mac's `security` four times. MAC_KEYCHAINS is the real step
 # (tests.test_toolrun).
