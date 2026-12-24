@@ -125,14 +125,30 @@ def visible(rect, monitors):
     return False
 
 
+def least(minimum, work):
+    """The smallest a window may be made on this work area: minimum, or all there is of a smaller one."""
+    left, top, right, bottom = work
+    return min(minimum[0], right - left), min(minimum[1], bottom - top)
+
+
+def within(rect, monitors):
+    """rect moved, and cut where it is larger, to lie inside the work area of its display."""
+    x, y, width, height = rect
+    left, top, right, bottom = monitor_of(rect, monitors)[1]
+    width, height = min(width, right - left), min(height, bottom - top)
+    return [max(left, min(x, right - width)), max(top, min(y, bottom - height)), width, height]
+
+
 def restore(rect, monitors, minimum=(1, 1)):
     """A saved window checked against the current displays, or None for the default place.
-    A window larger than the work area it is on shrinks (not below minimum) and moves inside it."""
+    A window larger than the work area it is on shrinks (not below minimum, where there is room for that) and moves
+    inside it."""
     if not valid(rect):
         return None
     x, y, width, height = rect
-    left, top, right, bottom = monitor_of(rect, monitors)[1]
+    work = left, top, right, bottom = monitor_of(rect, monitors)[1]
     if width > right - left or height > bottom - top:
+        minimum = least(minimum, work)
         width = max(minimum[0], min(width, right - left))
         height = max(minimum[1], min(height, bottom - top))
         x, y = max(left, min(x, right - width)), max(top, min(y, bottom - height))
@@ -183,7 +199,8 @@ def chat(settings, monitors, beside, minimum):
         return rect
     size = kept[2:] if valid(kept) else settings.get("chat_size")
     width, height = size if isinstance(size, list) and valid([0, 0, *size]) else CHAT_SIZE
-    left, top, right, bottom = monitor_of(beside, monitors)[1]
+    work = left, top, right, bottom = monitor_of(beside, monitors)[1]
+    minimum = least(minimum, work)
     width = max(minimum[0], min(width, right - left))
     height = max(minimum[1], min(height, bottom - top))
     x, _, right_of, _ = _edges(beside)

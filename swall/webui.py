@@ -1595,7 +1595,8 @@ def _geometry(area, drawer=True, chat_size=None):
         width, height = chat_size
     width, height = min(width, right - left), min(height, bottom - top)
     if sys.platform == "win32":
-        width, height = max(_CHAT_MIN_SIZE[0], width), max(_CHAT_MIN_SIZE[1], height)
+        least = placement.least(_CHAT_MIN_SIZE, area)
+        width, height = max(least[0], width), max(least[1], height)
     return width, height, left + max(0, right - left - width) // 2, top + max(0, bottom - top - height) // 2
 
 
@@ -1772,6 +1773,48 @@ def _redock(api):
     from System import Action
     form = window.native
     form.Invoke(Action(lambda: _set_form_rect(form, rect)))
+
+
+class _KeptInside:
+    """Windows: when displays, scale or taskbar change, a window that the system does not keep in reach, having no
+    frame of its own, is moved into its display's work area, and cut to it: else the buttons along its bottom stay
+    below the screen (a remote desktop made smaller). When there is room again it goes back to what it was, unless
+    the user has moved or sized it since. Between such changes it stays wherever the user puts it."""
+
+    def __init__(self, window):
+        self.window, self.monitors, self.wanted, self.placed = window, None, None, None
+
+    def look(self):
+        form = self.window.native
+        if form is None:
+            return   # not made yet
+        try:
+            monitors = _display_list()
+        except (AttributeError, OSError, ZeroDivisionError):
+            return
+        if self.monitors is None:
+            self.monitors = monitors   # it was placed for these just now
+        if monitors == self.monitors:
+            return
+        from System import Action
+        with suppress(Exception):   # a window that is going away
+            form.BeginInvoke(Action(lambda: self.place(form, monitors)))   # its thread may be waiting to close it (_post_setup)
+
+    def place(self, form, monitors):
+        from System.Drawing import Size
+        rect = _form_rect(form)
+        if rect is None:
+            return   # minimized: the next look finds the same change
+        self.monitors = monitors
+        if rect != self.placed:
+            self.wanted = rect
+        target = placement.within(self.wanted, monitors)
+        scale = _form_scale(form)
+        form.MinimumSize = Size(*(round(n * scale) for n in placement.least(
+            _CHAT_MIN_SIZE, placement.monitor_of(target, monitors)[1])))
+        if target != rect:
+            _set_form_rect(form, target)
+        self.placed = _form_rect(form)
 
 
 def _place_docked(api, card, rect):
@@ -2335,7 +2378,10 @@ def _enable_chat_resize(form, *, overlay=False):
 
     def scale_frame(dpi):
         form.Padding = Padding(0 if overlay else max(1, round(6 * dpi / 96)))
-        form.MinimumSize = Size(*(round(n * dpi / 96) for n in _CHAT_MIN_SIZE))
+        area = form.Bounds
+        work = placement.monitor_of([round(n * 96 / dpi) for n in (area.X, area.Y, area.Width, area.Height)],
+                                    _monitors())[1]
+        form.MinimumSize = Size(*(round(n * dpi / 96) for n in placement.least(_CHAT_MIN_SIZE, work)))
 
     def edge_at(event):
         edge = form.Padding.Left
@@ -2682,6 +2728,7 @@ def _watch_ui(api, token, stop, wait_request=None):
     previous_dark = None
     next_theme_check = 0
     next_display_check = 0
+    chat_kept = None
     next_refresh = 0
     # A session woken for a handoff, taking it in, starting or ending changes these folders: the records follow at
     # once (handoff.settle_sessions writes state.json, which refreshes the windows below).
@@ -2804,6 +2851,11 @@ def _watch_ui(api, token, stop, wait_request=None):
             if sys.platform in ("win32", "darwin") and time.monotonic() >= next_display_check:
                 next_display_check = time.monotonic() + 2  # taskbar, Dock, scale and display changes
                 _redock(api)
+                chat = api._chat_window
+                if sys.platform == "win32" and chat is not None:
+                    chat_kept = chat_kept or _KeptInside(chat)
+                    if api._chat_card is None or not _animating(api._chat_card):
+                        chat_kept.look()
         except Exception:
             if stop.is_set():
                 return  # A native form may have been disposed during theme application.
@@ -2998,7 +3050,8 @@ def _start_shell(webview, api, token, gui, scan_focus):
         x, y, width, height = api._chat_rect if chat else api._drawer_rect
         name = "chat" if chat else "drawer"
         options = dict(width=width, height=height, x=x, y=y, hidden=True,
-                       min_size=_CHAT_MIN_SIZE if chat else (1, 1),
+                       min_size=(placement.least(_CHAT_MIN_SIZE, placement.monitor_of(api._chat_rect, monitors)[1])
+                                 if chat else (1, 1)),
                        resizable=chat, on_top=not chat and _drawer_on_top(api), frameless=True, easy_drag=False,
                        transparent=vibrant, background_color=color,
                        vibrancy=vibrant, shadow=sys.platform != "win32", js_api=_NoBridgeAttributes())
@@ -3381,8 +3434,12 @@ def _watch_setup(api, window, request, token, stop):
         elif sys.platform == "darwin":
             desktop._focus_mac(os.getpid())
 
+    kept, looks = _KeptInside(window) if sys.platform == "win32" else None, 0
     while not stop.wait(0.25):
         try:
+            if kept is not None and looks % 8 == 0:   # every two seconds, as the sidebar (_redock)
+                kept.look()
+            looks += 1
             focus = read_json(request)
             step = focus.get("step") if isinstance(focus, dict) else None
             if (focus.get("token") if isinstance(focus, dict) else focus) != token:
@@ -3461,7 +3518,8 @@ def run_setup(config, store, *, config_path=None):
             webview, gui = _webview_backend()
             api = _Wizard(config, store, config_path=config_path)
             api._drawer_open = False
-            width, height, x, y = _geometry(_work_area(webview), drawer=False, chat_size=[880, 640])
+            area = _work_area(webview)
+            width, height, x, y = _geometry(area, drawer=False, chat_size=[880, 640])
             vibrant = sys.platform == "darwin" and _mac_vibrancy()
             url = (Path(__file__).with_name("web") / "v2/setup.html").as_uri()
             url += "#setup-window" + (f"?step={step}" if step else "")
@@ -3469,7 +3527,7 @@ def run_setup(config, store, *, config_path=None):
             title = _setup_title(_window_language(api), version)
             window = webview.create_window(
                 title, url, width=width, height=height, x=x, y=y,
-                min_size=_CHAT_MIN_SIZE, resizable=True, frameless=True, easy_drag=False,
+                min_size=placement.least(_CHAT_MIN_SIZE, area), resizable=True, frameless=True, easy_drag=False,
                 transparent=vibrant, vibrancy=vibrant, shadow=sys.platform != "win32",
                 background_color=_card_color(_dark(api.client_theme())), js_api=_NoBridgeAttributes())
             api._window = window

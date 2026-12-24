@@ -108,7 +108,7 @@ class PlacementTests(unittest.TestCase):
         self.assertEqual(placement.restore([200, 100, 1400, 900], DISPLAYS), [0, 0, 1280, 752])
         self.assertEqual(placement.restore([600, 300, 900, 600], DISPLAYS), [600, 300, 900, 600])
         self.assertEqual(placement.restore([100, 100, 1400, 600], DISPLAYS, minimum=(1300, 520)),
-                         [0, 100, 1300, 600])
+                         [0, 100, 1280, 600])   # never wider than there is room
 
     def test_floating_sidebar_is_cut_to_the_height_of_its_work_area(self):
         self.assertEqual(placement.floating([500, 300, 320, 1052], DISPLAYS), [500, 300, 320, 752])
@@ -185,9 +185,9 @@ class PlacementTests(unittest.TestCase):
         # No room for the minimum on either side: the minimum width against the edge of the wider side,
         # so the close button (22 to 52 px from the card's right end) stays clear of the sidebar.
         self.assertEqual(placement.chat({}, DISPLAYS, [480, 100, 320, 600], MINIMUM), [0, 16, 480, 720])
-        for work, sidebar, card in (((0, 0, 800, 500), [466, 14, 320, 472], [0, 0, 480, 520]),
+        for work, sidebar, card in (((0, 0, 800, 500), [466, 14, 320, 472], [0, 0, 480, 500]),
                                     ((0, 0, 819, 566), [485, 14, 320, 538], [0, 0, 480, 566]),
-                                    ((0, 0, 800, 500), [14, 14, 320, 472], [320, 0, 480, 520])):
+                                    ((0, 0, 800, 500), [14, 14, 320, 472], [320, 0, 480, 500])):
             self.assertEqual(placement.chat({}, [(work, work)], sidebar, MINIMUM), card)
             close = card[0] + card[2] - 52, card[0] + card[2] - 22
             self.assertTrue(close[1] <= sidebar[0] or close[0] >= sidebar[0] + sidebar[2], (card, sidebar))

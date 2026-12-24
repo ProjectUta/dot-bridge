@@ -3633,9 +3633,13 @@ function load(platform, hash, search = "") {
                    "System.Drawing": NS(Size=lambda w, h: (w, h))}
         move, down, leave = form.MouseMove, form.MouseDown, form.MouseLeave
         end, dpi = form.ResizeEnd, form.DpiChanged
-        with patch.dict(sys.modules, modules), patch.object(ctypes, "windll", NS(user32=user), create=True):
+        work = [0, 0, 1280, 760]
+        with patch.dict(sys.modules, modules), patch.object(ctypes, "windll", NS(user32=user), create=True), \
+                patch.object(webui, "_monitors", side_effect=lambda: [((0, 0, 1280, 800), tuple(work))]):
             chat = MagicMock()
             chat.Handle.ToInt64.return_value = 456
+            for fake in (chat, form):
+                fake.Bounds = NS(X=0, Y=0, Width=960, Height=1080)
             chat_dpi = chat.DpiChanged
             webui._enable_chat_resize(chat, overlay=True)
             self.assertEqual((chat.Padding.Left, chat.MinimumSize), (0, (720, 780)))
@@ -3666,6 +3670,63 @@ function load(platform, hash, search = "") {
 
             dpi.__iadd__.call_args.args[0](form, NS(DeviceDpiNew=192))
             self.assertEqual((form.Padding.Left, form.MinimumSize), (12, (960, 1040)))
+            work[3] = 440   # a display with less room than that: all there is
+            dpi.__iadd__.call_args.args[0](form, NS(DeviceDpiNew=144))
+            self.assertEqual(form.MinimumSize, (720, 660))
+
+    def test_window_without_a_system_frame_stays_inside_a_display_that_gets_smaller(self):
+        """The wizard on a remote desktop made smaller: its last button was below the screen."""
+        from types import SimpleNamespace as NS
+        big, small = [((0, 0, 1920, 1080), (0, 0, 1920, 1040))], [((0, 0, 1024, 600), (0, 0, 1024, 560))]
+        tiny = [((0, 0, 800, 480), (0, 0, 800, 440))]
+
+        class Form:
+            WindowState, MinimumSize, Bounds = "Normal", None, NS(X=520, Y=200, Width=880, Height=640)
+
+            def BeginInvoke(self, action):
+                action()
+
+            def SetBounds(self, x, y, width, height):
+                self.Bounds = NS(X=x, Y=y, Width=max(width, self.MinimumSize[0]), Height=max(height, self.MinimumSize[1]))
+
+            def at(self):
+                return webui._form_rect(self)
+        form, now = Form(), [big]
+        modules = {"System": NS(Action=lambda call: call), "System.Drawing": NS(Size=lambda w, h: (w, h))}
+        with patch.dict(sys.modules, modules), patch.object(webui, "_form_scale", return_value=1), \
+                patch.object(webui, "_display_list", side_effect=lambda: now[0]):
+            window = NS(native=None)
+            kept = webui._KeptInside(window)
+            kept.look()                                          # asked before there is a window
+            window.native = form
+
+            def look(monitors):
+                now[0] = monitors
+                kept.look()
+                return form.at()
+            first = look(big)
+            self.assertEqual(first, [520, 200, 880, 640])
+            self.assertEqual(look(small), [144, 0, 880, 560])
+            self.assertEqual(look(tiny), [0, 0, 800, 440])       # less than the usual minimum
+            self.assertEqual(look(big), first)                   # there is room again
+            self.assertEqual(form.MinimumSize, webui._CHAT_MIN_SIZE)
+            form.SetBounds(1500, 700, 880, 640)                  # the user leaves it partly outside: that is up to them
+            self.assertEqual(look(big), [1500, 700, 880, 640])
+            look(small)
+            form.SetBounds(100, 20, 600, 530)                    # the user's own size, meant for the small display
+            self.assertEqual(look(big), [100, 20, 600, 530])
+            form.WindowState = "Minimized"
+            look(tiny)
+            form.WindowState = "Normal"
+            self.assertEqual(look(tiny), [100, 0, 600, 440])     # noticed when it is back
+
+    def test_wizard_opens_no_larger_than_the_display(self):
+        for area, size in (((0, 0, 1920, 1040), (880, 640)), ((0, 0, 853, 440), (853, 440)),
+                           ((0, 40, 420, 700), (420, 640))):
+            with self.subTest(area=area), patch.object(sys, "platform", "win32"):
+                width, height, x, y = webui._geometry(area, drawer=False, chat_size=[880, 640])
+                self.assertEqual((width, height), size)
+                self.assertTrue(area[0] <= x and area[1] <= y and x + width <= area[2] and y + height <= area[3])
 
     def test_windows_restores_outer_bounds_after_removing_frame(self):
         import ctypes
