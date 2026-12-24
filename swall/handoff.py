@@ -1149,7 +1149,8 @@ def settle_sessions(store, config, now=None, *, config_path=None):
         # In the records now. One no record names yet stays: a session took it before handoff_confirm wrote the
         # record, which the next settle finds (sweep removes one never named after SESSION_DAYS).
         if (path.stem + ".json" if path.suffix == ".taking" else path.name) in named:
-            path.unlink(missing_ok=True)
+            with contextlib.suppress(OSError):   # the scan or the window reads it this moment: the next settle
+                path.unlink(missing_ok=True)
     for key in claimed:
         repo = by_group.get(json.loads(key)[0])
         if repo is not None:   # a group no longer configured has nothing to mark

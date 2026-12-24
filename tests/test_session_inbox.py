@@ -937,6 +937,24 @@ class SettleTests(_On):
         self.assertEqual((self.reads(), self.outcomes()), ([], [("claimed", None)]))
         self.assertTrue(self.message(A)["pending"])
 
+    def test_a_file_that_is_being_read_this_moment_stops_no_letter_from_being_marked(self):
+        # The scan and the window settle at once: on Windows one cannot delete what the other is reading.
+        self.running()
+        self.assertIn("[Dot Bridge]", self.prompt("fast-session"))
+        claimed, real = Path(session_inbox.claimed_dir(self.store.data)), Path.unlink
+
+        def unlink(path, missing_ok=False):
+            if path.parent == claimed:
+                raise PermissionError(13, "in use", str(path))
+            real(path, missing_ok=missing_ok)
+
+        with patch.object(Path, "unlink", unlink):
+            self.assertTrue(handoff.settle_sessions(self.store, self.config))
+        self.assertEqual((self.reads(), self.outcomes()), ([self.key], [("claimed", None)]))
+        self.assertEqual(len(list(claimed.iterdir())), 1)
+        self.assertFalse(handoff.settle_sessions(self.store, self.config))   # the next one removes it, and marks nothing
+        self.assertEqual((self.reads(), list(claimed.iterdir())), ([self.key], []))
+
     def test_each_letter_a_session_took_is_marked_unless_it_is_not_waiting_any_more(self):
         other = self.queue(B)
         self.running(A, B)   # one handoff file
