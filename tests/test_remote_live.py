@@ -13,7 +13,7 @@ from threading import Thread
 from unittest.mock import patch
 
 import main
-from swall import (device_protocol as p, live_wire, remote_brief, remote_groups as groups, remote_live, send, session_ask,
+from swall import (device_protocol as p, i18n, live_wire, remote_brief, remote_groups as groups, remote_live, send, session_ask,
                    session_brief, session_inbox)
 from tests.test_remote_groups import RemoteGroupsFixture
 
@@ -126,6 +126,19 @@ class RemoteLiveTests(RemoteGroupsFixture):
         # A computer that says nothing any more is away, and its session is not shown as if it were at work.
         self.now += remote_live.AWAY + 1
         self.assertEqual(self.seen()["sessions"][0]["state"], "away")
+
+    def test_where_the_folder_is_stays_here(self):
+        here, data = str(self.folders["notebook"]), str(self.b._store.data)
+        for lang in ("zh", "en", "ja"):
+            self.wrote(said("user", i18n.t("handoff_prompt", lang, path=os.path.join(data, "handoff", "x.md"))))
+        self.wrote(said("assistant", f"I read {data.upper()}\\handoff\\x.md and changed {here}\\src\\a.py, "
+                                     + here.replace("\\", "/") + "/b.py and " + json.dumps(here)))
+        self.pass_time()
+        row, = self.seen()["sessions"]
+        self.assertEqual([[who, text] for who, _, text in row["said"]],
+                         [["ai", r'I read …\handoff\x.md and changed …\src\a.py, …/b.py and "…"']])
+        everything = b"".join(self.post.files.values()).lower()
+        self.assertNotIn(json.dumps(here)[1:-1].lower().encode(), everything)
 
     def test_what_is_said_stays_here_when_the_user_wants_that(self):
         self.choose(share=False)

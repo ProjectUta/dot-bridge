@@ -5,7 +5,8 @@ in one signed file of its own (live_wire), replaced as a whole whenever somethin
 
 - session: one open in the folder this computer chose for the group: {"id": its key, "title", "state", "at", "said":
   [[who, at, text], …]}. said is what the user and the AI said in it, the last of it, and nothing else: no commands, no
-  files, nothing they gave back; tokens and keys are masked. A group's setting on a computer (share) leaves said out.
+  files, nothing they gave back; tokens and keys are masked, and so is where the folder is on this computer. A group's
+  setting on a computer (share) leaves said out.
 - ask: what Claude Code asks there and waits for (session_ask): {"id", "group", "session", "tool", "at", "text", "cut",
   "questions"}.
 - reply: the user's answer to the ask of another computer: {"ask", "of": the ask's digest, "to", "do", "text",
@@ -65,10 +66,18 @@ def _title(text):
 
 # ---- What is said in a session
 
-class Said:
-    """The last of what was said in one session, read from its transcript as it grows."""
+def _place(path):
+    """A folder as a text may spell it."""
+    parts = [re.escape(part) for part in re.split(r"[\\/]+", os.fspath(path)) if part]
+    return re.compile((r"[\\/]*" if parts[0][-1:] != ":" else "") + r"[\\/]+".join(parts), re.I)
 
-    def __init__(self, path):
+
+class Said:
+    """The last of what was said in one session, read from its transcript as it grows. folder: where it is open; data:
+    this installation's, which only what Dot Bridge itself says at the start of a session names."""
+
+    def __init__(self, path, folder, data):
+        self.folder, self.data = _place(folder), _place(data)
         self.path, self.offset, self.rows, self.state = path, None, [], "idle"
         self.title = ""     # the name Claude Code gave the session by itself
 
@@ -118,10 +127,11 @@ class Said:
             origin = row.get("origin")
             if isinstance(origin, dict) and origin.get("kind") != "human":
                 return
-            texts = [text for text in texts if not re.match(r"\s*<[a-z][\w-]*>", text)]
+            texts = [text for text in texts if not re.match(r"\s*<[a-z][\w-]*>", text) and not self.data.search(text)]
         else:
             self.state = "idle" if message.get("stop_reason") in ("end_turn", "stop_sequence", "refusal") else "busy"
         for text in texts:
+            text = self.folder.sub("…", self.data.sub("…", text))
             self.rows.append(["user" if kind == "user" else "ai", str(row.get("timestamp"))[:19] + "Z", text])
 
     def last(self):
@@ -412,7 +422,7 @@ class Live:
                 path = record.get("transcript")
                 said = self.said.get(row["id"])
                 if isinstance(path, str) and (said is None or said.path != path):
-                    said = self.said[row["id"]] = Said(path)
+                    said = self.said[row["id"]] = Said(path, folder, self.store.data)
                 if said is not None:
                     said.look()
                     seen.add(row["id"])
