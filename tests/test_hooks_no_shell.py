@@ -68,13 +68,15 @@ class VersionTests(unittest.TestCase):
     def test_without_a_shell_on_windows_from_the_version_that_takes_arguments(self):
         for version, git_bash, form in (((2, 1, 138), GIT_BASH, "bash"), ((2, 1, 138), None, "powershell"),
                                         ((2, 1, 139), GIT_BASH, installer.NO_SHELL), ((2, 1, 139), None, installer.NO_SHELL),
-                                        ((2, 1, 139), installer.NOT_SURE, installer.NO_SHELL), (None, None, installer.NO_SHELL)):
+                                        ((2, 1, 139), installer.NOT_SURE, installer.NO_SHELL),
+                                        (None, None, installer.NO_SHELL), ((), GIT_BASH, "bash")):   # (): no answer in time
             with self.subTest(version=version, git_bash=git_bash), \
                     patch.object(installer, "claude_version", return_value=version), \
                     patch.object(installer, "git_bash", return_value=git_bash):
                 root = Path(os.path.abspath("install"))
                 self.assertEqual(installer.hook_shell(root), form if os.name == "nt" else "bash")
                 self.assertTrue(installer.hook_shell_sure(root))
+                self.assertTrue(installer.knows_file_changed(root))
 
 
 class SettingsTests(HookFixture):
@@ -106,7 +108,8 @@ class SettingsTests(HookFixture):
     def test_claude_code_is_asked_once_and_unknown_counts_as_new(self):
         from swall import backends, tools
         self.addCleanup(CLAUDE_VERSION.cache_clear)
-        for said, version in (("2.1.139", (2, 1, 139)), (None, None), (OSError("not there"), None)):
+        for said, version in (("2.1.139", (2, 1, 139)), (None, None), (OSError("not there"), None),
+                              (subprocess.TimeoutExpired("claude", 3), ())):
             with self.subTest(said=said), patch.object(backends, "command_prefix", return_value=["claude"]), \
                     patch.object(tools, "version_of", side_effect=[said]) as asked:
                 CLAUDE_VERSION.cache_clear()
@@ -149,6 +152,15 @@ class SettingsTests(HookFixture):
             self.shell = shell
             hooks.sync(self.root, read_json(self.config))
             self.assertEqual(self.entries(), self.expected(shell))
+        # Also where it cannot be told which shell it uses: only what is written for a shell keeps it.
+        self.enterContext(patch.object(hooks, "keeps_shells", return_value=True))
+        for before, after in (("bash", "bash"), (installer.NO_SHELL, "powershell")):
+            with self.subTest(before=before), patch.object(hooks, "keeps_shells", return_value=False):
+                self.shell = before
+                hooks.sync(self.root, read_json(self.config))
+            self.shell = "powershell"
+            hooks.sync(self.root, read_json(self.config))
+            self.assertEqual(self.entries(), self.expected(after))
 
     def test_taken_back_it_leaves_the_users_settings_as_they_were(self):
         self.path.parent.mkdir(exist_ok=True)
@@ -180,10 +192,47 @@ class SettingsTests(HookFixture):
             installer.unmerge_all(self.root, False)
         self.assertEqual(read_json(self.path)["hooks"], settings["hooks"])
 
+    def test_with_the_users_own_in_what_it_runs_it_is_theirs(self):
+        def theirs(entry):
+            if "args" in entry:
+                entry["args"][2] += "\nprint('mine')"
+            else:
+                entry["command"] += " && echo mine"
+        for shell in ("bash", installer.NO_SHELL):   # as it always was for a shell
+            for event in ("SessionStart", "UserPromptSubmit"):
+                with self.subTest(shell=shell, event=event), redirect_stdout(StringIO()):
+                    self.shell = shell
+                    self.link()
+                    settings = read_json(self.path)
+                    mine = settings["hooks"][event][0]["hooks"][0]
+                    theirs(mine)
+                    write_json(self.path, settings)
+                    for again in (self.start, lambda: hooks.sync(self.root, read_json(self.config)), self.link):
+                        again()
+                        self.assertEqual(self.entries().count(mine), 1)
+                    self.assertEqual(len(self.entries()), len(installer.HOOK_SUBCOMMANDS) + 1)   # ours beside it
+                    self.api().client_unlink_workdir(KEY)
+                    self.assertEqual(self.entries(), [mine])
+                    self.path.unlink()
+
+    def test_another_hook_that_names_our_main_is_not_ours(self):
+        self.path.parent.mkdir(exist_ok=True)
+        main = (self.root / "main.py").as_posix()
+        for args in ([main, "health"], ["-I", "-c", "print(1)", main]):
+            settings = {"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "python", "args": args}]}]}}
+            write_json(self.path, settings)
+            self.assertFalse(hooks.present(self.root, self.wd))
+            self.link()
+            self.api().client_unlink_workdir(KEY)
+            self.assertEqual(read_json(self.path), settings)
+
     def test_settings_that_cannot_be_parsed_still_say_whether_it_is_there(self):
         self.link()
         self.assertIsNotNone(installer._hook_left(self.root, self.wd, ()))
-        for text, there in ((self.path.read_text("utf-8") + "}", True), ('{"hooks": {}', False)):
+        whole = self.path.read_text("utf-8")
+        beside = read_json(self.path)
+        beside["hooks"]["SessionStart"].append("not a group")
+        for text, there in ((whole + "}", True), (f"[{whole}]", True), (json.dumps(beside), True), ('{"hooks": {}', False)):
             self.path.write_text(text, "utf-8")
             with self.subTest(there=there):
                 self.assertIs(hooks.present(self.root, self.wd), there)
@@ -193,12 +242,16 @@ class SettingsTests(HookFixture):
         self.link()
         settings = read_json(self.path)
         ours = settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]
-        ours["args"].append("--mine")   # the user's, which sync leaves
         old, now = Path(ours["command"]), self.root / "runtime/cpython/python.exe"
-        write_json(self.path, settings)
-        self.assertFalse(hooks._rewrite_python(self.path, self.root, [self.root / "another/python.exe"], now))
-        self.assertTrue(hooks._rewrite_python(self.path, self.root, [old], now))
-        self.assertEqual(read_json(self.path)["hooks"]["UserPromptSubmit"][0]["hooks"][0], dict(ours, command=now.as_posix()))
+        for theirs in (["--mine"], []):   # the user's, which sync leaves: after ours, then in what it runs
+            ours["args"] = [*ours["args"][:7], *theirs]
+            if not theirs:
+                ours["args"][2] += "\nprint('mine')"
+            write_json(self.path, settings)
+            self.assertFalse(hooks._rewrite_python(self.path, self.root, [self.root / "another/python.exe"], now))
+            self.assertTrue(hooks._rewrite_python(self.path, self.root, [old], now))
+            self.assertEqual(read_json(self.path)["hooks"]["UserPromptSubmit"][0]["hooks"][0],
+                             dict(ours, command=now.as_posix()))
 
     def test_a_session_that_opens_with_it_can_be_woken(self):
         self.link(running=False)
