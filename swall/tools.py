@@ -99,23 +99,29 @@ def app(backend):
     return Tool(backend, "app", app_installed(backend), None, None, APP_FOLDER[backend])
 
 
+def version_of(run):
+    """What a command line answers to --version (run: probe's), or None."""
+    result = run("--version")
+    match = re.search(rb"\b\d+\.\d+\.\d+\b", result.stdout or b"")
+    return match[0].decode("ascii") if not result.returncode and match else None
+
+
+def runner(backend, prefix):
+    """Runs the command line at prefix with some arguments: nothing of the environment but what it needs."""
+    from . import backends, toolrun
+    env = {k: os.environ[k] for k in backends.COMMON_ENV | backends.AUTH_ENV[backend] if k in os.environ}
+    return lambda *args: subprocess.run([*prefix, *args], cwd=toolrun.ROOT, env=env, stdin=subprocess.DEVNULL,
+                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=PROBE_SECONDS,
+                                        creationflags=toolrun.NO_WINDOW)
+
+
 def probe(backend, prefix):
     """(version, signed in) of the command line at prefix (backends.command_prefix): its --version, and for Claude
     and Codex what they say of their sign-in; None for what it does not say (Antigravity has nothing to ask)."""
-    from . import backends, toolrun
-    env = {k: os.environ[k] for k in backends.COMMON_ENV | backends.AUTH_ENV[backend] if k in os.environ}
-
-    def run(*args):
-        return subprocess.run([*prefix, *args], cwd=toolrun.ROOT, env=env, stdin=subprocess.DEVNULL,
-                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=PROBE_SECONDS,
-                              creationflags=toolrun.NO_WINDOW)
-
+    run = runner(backend, prefix)
     version = logged_in = None
     try:
-        result = run("--version")
-        match = re.search(rb"\b\d+\.\d+\.\d+\b", result.stdout)
-        if not result.returncode and match:
-            version = match[0].decode("ascii")
+        version = version_of(run)
         if backend == "claude":
             status = run("auth", "status", "--json")
             auth = json.loads(status.stdout) if status.returncode == 0 else {}

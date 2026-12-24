@@ -274,8 +274,8 @@ class SendTests(_Auto):
             "not GitHub": (patched(autohandoff, "group_github", return_value=""), "pusher_unknown"),
             "not checked": (record(scan_incomplete=True), "wait"),
             "a status file to check": (record(status_pending=True), "wait"),
-            "no folder": (patched(handoff, "workspace_view", return_value=(None, "missing")), "no_session"),
-            "hooks off": (patched(hooks, "takes_handoffs", return_value=False), "no_session"),
+            "no folder": (patched(handoff, "workspace_view", return_value=(None, "missing")), "no_workspace"),
+            "hooks off": (patched(hooks, "takes_handoffs", return_value=False), "hooks_off"),
             "cannot be woken": (sessions(can_wake=False), "no_session"),
             "maybe closed": (sessions(pid=None), "no_session"),
             "closed": (sessions(pid=self.gone), "no_session"),
@@ -449,6 +449,58 @@ class SendTests(_Auto):
         self.auto()   # there is room again: not for those that were too many, only for what came later
         self.assertEqual([self.sent(n) for n in (6, 7, 8, 9)], [[], [], [], ["queued_for_session"]])
 
+    def test_no_more_than_so_many_in_a_day_whatever_became_of_them(self):
+        """Its sender writes a letter again: another letter, and the one before waits no longer."""
+        with patch.object(autohandoff, "DAILY", 3):
+            for number in range(3):
+                self.push(1, body=f"Fruit {number}")
+                self.arrive(1)
+                self.auto()
+                self.assertEqual(self.sent(1)[-1:], ["queued_for_session"], number)
+                self.assertTrue(self.take())
+            self.push(1, body="Fruit 3")
+            self.arrive(1)
+            with patch.object(autohandoff, "DAILY", 4):   # the control: it is the count that keeps it
+                group = autohandoff.Group(self.store, self.config, self.repo, *self.store.snapshot(), self.path.parent)
+                self.assertEqual(group.room, 1)
+            self.auto()
+            self.assertEqual((self.sent(1), self.why(1)), (["claimed"] * 3, ("many", None)))
+            with self.store.edit() as state:   # a day on
+                for rows in state["handoffs"].values():
+                    for row in rows:
+                        row["at"] -= 86400
+            self.push(2)
+            self.arrive(1, 2)
+            self.auto()
+            self.assertEqual((self.sent(1), self.sent(2)), (["claimed"] * 3, ["queued_for_session"]))
+
+    def test_what_would_not_go_any_more_is_taken_back_while_it_waits(self):
+        def warned(state):
+            state["repos"][GROUP]["pending_warnings"] = ["tool.cmd"]
+
+        risky = dict(VALID, risk_level="high")
+        for case, change, left in (("nothing", None, [1, 2]), ("warning", warned, []),
+                                   ("risk", dict(analysis=risky), [2]), ("gone", "departed", [2])):
+            with self.subTest(case=case):
+                self.setUp()
+                self.push(1)
+                self.push(2)
+                self.arrive(1, 2)
+                self.auto()
+                before = self.waiting()
+                self.assertEqual((self.sent(1), self.sent(2), len(before)), (["queued_for_session"],) * 2 + (1,))
+                if callable(change):
+                    with self.store.edit() as state:
+                        change(state)
+                elif change:
+                    item, = (i for i in self.store.pending() if i["filename"] == name(1))
+                    self.store.put(item | (change if isinstance(change, dict) else
+                                           dict(parsed=dict(item["parsed"], departed=True))))
+                self.auto()
+                self.assertEqual([self.sent(n)[-1] == "queued_for_session" for n in (1, 2)], [n in left for n in (1, 2)])
+                self.assertEqual((self.waiting() == before, len(self.waiting())), (case == "nothing", bool(left)))
+                self.assertEqual((bool(self.take()), self.handoff_notices()), (bool(left), []))
+
     def test_one_file_at_a_time(self):
         self.push(1)
         self.arrive(1)
@@ -486,7 +538,10 @@ class SendTests(_Auto):
         self.assertTrue(self.api.client_mark_read(GROUP, name(1))["queued"])
         handoff.settle_sessions(self.store, self.config, config_path=self.path)
         self.assertEqual((self.sent(1), self.sent(2), self.sent(3)),
-                         (["unclaimed"], ["queued_for_session"], ["queued_for_session"]))
+                         (["unclaimed"],) * 3)
+        self.assertEqual((self.waiting(), self.why(2)), ([], ("wait", None)))
+        self.auto()   # looked at again before they go
+        self.assertEqual((self.sent(1), self.sent(2)), (["unclaimed"], ["unclaimed", "queued_for_session"]))
         said = self.prompt(SESSION)
         self.assertTrue(said.startswith("[Dot Bridge] 自动送来 2 封群友的信"), said)
         self.assertEqual(self.handoff_notices(), [])
@@ -559,16 +614,18 @@ class RaceTests(_Auto):
         self.assertEqual([self.sent(n) for n in (1, 2, 3)], [["queued_for_session"]] * 3)
         self.calls["launcher"].side_effect = OSError("no terminal")
         self.assertFalse(self.api.handoff_confirm(self.preview(name(1))["token"], "claude-cli", "new")["ok"])
-        self.assertEqual([self.sent(n) for n in (1, 2, 3)], [["unclaimed"]] + [["queued_for_session"]] * 2)
+        self.assertEqual([self.sent(n) for n in (1, 2, 3)], [["unclaimed"]] * 3)
+        self.auto()   # the other two of the file go again, without it
+        self.assertEqual([self.sent(n) for n in (1, 2, 3)], [["unclaimed"]] + [["unclaimed", "queued_for_session"]] * 2)
         # One that fails before anything is taken out of the inbox.
         gone = self.api.handoff_confirm(self.preview(name(2))["token"], "claude-cli", "running", base.key("never-there"))
         self.assertEqual((gone["ok"], gone["code"]), (False, "session_gone"))
-        self.assertEqual([self.sent(n) for n in (1, 2, 3)], [["unclaimed"]] * 2 + [["queued_for_session"]])
+        self.assertEqual([self.sent(n)[-1] for n in (1, 2, 3)], ["unclaimed"] * 3)
         self.auto()   # nor do they go on their own again
         said = self.take()
         self.assertTrue(said.startswith("[Dot Bridge] 自动送来一封"), said)
         self.assertEqual(self.file(3).split("\n\n")[0], handoff.t("handoff_auto_notice", "zh"))
-        self.assertEqual([self.sent(n) for n in (1, 2, 3)], [["unclaimed"], ["unclaimed"], ["claimed"]])
+        self.assertEqual([self.sent(n)[-1] for n in (1, 2, 3)], ["unclaimed", "unclaimed", "claimed"])
         self.assertEqual((self.store.read()["outbox"], self.handoff_notices()), ({}, []))
         self.click()   # the user tries again
 
@@ -881,6 +938,8 @@ class ApiTests(_Auto):
         self.assertFalse(api.client_set_preferences({"auto_handoff_paused": 1}).get("ok"))
         self.assertEqual(self.path.read_bytes(), before)
         self.assertTrue(api.client_set_auto_handoff(GROUP, True, ["Fern"])["ok"])
+        self.assertTrue(api.client_set_auto_handoff(GROUP, False, ["Fern", "Thistle"])["ok"])   # off: never refused
+        self.assertEqual(autohandoff.setting(read_json(self.path)["repos"][0]), (False, ["Fern"]))
 
     def test_paused_for_every_group_and_on_again(self):
         write_json(self.path, dict(self.config, other=[1]))
@@ -896,6 +955,12 @@ class ApiTests(_Auto):
         self.assertEqual((view["on"], view["paused"], view["ready"]), (True, True, True))
         self.auto()   # with the configuration as it was read before: the file counts
         self.assertEqual((self.sent(1), self.why(1)), ([], ("paused", None)))
+        letter = self.store.item_key(self.store.pending()[-1])
+        with self.store.edit() as state:
+            state["auto_handoffs"][letter]["held"] = "earlier"
+        self.assertEqual(self.why(1), ("earlier", None))   # it will not go after the pause either
+        with self.store.edit() as state:
+            del state["auto_handoffs"][letter]["held"]
         api.client_set_preferences({"auto_handoff_paused": False})
         self.assertFalse(api.client_preferences()["auto_handoff_paused"])
         self.auto()
@@ -930,9 +995,12 @@ class ApiTests(_Auto):
                 self.assertEqual((len(before), self.sent(1), self.sent(2), self.sent(3)),
                                  (1, ["queued_for_session"], ["queued_for_session"], ["claimed"]))
                 stop()
+                stay = left == [1, 2]   # the file goes back whole: who may still go goes with the next scan
                 self.assertEqual([[r["outcome"], r.get("code")] for n in (1, 2) for r in self.records(name(n))],
-                                 [["queued_for_session", None] if n in left else ["unclaimed", "withdrawn_off"]
-                                  for n in (1, 2)])
+                                 [["queued_for_session", None] if stay else ["unclaimed", "withdrawn_off"]] * 2)
+                self.assertEqual(self.waiting(), before if stay else [])
+                self.auto()
+                self.assertEqual([self.sent(n)[-1] == "queued_for_session" for n in (1, 2)], [n in left for n in (1, 2)])
                 self.assertEqual((self.waiting() == before, len(self.waiting())), (left == [1, 2], bool(left)))
                 self.assertEqual((self.sent(3), self.handoff_notices()), (["claimed"], []))
                 self.assertEqual(bool(self.take()), bool(left))

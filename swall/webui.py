@@ -1067,7 +1067,8 @@ class Api(ClientApi):
                                             token=tokens.get(entry["key"]),
                                             **({} if running is None else dict(running, mode=went)))
                 records.append((entry["key"], record))
-                row = dict(entry["ref"], outcome=outcome["outcome"], read=False, mode=went, session=record.get("to"))
+                row = dict(entry["ref"], outcome=outcome["outcome"], read=False, mode=went, session=record.get("to"),
+                           can_wake=record.get("can_wake"))
                 row.update((k, outcome[k]) for k in ("code", "error") if outcome.get(k))
                 results.append(row)
                 if (entry["source"] == "pending" or entry.get("again")) and outcome["outcome"] in handoff.OPENED:

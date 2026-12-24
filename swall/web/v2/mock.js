@@ -3282,6 +3282,7 @@
         pending: computeMockPending(),
         starred: mockState.starred,
         group_list_quiet_open: mockState.group_list_quiet_open === true,
+        auto_handoff_offered: true,
         discovered: mockDiscovered(),
         reminder_mode: mockState.reminder_mode,
         hotkey: mockState.hotkey,
@@ -3929,7 +3930,8 @@
             }
             msg.handoffs = (msg.handoffs || []).concat([record]);
             if (outcome.outcome === "queued_for_session") mockSessionMeets(record, l.group, l.filename, into);
-            results.push(Object.assign({ group: l.group, filename: l.filename, blob: null, mode: way, session: said }, outcome));
+            results.push(Object.assign({ group: l.group, filename: l.filename, blob: null, mode: way, session: said,
+              can_wake: into ? into.can_wake : null }, outcome));
           });
         });
         var ok = results.some(function (r) { return r.outcome !== "failed"; });

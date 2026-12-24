@@ -883,13 +883,17 @@ def _requeue_others(store, state, name, others, now):
     the merged one that went back. Their records only name the new delivery: nothing changed for the user. Where that
     cannot be (a handoff file gone, no room), they say so (withdrawn_other) and wait to go again, with one notice;
     they are put back (state.put_back): the user knows of them, so they do not come up as new. Letters that went on
-    their own (all of a file did, or none) still do: the session is told so, and there is no notice."""
+    their own (all of a file did, or none) go back with it, without a notice: the next scan sends those that may go
+    then (swall.autohandoff)."""
     from . import notices
+    if not any(map(by_user, others.values())):
+        for record in others.values():
+            record.update(outcome="unclaimed", code="withdrawn_off", unclaimed_at=now)
+        return
     folder = (session_inbox.read(session_inbox.left(store.data, name)) or {}).get("folder")
     folder_key, session = session_inbox.NAME.fullmatch(name).group(1, 2)
     group = json.loads(next(iter(others)))[0]
     lang = i18n.current(store.data)
-    clicked = any(map(by_user, others.values()))
     try:
         if not isinstance(folder, str) or session_inbox.folder_key(folder) != folder_key:
             raise ValueError(name)
@@ -901,20 +905,18 @@ def _requeue_others(store, state, name, others, now):
         if len(notes) > 1:
             note = write_merged_handoff(store, group, notes, lang)
         delivery = queue_for_session(store, folder, note, session=None if session == "any" else session, lang=lang,
-                                     origin="clicked" if clicked else "auto", count=len(notes))
+                                     count=len(notes))
         if session != "any":
             session_inbox.ring(store.data, folder)
     except (OSError, ValueError):
         text_key = "notice_handoff_batch_withdrawn"
         params = dict(filename=", ".join(json.loads(key)[1] for key in others))
-        if clicked:
-            notices.add(store, state, dict(key=group), "handoff", t(text_key, "zh", **params),
-                        title=t("notice_title_handoff_unclaimed", "zh"), title_key="notice_title_handoff_unclaimed",
-                        text_key=text_key, params=params)
+        notices.add(store, state, dict(key=group), "handoff", t(text_key, "zh", **params),
+                    title=t("notice_title_handoff_unclaimed", "zh"), title_key="notice_title_handoff_unclaimed",
+                    text_key=text_key, params=params)
         for key, record in others.items():
             record.update(outcome="unclaimed", code="withdrawn_other", unclaimed_at=now)
-            if clicked:
-                put_back(state, key)
+            put_back(state, key)
         return
     for record in others.values():
         record.update(delivery=delivery, note=note_name(store, note))

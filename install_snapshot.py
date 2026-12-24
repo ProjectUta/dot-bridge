@@ -4,6 +4,7 @@ import argparse
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 import errno
+from functools import lru_cache
 import io
 import json
 import os
@@ -483,6 +484,21 @@ def git_bash(environ=None):
     return None
 
 
+@lru_cache(maxsize=4)
+def knows_file_changed(root):
+    """Whether Claude Code here knows the FileChanged hook (since 2.1.83). Before 2.1.101 it ignored a settings file whole
+    for one hook event it did not know, and the user's permission rules in it: an older one gets no WAKE, and its
+    sessions take handoffs in at the next prompt. One that cannot be asked (none on PATH: the desktop app brings its
+    own) counts as new. Asked once, and only where WAKE is not there yet (_merge_wake)."""
+    from swall import backends, locations, tools
+    try:
+        config = locations.read_config(locations.config_path(root))   # what it names, and never one from a group's folder
+        version = tools.version_of(tools.runner("claude", backends.command_prefix(config, "claude")))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return True
+    return version is None or tuple(map(int, version.split("."))) >= (2, 1, 83)
+
+
 def hook_shell():
     """The shell this installation writes its hooks for: "bash" (sh on macOS and Linux; on Windows Git Bash, which a
     hook naming no shell runs in, in every version of Claude Code that has hooks), "powershell" on Windows without
@@ -807,6 +823,8 @@ def _merge_wake(groups, root, folder, forms, roots, path, shell, keep_shells=Fal
         return _same_command(command, forms[WAKE]) or (sub == WAKE and target in roots and not extended)
 
     found = next((entry for group in groups for entry in group["hooks"] if mine(entry)), None)
+    if found is None and not knows_file_changed(root):
+        return groups
     entry = hook_entry(root, folder, WAKE, entry_shell(found) if keep_shells and found else shell)
     if found:
         entry = dict({key: value for key, value in found.items() if key != "shell"}, **entry)

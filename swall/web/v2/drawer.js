@@ -3150,13 +3150,16 @@
       }
     }));
 
-    groupContextMenuEl.appendChild(createMenuItem({
-      label: T("shell.menu_auto"),
-      sub: groupObj.auto_handoff === true ? T("shell.menu_auto_on") : "",
-      onClick: function () {
-        openAutoDialog(groupObj);
-      }
-    }));
+    // Only where there is a Claude Code to take letters in; on already, it stays to be turned off.
+    if (groupObj.auto_handoff === true || !(state.data && state.data.auto_handoff_offered === false)) {
+      groupContextMenuEl.appendChild(createMenuItem({
+        label: T("shell.menu_auto"),
+        sub: groupObj.auto_handoff === true ? T("shell.menu_auto_on") : "",
+        onClick: function () {
+          openAutoDialog(groupObj);
+        }
+      }));
+    }
 
     addMenuDivider(groupContextMenuEl);
 

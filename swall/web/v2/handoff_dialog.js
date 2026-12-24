@@ -131,6 +131,8 @@
     risk: "handoff.held_risk",
     no_analysis: "handoff.held_no_analysis",
     group_alert: "handoff.held_group_alert",
+    no_workspace: "handoff.held_no_workspace",
+    hooks_off: "handoff.held_hooks_off",
     no_session: "handoff.held_no_session",
     paused: "handoff.held_paused",
     many: "handoff.held_many"
@@ -394,7 +396,8 @@
     return outcomeLine(rows[0], res);
   }
 
-  // Which running session it went to (a long title is cut short), or how many.
+  // Which running session it went to (a long title is cut short), or how many; to one that cannot be woken, that it waits
+  // until something is said there.
   function sentText(rows) {
     var seen = {};
     rows.forEach(function (row) { seen[JSON.stringify(row.session || null)] = row.session; });
@@ -402,7 +405,8 @@
     if (ids.length > 1) return T("handoff.outcome_sessions", { n: ids.length });
     var name = Array.from(sessionName(seen[ids[0]]));
     if (!name.length) return T("handoff.outcome_queued");
-    return T("handoff.outcome_session", { title: name.length > 40 ? name.slice(0, 39).join("") + "…" : name.join("") });
+    var speak = rows.every(function (row) { return row.can_wake === false; });
+    return T(speak ? "handoff.record_speak" : "handoff.outcome_session", { title: name.length > 40 ? name.slice(0, 39).join("") + "…" : name.join("") });
   }
 
   function outcomeLine(row, res) {

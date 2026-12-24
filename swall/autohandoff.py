@@ -32,6 +32,8 @@ from .state import Store, _mutex, by_user, handed, known_keys, queued_reads, rea
 
 SEND = "send"        # judge: it can go now. Every other code says why not.
 LIMIT = 5            # letters of a group that went on their own and still wait for the user: no more go
+DAILY = 20           # and no more than these in 24 hours, whatever became of them: one its sender writes again, takes
+                     # away or ticks for the user waits no longer, and would make room for the next
 TRIES = 3            # a letter no session took is sent again, so many times in all (not counting what _stop took back)
 ASK_SECONDS = 1800   # GitHub's log may be late, or not to be had: from the first question on, this long
 ASK_TIMEOUT = 10
@@ -40,7 +42,8 @@ VERSIONS = 64        # commits looked at for the one that made a letter what it 
 FILES = {b"100644", b"100755"}
 # What is in a group's own way, in the order the group's card says it (Group.why); each is a property of Group.
 WHY = ("no_workspace", "hooks_off", "no_analysis", "not_github", "muted", "group_alert", "no_session")
-UNLOGGED = (SEND, "wait", "no_session", "paused")   # they pass
+NOWHERE = ("no_workspace", "hooks_off", "no_session")   # of these, those that leave no session to send to
+UNLOGGED = (SEND, "wait", "paused", *NOWHERE)   # they pass
 
 
 def setting(repo):
@@ -176,6 +179,26 @@ class Group:
                  for item in self.items if not self.dealt(item))
         return [outcomes[-1] for outcomes in there if outcomes]
 
+    @cached_property
+    def room(self):
+        """How many more letters may go on their own now (LIMIT, DAILY)."""
+        since = time.time() - 86400
+        today = sum(json.loads(key)[0] == self.key and any(
+            handed(record) and not by_user(record) and (record.get("at") or 0) > since for record in self._rows(key))
+            for key in self._handoffs)
+        return min(LIMIT - len(self.sent), DAILY - today)
+
+
+def _barred(group, item):
+    """What keeps the letter from the AI whoever pushed it, or None: a warning in its group, no analysis that holds now,
+    a risk. One that waits for a session already is taken back for it (_outdated)."""
+    if group.group_alert:
+        return "group_alert"
+    report, error = cached_analysis(item, group.repo["me"], group.lang)
+    if group.no_analysis or not report or error or item.get("analysis_pending"):
+        return "no_analysis"
+    return "risk" if report["risk_level"] != "low" or report["suspicious_instructions"] else None
+
 
 def judge(group, item, find=None):
     """What becomes of a letter that waits: None, nothing on its own (the group's switch is off, its sender not ticked,
@@ -190,17 +213,13 @@ def judge(group, item, find=None):
             or sum(record.get("code") != "withdrawn_off" for record in group.sends(key)) >= TRIES):
         return None
     entry = group.entries.get(key, {})
+    if entry.get("held"):   # for good: going on after a pause does not send it either
+        return entry["held"], None
     if group.paused:
         return "paused", None
-    if entry.get("held"):
-        return entry["held"], None
-    if group.group_alert:
-        return "group_alert", None
-    report, error = cached_analysis(item, me, group.lang)
-    if group.no_analysis or not report or error or item.get("analysis_pending"):
-        return "no_analysis", None
-    if report["risk_level"] != "low" or report["suspicious_instructions"]:
-        return "risk", None
+    barred = _barred(group, item)
+    if barred:
+        return barred, None
     if group.not_github:
         return "pusher_unknown", None
     if (item.get("pinned") != checked_commit(group.record) or group.record.get("scan_incomplete")
@@ -217,9 +236,10 @@ def judge(group, item, find=None):
         return "pusher_other", pusher
     if entry.get("pin") != item["pinned"]:
         return "wait", None
-    if group.no_session:
-        return "no_session", None
-    if len(group.sent) >= LIMIT:
+    nowhere = next((code for code in NOWHERE if getattr(group, code)), None)
+    if nowhere:
+        return nowhere, None
+    if group.room <= 0:
         return "many", None
     if "queued_for_session" in group.sent:
         return "wait", None   # one file at a time
@@ -374,10 +394,19 @@ class Pushers:
         return None              # it is older than the log goes back
 
 
+def _outdated(groups):
+    """The letters that went on their own, wait for a session yet (it may be at work for hours) and would not go now:
+    their group has a warning, their sender has left it, or the AI has looked at them again and sees a risk."""
+    return [_key(item) for group in groups for item in group.items
+            if any(record.get("outcome") == "queued_for_session" for record in group.sends(_key(item)))
+            and ((item.get("parsed") or {}).get("departed") or _barred(group, item))]
+
+
 def run(store, config, config_path, gh_runner=None, *, may=lambda *args, **kwargs: True, refresh=lambda: None, now=None):
-    """The end of a scan: judge every letter that waits, send what can go (one file for each group), and keep and log what
-    was decided. config_path: the configuration's file, read again here and before each file goes. may, refresh: the
-    scan's budget (scan._may) and lock."""
+    """The end of a scan: take back what should not wait for a session any more (_outdated), judge every letter that
+    waits, send what can go (one file for each group), and keep and log what was decided. config_path: the
+    configuration's file, read again here and before each file goes. may, refresh: the scan's budget (scan._may) and
+    lock."""
     now = time.time() if now is None else now
     current, root = _current(config, config_path), locations.root_of_config(config_path)
     state, items = store.snapshot()
@@ -385,10 +414,16 @@ def run(store, config, config_path, gh_runner=None, *, may=lambda *args, **kwarg
     repos = [repo for repo in current["repos"] if enabled(repo)]
     if not repos and not kept:
         return
+    groups = [Group(store, current, repo, state, items, root) for repo in repos]
+    back = _outdated(groups)
+    if back:
+        with store.edit() as live:
+            handoff.withdraw_auto(store, live, back)
+        state, items = store.snapshot()
+        groups = [Group(store, current, repo, state, items, root) for repo in repos]
     pushers = Pushers(config, gh_runner, may, refresh, now)
     found, ready = {}, []
-    for repo in repos:
-        group = Group(store, current, repo, state, items, root)
+    for group in groups:
         for item in group.items:
             key = _key(item)
             entry = group.entries[key] = dict(kept.get(key) or {})
@@ -442,7 +477,7 @@ def _log(store, before, after):
 
 
 def _send(store, config, config_path, root, key):
-    """The letters of a group that can go, the oldest first and up to LIMIT, as one file to its default session. All is
+    """The letters of a group that can go, the oldest first and up to its room, as one file to its default session. All is
     read again first: the user may have marked one as read, handed it off, or turned this off while the scan ran. The
     records are written in the same state write that finds them still to go, and the bell rings after it: whatever the
     user does next takes back what no session has taken (handoff.withdraw)."""
@@ -451,8 +486,7 @@ def _send(store, config, config_path, root, key):
         repo = next(repo for repo in current["repos"] if group_key(repo) == key)
         group = Group(store, current, repo, state, items, root)
         letters = [item for item in group.items if judge(group, item) == (SEND, None)]
-        room = LIMIT - len(group.sent)
-        return group, letters[:room], letters[room:]
+        return group, letters[:group.room], letters[group.room:]
 
     with ExitStack() as held:
         try:
@@ -537,7 +571,7 @@ def save(config_path, store, repo, on, names):
             or len(set(names)) != len(names)):
         raise ValueError(i18n.t("arg_invalid", i18n.current(store.data)))
     members = _members(repo, store.read()["repos"].get(group_key(repo), {}))
-    if set(names) - set(members):
+    if on and set(names) - set(members):   # turning it off is never refused
         raise i18n.coded(ValueError(i18n.t("auto_handoff_members", i18n.current(store.data))), "stale")
     with _mutex(store.guard):
         config = _read_config(config_path)

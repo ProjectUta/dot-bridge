@@ -85,6 +85,18 @@ run(async () => {
 });
 """)
 
+    def test_without_a_claude_code_the_menu_does_not_offer_it(self):
+        self.node(r"""
+run(async () => {
+  const page = await start(), there = async row => (await openMenu(page, row)).some(el => labelOf(el) === "Hand to AI automatically…");
+  assert.deepEqual([await there(0), await there(1)], [true, true]);
+  snapshot.auto_handoff_offered = false;
+  await window.DotBridgeV2.refresh();
+  await page.settle();
+  assert.deepEqual([await there(0), await there(1)], [true, false]);   // on already: there to be turned off
+});
+""")
+
     def test_what_it_says_in_each_language(self):
         self.node(r"""
 const SAY = {
@@ -472,14 +484,14 @@ run(async () => {
 run(async () => {
   const page = await start(), told = [];
   assert.equal(whole(), "");
-  for (const code of ["pusher_other", "pusher_unknown", "risk", "no_analysis", "group_alert", "no_session", "paused", "many"]) {
+  for (const code of ["pusher_other", "pusher_unknown", "risk", "no_analysis", "group_alert", "no_workspace", "hooks_off", "no_session", "paused", "many"]) {
     held(code, code === "pusher_other" ? "mallory" : null);
     await again(page);                               // only that changed: the card shows it
     told.push(whole());
     assert.deepEqual([line().classList.contains("is-warn"), line().querySelector(".msg-handoff-text").title],
                      [code === "pusher_other", whole()], code);
   }
-  assert.deepEqual([new Set(told).size, told.every(Boolean)], [8, true]);
+  assert.deepEqual([new Set(told).size, told.every(Boolean)], [10, true]);
   assert.equal(told[0], "Not handed to AI automatically: the letter says ann, but mallory pushed it.");
   for (const code of ["earlier", "wait", "constructor", null]) {
     held(code);

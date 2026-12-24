@@ -21,7 +21,7 @@ from .parser import valid_filename
 from . import repoinfo
 from . import settings as prefs
 from .settings import CLOSE_ACTIONS, THEMES   # webui takes CLOSE_ACTIONS from here
-from . import analyze, announcements, outbox, autohandoff, backends, changes, desktop, gitio, health, history, i18n, richtext, send, verdict
+from . import analyze, announcements, outbox, autohandoff, backends, changes, desktop, gitio, handoff, health, history, i18n, richtext, send, session_inbox, verdict
 
 SETUP_METHODS = ("client_handshake", "client_preferences", "client_set_preferences", "client_set_backend",
                   "set_handoff_default",
@@ -651,7 +651,7 @@ class ClientApi(SetupApi):
         hotkey = prefs.value(settings, "hotkey")
         return dict(ok=True, groups=groups, pending=warnings + pending, starred=starred,
                     group_list_quiet_open=prefs.value(settings, "group_list_quiet_open"),
-                    discovered=discovery.view(self._config, state, settings),
+                    auto_handoff_offered=self._auto_offered(), discovered=discovery.view(self._config, state, settings),
                     reminder_mode=backends.reminder_setting(settings)[0],
                     hotkey=hotkey, hotkey_ready=self._hotkey_ready(hotkey),
                     status=self.client_status(), theme=self.client_theme(), language=i18n.effective(settings),
@@ -893,6 +893,12 @@ class ClientApi(SetupApi):
         result = set_group_label(self._group_config_path(), self._store, group, label)
         self._reload_groups()
         return result
+
+    def _auto_offered(self):
+        """Whether the groups' menus offer to hand letters to an AI on their own: where there is a Claude Code, whose
+        open sessions take them in. One that runs in an editor only is not found, but its sessions are recorded."""
+        return (any(target in handoff.RUNNING for target in self._available_targets())
+                or session_inbox.any_recorded(self._store.data))
 
     def _auto_handoff_group(self, group):
         if not isinstance(group, str) or group not in self._repos:
