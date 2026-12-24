@@ -159,6 +159,10 @@ class RecordTests(unittest.TestCase):
         self.assertEqual(self.start("startup")["can_wake"], False)   # no settings
         self.write(FileChanged=ours)
         self.assertEqual(self.start("compact")["can_wake"], False)   # the same session: as it started
+        # The settings are left from before the data folder was cleared: nothing made there now is heard by this
+        # session (real Claude Code, 2.1.357), and its folder is there for the next one.
+        self.assertFalse(Path(session_inbox.bell_path(self.data, self.work)).parent.exists())
+        self.assertEqual(self.start("clear")["can_wake"], False)
         self.assertEqual(self.start("clear")["can_wake"], True)
         self.write()
         self.assertEqual(self.start("compact")["can_wake"], True)
@@ -175,6 +179,7 @@ class RecordTests(unittest.TestCase):
                 patch.object(session_inbox, "bell_path", return_value=str(self.data / "C++/dot-bridge.bell")):
             two = installer.hook_groups(self.data.parent, self.work)["FileChanged"]
             self.write(FileChanged=two)
+            (self.data / "C++").mkdir()
             self.assertEqual((len(two), self.start("startup")["can_wake"]), (2, True))   # two groups (C++)
 
     def test_the_process_is_recorded_and_filled_in(self):

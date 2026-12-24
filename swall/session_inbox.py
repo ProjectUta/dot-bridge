@@ -377,7 +377,9 @@ def _spoken(event):
 
 def _bell_watched(data, folder):
     """Whether folder's settings now have this installation's wake hook, watching its bell: a session that opens now
-    can be woken. Settings that cannot be read have none."""
+    can be woken. Settings that cannot be read have none. Claude Code hears nothing of a bell whose own folder was made
+    after it started to watch: gone (the data folder was cleared, these settings were not), it is made for the next
+    session, and this one cannot be woken."""
     def place(path):
         return folder_key(os.path.realpath(path))
 
@@ -389,8 +391,17 @@ def _bell_watched(data, folder):
         commands = [entry.get("command") for group in groups for entry in group["hooks"]]
     except (OSError, ValueError, LookupError, TypeError, AttributeError, RecursionError):
         return False
-    return (any(isinstance(command, str) and f" {WAKE} " in command for command in commands)
-            and place(bell_path(data, folder)) in {place(path) for path in watched})
+    bell = bell_path(data, folder)
+    if (not any(isinstance(command, str) and f" {WAKE} " in command for command in commands)
+            or place(bell) not in {place(path) for path in watched}):
+        return False
+    if os.path.isdir(os.path.dirname(bell)):
+        return True
+    try:
+        os.makedirs(os.path.dirname(bell), exist_ok=True)
+    except OSError:
+        pass
+    return False
 
 
 def any_recorded(data):
