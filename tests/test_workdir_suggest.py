@@ -313,6 +313,36 @@ class RefusedTests(SearchFixture):
                 self.assertEqual(search.refuses(folder), refused)
 
 
+    def test_a_folder_claude_opened_inside_a_clone_stands_for_the_clone(self):
+        mine = clone(self.top / "elsewhere" / "chat")
+        inner = mine / "docs" / "notes"
+        inner.mkdir(parents=True)
+        other = clone(mine / "vendor" / "lib", "https://github.com/demo/lib.git")   # a repository of its own inside
+        (other / "src").mkdir()
+        plain = self.top / "elsewhere" / "plain" / "src"
+        plain.mkdir(parents=True)
+        self.claude(str(plain), str(other / "src"), str(inner), str(mine / "docs"))
+        self.assertEqual(self.find(default=None), [{"path": str(mine), "source": "claude"}])
+        self.claude(str(plain), str(other / "src"))
+        self.assertEqual(self.find(default=None), [])
+        # A home folder kept in Git is not looked at from the folders in it.
+        clone(self.home)
+        (self.home / "code").mkdir()
+        self.claude(str(self.home / "code"))
+        self.assertEqual(self.find(default=None), [])
+        # Each folder on the way counts.
+        deep = mine / Path(*"abcdefghijklmnopqrstuvwxyz")
+        deep.mkdir(parents=True)
+        self.claude(str(deep))
+        self.assertEqual(self.paths(default=None, entries=20), [])
+        self.assertEqual(self.paths(default=None, entries=60), [str(mine)])
+        with patch.object(workdirs, "MAC", True):   # up from a folder in Documents: not looked at there
+            guarded = clone(self.home / "Documents" / "chat") / "src"
+            guarded.mkdir()
+            self.claude(str(guarded))
+            self.assertEqual(self.paths(default=None), [])
+
+
 class LimitTests(SearchFixture):
     def test_the_look_stops_after_so_many_entries(self):
         for i in range(30):

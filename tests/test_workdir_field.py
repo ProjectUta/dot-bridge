@@ -80,10 +80,10 @@ run(async () => {
   assert.equal(byId("add-join-error").textContent, "无法打开文件夹选择窗口，请直接输入路径。");
   assert.equal(marked("add-group-workdir"), null);
   // A folder that is refused: said there, and the field is marked until it changes.
-  join = {ok: false, code: "workdir_mismatch", error: "工作目录的 origin 与群组不符"};
+  join = {ok: false, code: "workdir_mismatch", error: "该文件夹里是别的 Git 仓库，不是这个群的（origin 对不上）"};
   await click(page, "add-group-primary-btn");
   assert.deepEqual(calls[calls.length - 1], ["join", "o/n", "D:\\work\\n", true, "main", "将加入", "/clone/n"]);
-  assert.equal(byId("add-join-error").textContent, "工作目录的 origin 与群组不符");
+  assert.equal(byId("add-join-error").textContent, "该文件夹里是别的 Git 仓库，不是这个群的（origin 对不上）");
   assert.equal(marked("add-group-workdir"), "true");
   type(page, "add-group-workdir", "D:\\work\\m");
   assert.deepEqual([marked("add-group-workdir"), shown("add-join-error")], [null, false]);   // the reason goes with it
@@ -140,15 +140,15 @@ run(async () => {
   // Refused only when the bridge is pushed: said over the preview's buttons, and back in the form, by the arrow or
   // the button, beside the marked field.
   await click(page, "add-group-primary-btn");
-  push = {ok: false, code: "workdir_mismatch", error: "工作目录的 origin 与群组不符"};
+  push = {ok: false, code: "workdir_mismatch", error: "该文件夹里是别的 Git 仓库，不是这个群的（origin 对不上）"};
   await click(page, "add-group-primary-btn");
   assert.deepEqual(calls[calls.length - 1], ["push", "o/b", "h1", true, "/work/c", false]);
-  assert.equal(byId("bridge-preview-error").textContent, "工作目录的 origin 与群组不符");
+  assert.equal(byId("bridge-preview-error").textContent, "该文件夹里是别的 Git 仓库，不是这个群的（origin 对不上）");
   assert.deepEqual([marked("bridge-workdir"), shown("bridge-form-error")], ["true", false]);
   for (const back of ["add-group-secondary-btn", "add-group-back-btn"]) {
     await click(page, back);
     assert.deepEqual([marked("bridge-workdir"), byId("bridge-form-error").textContent, shown("bridge-form-error"),
-                      shown("bridge-preview-error")], ["true", "工作目录的 origin 与群组不符", true, false], back);
+                      shown("bridge-preview-error")], ["true", "该文件夹里是别的 Git 仓库，不是这个群的（origin 对不上）", true, false], back);
     await click(page, "add-group-primary-btn");   // the preview again, and pushed again
     await click(page, "add-group-primary-btn");
     assert.deepEqual([shown("bridge-form-error"), shown("bridge-preview-error")], [false, true], back);
@@ -235,9 +235,9 @@ run(async () => {
   await click(page, "workdir-choose-btn");
   assert.deepEqual(calls, ["/work/g"]);
   assert.equal(byId("workdir-input").value, "/work/other");
-  link = {ok: false, code: "workdir_mismatch", error: "The working folder's origin does not match the group."};
+  link = {ok: false, code: "workdir_mismatch", error: "This folder holds another Git repository, not the group's (its origin does not match)."};
   await click(page, "workdir-link-btn");
-  assert.equal(byId("workdir-error").textContent, "The working folder's origin does not match the group.");
+  assert.equal(byId("workdir-error").textContent, "This folder holds another Git repository, not the group's (its origin does not match).");
   assert.equal(marked("workdir-input"), "true");
   await click(page, "workdir-choose-btn");
   assert.deepEqual(calls, ["/work/g", "/work/other"]);
@@ -272,7 +272,7 @@ run(async () => {
   await page.settle();
   assert.equal(document.activeElement, byId("workdir-input"));
   // Typing takes the reason away with the mark, here too.
-  link = {ok: false, code: "workdir_mismatch", error: "The working folder's origin does not match the group."};
+  link = {ok: false, code: "workdir_mismatch", error: "This folder holds another Git repository, not the group's (its origin does not match)."};
   await click(page, "workdir-link-btn");
   assert.deepEqual([marked("workdir-input"), shown("workdir-error")], ["true", true]);
   type(page, "workdir-input", "/work/again");

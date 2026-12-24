@@ -234,6 +234,26 @@ class LinkChangeUnlinkTests(WorkdirFixture):
         self.assertEqual(settings.read_bytes(), b"{bad")
         self.assertEqual([r["folder"] for r in self.records()], [str(work)])
 
+    def test_a_folder_inside_the_clone_links_the_clone(self):
+        # Nobody has to know which folder is the root of the clone.
+        self.add()
+        api = self.api()
+        work = self.work.repo.resolve()
+        inner = work / "docs" / "notes"
+        inner.mkdir(parents=True)
+        self.assertEqual(api.client_link_workdir(KEY, str(inner))["workdir"], str(work))
+        self.assertEqual(self.entry()["workdir"], str(work))
+        self.assertTrue((work / ".claude/settings.local.json").is_file())
+        self.assertFalse((inner / ".claude").exists())
+        # What the folder is in is another repository, or a home folder kept in Git: refused as that is.
+        other = self.clone("other", "https://github.com/demo/proj.git") / "src"
+        other.mkdir()
+        self.assertEqual(api.client_link_workdir(KEY, str(other))["code"], "workdir_mismatch")
+        with patch.object(Path, "home", return_value=work):
+            result = api.client_link_workdir(KEY, str(inner))
+        self.assertEqual((result["code"], result["error"]), ("workdir_invalid", "工作目录不能是用户主目录或磁盘根目录"))
+        self.assertEqual(self.entry()["workdir"], str(work))
+
     def test_without_claude_only_the_configuration_changes(self):
         # The analysis backend is not Claude (hooks.wanted): linking without the tick writes nothing into the
         # folder, whatever is installed on this computer.
@@ -289,7 +309,8 @@ class FailureTests(WorkdirFixture):
         self.add()
         api = self.api()
         work = self.work.repo.resolve()
-        (work / "sub").mkdir()
+        plain = self.folder / "plain"
+        plain.mkdir()
         mismatch = self.clone("other-repo", "https://github.com/demo/proj.git")
         install = self.config.parent
         Git(install, create_hooks=False).run("init", "-q")
@@ -297,11 +318,11 @@ class FailureTests(WorkdirFixture):
         cases = [
             (str(self.folder / "missing"), "workdir_invalid", "找不到该文件夹"),
             (str(work / "project.txt"), "workdir_invalid", "找不到该文件夹"),
-            (str(work / "sub"), "workdir_invalid", "请选择 Git 工作树根目录"),
+            (str(plain), "workdir_invalid", "该文件夹不在任何 Git 项目里，请选你平时打开这个项目的文件夹"),
             (work.anchor, "workdir_invalid", "工作目录不能是用户主目录或磁盘根目录"),
             (str(admin.ROOT / "docs"), "workdir_overlap", "工作目录不能与 Dot Bridge 安装目录重叠"),
             (str(install), "workdir_overlap", "工作目录不能与 Dot Bridge 数据目录重叠"),
-            (str(mismatch), "workdir_mismatch", "工作目录的 origin 与群组不符"),
+            (str(mismatch), "workdir_mismatch", "该文件夹里是别的 Git 仓库，不是这个群的（origin 对不上）"),
         ]
         before = self.config.read_bytes()
         for folder, code, zh in cases:
