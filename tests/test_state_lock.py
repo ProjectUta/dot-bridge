@@ -13,6 +13,7 @@ from unittest.mock import patch
 from swall import state
 
 SPAWN = multiprocessing.get_context("spawn")
+LONG = 60   # seconds for a new process: five were not enough to start one on a busy computer
 
 
 @contextmanager
@@ -21,9 +22,9 @@ def worker(target, *args, **kwargs):
     child.start()
     try:
         yield
-        child.join(timeout=5)
+        child.join(timeout=LONG)
         if child.is_alive():
-            raise AssertionError(f"{target.__name__} 超过 5 秒仍未结束")
+            raise AssertionError(f"{target.__name__} 超过 {LONG} 秒仍未结束")
         if child.exitcode != 0:
             raise AssertionError(f"{target.__name__} 子进程退出码 {child.exitcode}")
     finally:
@@ -124,7 +125,7 @@ class MutexLimitTests(unittest.TestCase):
         path = self.path.with_name("delivery-test.lock")
         ready, retried = SPAWN.Event(), SPAWN.Event()
         with worker(finish_delivery, path, ready, retried):
-            self.assertTrue(ready.wait(timeout=5))
+            self.assertTrue(ready.wait(timeout=LONG))
             with state.FileLock(path, stale_after=None) as lock:
                 lock.refresh()
             retried.set()
@@ -197,7 +198,7 @@ class MutexLimitTests(unittest.TestCase):
     def test_another_process_holding_it_times_out_then_releases_on_exit(self):
         ready, release = SPAWN.Event(), SPAWN.Event()
         with worker(hold_guard, self.path, ready, release):
-            self.assertTrue(ready.wait(timeout=5))
+            self.assertTrue(ready.wait(timeout=LONG))
             run_bounded(assert_times_out, self.path, wait=0.3)
             release.set()
         run_bounded(acquire, self.path)
@@ -207,7 +208,7 @@ class MutexLimitTests(unittest.TestCase):
         with ExitStack() as owner:
             owner.enter_context(state._mutex(self.path))
             with worker(acquire_after_contention, self.path, waiting):
-                self.assertTrue(waiting.wait(timeout=5))
+                self.assertTrue(waiting.wait(timeout=LONG))
                 owner.close()
 
 
