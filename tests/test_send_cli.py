@@ -33,6 +33,36 @@ class SendCliTests(OutboxFixture):
     def preview(self, *args, **kwargs):
         return self.cli("--group", GROUP, "--body-stdin", *args, **kwargs)
 
+    def test_only_checked_status_can_supply_preview_text(self):
+        from swall import statuscheck
+        from tests.test_bridgeroot import commit_files
+
+        path = ".bridge/status/Wren.md"
+        old = ("## 当前状态（更新于 2000-01-01） OLD_HEADER\n## 聊天记忆\n"
+               "| 日期 | 人 | 群 | 内容 | 结果 | 来源 |\n|---|---|---|---|---|---|\n"
+               f"| 01-01 | Fern | orchard | OLD_MEMORY | ok | {A} |\n")
+        tip = commit_files(self.remote, {path: old.encode()}, self.folder)
+        self.reader.fetch("main")
+        safe = dict(version=statuscheck.CHECK_VERSION, safe=True, risk_level="low",
+                    blob_id=self.reader.text("rev-parse", f"{tip}:{path}"))
+        with self.store.edit() as state:
+            state["repos"][GROUP].update(approved_sha=tip, checked_sha=tip, checked_status={"Wren.md": safe})
+        self.assertIn("OLD_HEADER", self.preview("--reply-to", A)["status_diff"])
+        for pending, check in [(True, safe), (False, dict(safe, blob_id="stale")), (False, {})]:
+            with self.store.edit() as state:
+                state["repos"][GROUP].update(status_pending=pending, checked_status={"Wren.md": check})
+            with self.subTest(pending=pending, check=check):
+                p = self.preview("--reply-to", A)
+                self.assertNotIn("OLD_", str(p))
+                self.assertIn("Fruit", p["status_diff"])
+                self.assertIn(p["filename"], p["status_diff"])
+        sent = self.cli("--confirm", p["preview_hash"])
+        self.assertFalse(sent["queued"])
+        self.assertIn(b"OLD_MEMORY", self.remote.blob(sent["sha"], path))
+        with self.store.edit() as state:
+            state["repos"][GROUP].update(checked_sha=sent["sha"], approved_sha=sent["sha"])
+        self.assertNotIn("OLD_", self.preview("--reply-to", A, human=True))
+
     def test_reply_and_locked_enqueue_match_ui(self):
         body = "Answer\n--to all\n@Moss"
         # A working copy edit must not influence the reviewed reply.

@@ -731,7 +731,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
             _hook("note_locked")
             migrate(store, config["repos"], config_path)
             sleep = _refreshing(sleep, lock.refresh)
-            from .handoff import sweep
+            from .handoff import _waiting, sweep, withdraw_auto
             failures.extend(sweep(store))
             state = store.read()
             migrating = state.get("version", 0) < STATE_VERSION
@@ -796,6 +796,18 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                     inputs.update(bridgeroot.name_check(bridgeroot.subgroups_hidden(store, group, repo)))
                     inputs["max_letter_bytes"] = config["max_letter_bytes"]
                     previous = {item["filename"]: item for item in pending if item["repo"] == group}
+                    queued = {store.item_key(i) for i in previous.values()
+                              if _waiting(state.get("handoffs", {}), (store.item_key(i),), auto=True)}
+
+                    def take_back(keys):
+                        if keys:
+                            with store.edit() as live:
+                                withdraw_auto(store, live, keys)
+                            queued.difference_update(keys)
+
+                    # A session can claim the old note even while the next analysis is running.
+                    take_back({store.item_key(i) for i in previous.values() if store.item_key(i) in queued
+                               and (i.get("analysis_pending") or not analysis_cache_matches(i, repo["me"], lang))})
                     outdated = [item for item in previous.values()
                                 if not item.get("format_error") and item.get("analysis_version") != SCHEMA_VERSION]
                     if outdated:
@@ -856,6 +868,8 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                     warnings, authors, commits = warnings_since(
                         git, record, pin, config, repo, gh_runner, refresh=lock.refresh, pending_authors=pending_authors,
                         accepted=accepted, subgroups_hidden=inputs["subgroups_hidden"], own_commits=own_commits)
+                    if warnings:
+                        take_back(queued)
                     details = changes.prepare(git, store, group, record, pin, warnings, lock.refresh, lang,
                                               bridge_only=repo.get("scope") == "bridge", root=root)
                     # 整仓模式没有 approved_sha。保留最后一次完整且无待审告警的协议基准。
@@ -1037,6 +1051,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                         identity = {"version": statuscheck.CHECK_VERSION, "blob_id": soid, "sha": pin}
                         if ssize > config["max_letter_bytes"]:
                             checked_status[sname] = identity | statuscheck.oversize_result(config["max_letter_bytes"])
+                            take_back(queued)
                             suspicious_status.append(sname)
                             continue
                         if not no_ai and (not allowed or not _may_analyze(budget, config)):
@@ -1055,6 +1070,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                                 **identity, "safe": False,
                                 "risk_level": "high", "summary": statuscheck.NOT_UTF8,
                             }
+                            take_back(queued)
                             suspicious_status.append(sname)
                             continue
                         if no_ai or _quitting():
@@ -1081,6 +1097,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                             "summary": sresult.get("summary", ""), "reason": sresult.get("reason", ""),
                         }
                         if not safe:
+                            take_back(queued)
                             suspicious_status.append(sname)
                             store.log("状态文件存在可疑内容", group, sname)  # i18n: log
                     failed_checks = [entry for entry in checked_status.values() if entry.get("error")]

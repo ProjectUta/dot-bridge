@@ -1346,7 +1346,7 @@ def _found(path, row, root):
 
 
 def _back_up(data, path, old, *, whole):
-    """Before a global file is changed: the file as it is, kept in the data folder, one copy a file. The copy there
+    """Before an instructions file is changed: the file as it is, kept in the data folder, one copy a file. The copy there
     stays while the user's own text in it is the text there is now, so that it is the one from before Dot Bridge
     wrote into the file, or from after the user last changed it. whole: the section counts as their text too (one
     without a digest: its words may be theirs)."""
@@ -1379,6 +1379,8 @@ def _section(path, body, row, info, root, *, restore=False, backups=None):
         row.update(separator="", created=not (text[:match.start()] + text[match.end():]).strip())
     new = _replace(old, body, row, path.name)
     if old != new:
+        if backups is None and path.name == RULES and match and "digest" not in row:
+            backups = locations.data_dir(root)
         if backups is not None and old:
             _back_up(backups, path, old, whole=bool(match) and "digest" not in row)
         if not new and row.get("created"):

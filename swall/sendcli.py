@@ -6,13 +6,14 @@ from pathlib import Path
 import secrets
 import subprocess
 import sys
+from datetime import datetime
 from time import time
 
 from . import bridgeadmin, bridgeroot, bridgeupgrade, desktop, groupadmin, history, i18n, outbox, parser, richtext, send
 from .gitio import Git, GitError
 from . import device_attachments, device_mail, device_project, device_protocol as protocol, device_repo
 from .state import FileLock
-from . import projects, project_archive
+from . import projects, project_archive, statuscheck
 from .groups import group_key, group_label, require_writable
 
 _LIFETIME = 15 * 60
@@ -80,13 +81,23 @@ def _recipients(active, reply, selection, me, members):
     return default
 
 
-def _profile_diff(git, tip, preview):
+def _profile_diff(git, tip, preview, record, me, body):
     path = preview["status_path"]
     if not path:
         return ""
     new = preview.pop("status_text")
     if preview["status_new_text"] is not None:
         return preview["status_new_text"]
+    folder, name = path.rsplit("/", 1)
+    safe = statuscheck.safe_blob(record.get("checked_status"), name)
+    if record.get("status_pending") or not safe or safe != git.objects(tip, folder)[name][2]:
+        # Replies can merge old cells into status_line. Show only this draft's contribution.
+        if preview["reply_to"]:
+            now = datetime.now()
+            _, preview["status_line"] = send._update_status_text(
+                send.render_status(me, now.date()), me=me, group=preview["group"], recipients=preview["to"],
+                filename=preview["filename"], body=body, now=now)
+        return "+" + preview["status_line"]
     old = git.blob(tip, path).decode("utf-8")
     return "\n".join(difflib.unified_diff(old.splitlines(), new.splitlines(), path, path, n=0, lineterm=""))
 
@@ -149,7 +160,7 @@ def _build(config, repo, store, saved, gh_runner):
                    excluded=[n for n in roster if n not in preview["to"]],
                    departed=[n for n in roster if n in members.departed],
                    muted=[n for n in roster if n in members.muted and n != repo["me"]])
-    preview["status_diff"] = _profile_diff(git, pin, preview)
+    preview["status_diff"] = _profile_diff(git, pin, preview, state["repos"][group_key(repo)], repo["me"], options["body"])
     draft.update(expected_filename=name, expected_sha256=preview["sha256"],
                  expected_status_sha256=preview["status_sha256"])
     digest = bridgeadmin._hash([saved["nonce"], saved["created"], outbox._identity(repo), identity, origin,

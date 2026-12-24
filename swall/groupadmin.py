@@ -830,7 +830,7 @@ def link_workdir(config_path, store, key, workdir, *, session_hooks=None, runnin
         key = group_key(entry)
         root = locations.root_of_config(config_path)
         dest = _configured(entry["path"])
-        previous = _configured(entry["workdir"]) if entry.get("workdir") else None
+        previous = hooks.workdir(entry, root) if workdir is not None or entry.get("workdir") else None
         if legacy_hooks:
             if (not hooks.legacy_hook_target(entry) or workdir is None or _configured(workdir) != dest
                     or session_hooks is None and running_hooks is None):
