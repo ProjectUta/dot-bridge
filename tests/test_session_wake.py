@@ -472,9 +472,9 @@ class _Open(base._On):
         cls.children = []
         cls.process(0)
         cls.child, = cls.children
-        with subprocess.Popen([sys.executable, "-I", "-c", ""]) as gone:
-            gone.wait()
-            cls.gone = gone.pid
+        cls.ended = subprocess.Popen([sys.executable, "-I", "-c", ""])   # kept: Windows gives its number to no other
+        cls.ended.wait()
+        cls.gone = cls.ended.pid
 
     @classmethod
     def process(cls, number):
