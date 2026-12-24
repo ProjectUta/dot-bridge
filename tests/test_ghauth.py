@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
-from swall import credstore, ghauth, portable, runtime, toolrun
+from swall import credstore, device_cloud, ghauth, portable, runtime, send, toolrun
 
 
 @unittest.skipUnless(os.name == "nt", "Windows runtime")
@@ -87,6 +87,21 @@ class PortableAuthTests(unittest.TestCase):
         helper = self.tools.credentials("https://github.com/example/sample.git", env=env)
         self.assertEqual(env["GH_TOKEN"], "fixture_token")
         self.assertNotIn("fixture_token", str(helper))
+
+    def test_device_files_get_the_token_itself(self):
+        """In a portable install gh auth token says [redacted]; that was sent to GitHub, and no file went through."""
+        tools = self.tools
+        said = toolrun.subprocess.CompletedProcess([], 0, b"fixture_token\n", b"")
+        with patch.object(send, "Tools", return_value=tools), patch.object(tools, "path", return_value="gh"), \
+                patch.object(credstore, "_access", return_value=b"fixture_token"), \
+                patch.object(toolrun, "_run_tree", return_value=said):
+            exe, gh = send.gh_command({}, None, timeout=5)
+            self.assertEqual(gh([exe, "auth", "token"]), b"[redacted]\n")
+            self.assertEqual(send.github_token({}), "fixture_token")
+            cloud = device_cloud.Cloud({}, dict(key="sample/devices"))
+            with patch.object(cloud.opener, "open") as get:
+                cloud.request("/assets/9", binary=True)
+            self.assertEqual(get.call_args.args[0].get_header("Authorization"), "Bearer fixture_token")
 
     def test_failure_drops_stale_and_partial_output(self):
         self.hosts.write_bytes(b"stale")

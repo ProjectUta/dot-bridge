@@ -15,7 +15,7 @@ from urllib.parse import quote, urlsplit
 from . import bridgeroot
 from .bridgetemplate import render_status
 from .groups import group_github, group_key, guarded_delivery, require_writable
-from .toolrun import Tools
+from .toolrun import Tools, bundled
 from .gitio import Git, GitError
 from .parser import (MEMBER_NAME, FormatError, last_to_read, membership, parse_departed, parse_letter, parse_roster,
                      reply_defaults, roster_table, same_except_ticks, valid_filename)
@@ -193,6 +193,18 @@ def gh_command(config, runner, *, timeout):
         return config.get("gh_path", "gh"), runner
     tools = Tools(config)
     return tools.path("gh"), partial(_gh, timeout=timeout, tools=tools)
+
+
+def github_token(config):
+    """The signed-in account's token, for this process's own requests to GitHub (device_cloud). A portable install has
+    it itself, and takes it out of whatever gh prints there (Tools.run)."""
+    tools = Tools(config)
+    if bundled(tools.root):
+        env = {}
+        tools.authorize(env)
+        return env["GH_TOKEN"]
+    exe, gh = gh_command(config, None, timeout=20)
+    return gh([exe, "auth", "token", "--hostname", "github.com"]).decode().strip()
 
 
 def mention_body(sha, recipients, group=None):
