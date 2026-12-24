@@ -4008,6 +4008,30 @@ function load(platform, hash, search = "") {
             self.assertEqual(refresh.call_count, refreshes, (delivery, started))
             self.assertIs(self.api._device_wake.is_set(), started is True)   # its receipt goes out at once
 
+    def test_what_fails_in_a_remote_group_never_slows_the_exchange(self):
+        # Pairing and device mail are looked at as often as ever, however often a group fails.
+        with self.store.edit() as state:
+            state["devices"] = dict(status="active", repo=dict(me="1" * 32))
+        self.api._drawer_open, self.api._chat_open = True, False
+        for failing in (None, KeyError("repo"), OSError("disk")):
+            stop, ticks, probes = Event(), [0], []
+
+            def wait(seconds):
+                ticks[0] += seconds
+                if ticks[0] > 20:
+                    stop.set()
+
+            with patch("swall.devices.drain", return_value=False), \
+                    patch("swall.devices.poll", side_effect=lambda *a: probes.append(ticks[0])), \
+                    patch("swall.remote_groups.run_due", side_effect=failing, return_value=False) as due, \
+                    patch.object(self.store, "log") as log, \
+                    patch.object(webui.time, "monotonic", side_effect=lambda: ticks[0]), \
+                    patch.object(self.api._device_wake, "wait", side_effect=wait):
+                webui._watch_devices(self.api, stop)
+            self.assertEqual(probes, [0, 4, 8, 12, 16, 20], failing)
+            self.assertGreaterEqual(due.call_count, 6, failing)          # and the group is tried again each time
+            self.assertEqual(log.call_count, int(failing is not None))   # said once, not every round
+
     def test_device_worker_refreshes_after_a_persisted_error(self):
         with self.store.edit() as state:
             state["devices"] = {"status": "active"}

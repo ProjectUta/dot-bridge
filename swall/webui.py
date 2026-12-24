@@ -2647,6 +2647,13 @@ def _watch_devices(api, stop, *, setup=False):
     mode = None
     next_probe = fast_until = 0
     failures = 0
+    told = None
+
+    def show_what_changed(state):   # before it failed
+        with suppress(Exception):
+            if state is not None and _device_snapshot(store.read()) != _device_snapshot(state):
+                api._refresh(groups=[], kinds=["devices"])
+
     while not stop.is_set():
         if not setup and api._leaving.hidden:   # quit: nothing is sent or received until it is opened again
             stop.wait(1)
@@ -2692,11 +2699,22 @@ def _watch_devices(api, stop, *, setup=False):
                 delay = min(delay, max(0.1, next_probe - time.monotonic()))
             # One that did not go out is tried again when it is due, not up to a delay later.
             delay = outbox.wait_seconds(state, delay, device=True)
-            # What the user's other computers sent to a remote group here. After the exchange has been shown: a
-            # failure here hides nothing of it. The receipt goes out with the next round, at once.
+            # What the user's other computers sent to a remote group here. After the exchange has been shown, and
+            # apart from it: a failure here hides and slows nothing of it. The receipt goes out with the next round,
+            # at once.
             if data and not setup and not stop.is_set():
-                with store.broadcasting():
-                    started = remote_groups.run_due(api._config, store)
+                started = False
+                try:
+                    with store.broadcasting():
+                        started = remote_groups.run_due(api._config, store)
+                except LockBusy:
+                    raise
+                except Exception as error:
+                    if told != repr(error):
+                        told = repr(error)
+                        with suppress(OSError):
+                            store.log("远程群组暂缓：" + told[:300])  # i18n: log
+                    show_what_changed(state)
                 if started:
                     api._refresh(groups=[], kinds=["devices"])
                     health.ring(store.data)
@@ -2708,9 +2726,7 @@ def _watch_devices(api, stop, *, setup=False):
             # Delivery and full sync can record an alarm or a retry before failing.
             failures = min(4, failures + 1)
             next_probe = time.monotonic() + 5 * 2 ** failures
-            with suppress(Exception):
-                if state is not None and _device_snapshot(store.read()) != _device_snapshot(state):
-                    api._refresh(groups=[], kinds=["devices"])
+            show_what_changed(state)
         wake.wait(delay)
 
 

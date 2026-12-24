@@ -821,7 +821,10 @@ def _followed(store, state, now):
     moved = {}
     if state.get("devices", {}).get("status") != "active":
         return moved
-    me, runs, messages = state["devices"]["repo"]["me"], state.get("remote", {}).get("runs", {}), _view(state)["messages"]
+    runs, messages = state.get("remote", {}).get("runs", {}), _view(state)["messages"]
+    if not runs and not messages:
+        return moved   # nothing was ever sent to a group
+    me = state["devices"]["repo"]["me"]
     for key, run in runs.items():
         age, change = now - run["at"], None
         wish = messages.get(run["message"], {}).get("orders", {}).get(run["target"])
