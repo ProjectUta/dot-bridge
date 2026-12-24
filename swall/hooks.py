@@ -7,8 +7,9 @@
   rings, swall.session_inbox) go in only with the reminder, once the user ticks them in the handoff dialog (the
   working folder card has the same tick, to turn them off), and turning the reminder off takes all of them out
   (install_snapshot.merge_settings merges them,
-  unmerge_settings and reclaim_identity take them back, with the rules written there). On Windows each is written
-  for the shell Claude Code runs it in (install_snapshot.hook_shell: Git Bash where it finds one, else PowerShell;
+  unmerge_settings and reclaim_identity take them back, with the rules written there). On Windows Claude Code starts
+  each without a shell; for one too old for that each is written for the shell it runs hooks in
+  (install_snapshot.hook_shell: Git Bash where it finds one, else PowerShell;
   where that cannot be told, a hook already there keeps its shell: keeps_shells),
   found again whenever they are written and each time Dot Bridge starts (startup: one written for another shell is
   not in the current form). Its CLAUDE.local.md gets a section of handoff instructions. A folder a device card was
@@ -349,10 +350,7 @@ def present(root, folder, extra=()):
     except OSError:
         return True
     roots = (Path(root), Path(root).resolve(), *aliases(root, folder), *extra)
-    forms = set()
-    for command in installer._hook_commands(Path(root), Path(folder), roots[2:]):
-        forms.update((command, json.dumps(command)[1:-1], json.dumps(command, ensure_ascii=False)[1:-1]))
-    searched = text
+    forms, searched = installer._hook_texts(Path(root), Path(folder), roots[2:]), text
     if os.name == "nt":
         searched, forms = text.casefold(), {form.casefold() for form in forms}
     if any(form in searched for form in forms):
@@ -407,18 +405,19 @@ def takes_handoffs(root, folder):
     return active(root, folder) and active(root, folder, installer.HANDOFF)
 
 
-def keeps_shells():
+def keeps_shells(root):
     """Whether the hooks already in a folder keep the shell they are written for when they are written again (only
     the install folder as it is now and the current form change): where it cannot be told whether Claude Code finds
     a Git Bash (install_snapshot.git_bash: NOT_SURE), a hook that works stays one that works. New ones follow
     install_snapshot.hook_shell (PowerShell then). Every write (install) and the start's check (current) ask here."""
-    return not installer.hook_shell_sure()
+    return not installer.hook_shell_sure(root)
 
 
 def current(root, folder):
     """Whether each of this installation's hooks in folder's settings (not one the user added commands to) is already
     the one it writes now: this install folder as it is spelled now, the current form, for the shell Claude Code
-    would run it in now (install_snapshot.hook_shell: Git Bash installed or removed since makes it another), and none
+    would run it in now (install_snapshot.hook_shell: none on Windows; for an older Claude Code, Git Bash installed or
+    removed since makes it another), and none
     of them missing (the session report; the four for running sessions where the one taking handoffs in is there:
     a stray one of them without it counts for nothing, as merging leaves it), the one that wakes a session under the
     matcher that names the folder's bell now. Then keeping what is there changes
@@ -434,7 +433,10 @@ def current(root, folder):
     root, folder = Path(root), Path(folder)
     roots = (root, root.resolve(), *aliases(root, folder))
     forms = installer._hook_forms(root, folder, roots[2:])
-    shell, keep = installer.hook_shell(), keeps_shells()
+    if installer._no_shell_there(hooks, roots):   # Claude Code was asked when that was written, not at each start
+        shell, keep = installer.NO_SHELL, False
+    else:
+        shell, keep = installer.hook_shell(root), keeps_shells(root)
     running = installer._running_there(hooks, forms, roots)
     found = set()
     if running:   # WAKE's groups have matchers: as written now when merging leaves them as they are
@@ -461,7 +463,7 @@ def current(root, folder):
                 if mine is None or (mine in installer.RUNNING and not running):
                     continue
                 now = installer.hook_entry(root, folder, mine, installer.entry_shell(entry) if keep else shell)
-                if not installer._same_command(command, {now["command"]}) or entry.get("shell") != now.get("shell"):
+                if not installer._same_form(entry, now):
                     return False
                 found.add(mine)
     return {installer.REPORT, *(installer.RUNNING if running else ())} <= found
@@ -688,7 +690,7 @@ def install(root, folder, me, *, group=None, preview=False, rollback=None, keep_
     spellings = aliases(root, folder)
     if preview:
         result, notes = _quiet(installer.merge_settings, root, folder, me, True, keep_me=keep_me, running=running,
-                               aliases=spellings, keep_shells=keeps_shells())
+                               aliases=spellings, keep_shells=keeps_shells(root))
         if result == "Claude 设置需要手动合并":  # i18n: wire
             error = i18n.coded(ValueError("Claude 设置无法自动合并，请检查 settings.local.json"), "workdir_settings")
             error.notes = notes + [result]   # for the installer's console: what to merge by hand
@@ -716,7 +718,7 @@ def install(root, folder, me, *, group=None, preview=False, rollback=None, keep_
                 _drop_lines(exclude, added, joined)
             raise
         result, notes = _quiet(installer.merge_settings, root, folder, me, False, keep_me=keep_me, running=running,
-                               aliases=spellings, keep_shells=keeps_shells())
+                               aliases=spellings, keep_shells=keeps_shells(root))
         if result == "Claude 设置需要手动合并":  # i18n: wire
             if added:
                 _drop_lines(exclude, added, joined)
@@ -1828,6 +1830,10 @@ def _rewrite_python(path, root, old, current):
                       for e in g["hooks"]) if isinstance(groups, list) else ():
             command = installer._command_text(entry)
             if installer._hook_call(command, (root,))[0] != root:
+                continue
+            if installer.entry_shell(entry) == installer.NO_SHELL:
+                if Path(entry["command"]) in old:
+                    entry["command"], changed = current.as_posix(), True
                 continue
             rewritten = command
             for exe in old:

@@ -57,7 +57,7 @@ class WorkdirFixture(GroupAdminFixture):
     @staticmethod
     def hooks(settings):
         """The hook commands under the events this installation writes, in their order."""
-        return [h["command"] for event, _ in installer.HOOK_EVENTS
+        return [installer._command_text(h) for event, _ in installer.HOOK_EVENTS
                 for group in settings.get("hooks", {}).get(event, []) for h in group["hooks"]]
 
     def ours(self, folder):
@@ -374,7 +374,7 @@ class FailureTests(WorkdirFixture):
         settings.unlink()
         self.assertTrue(api.client_link_workdir(KEY, str(work))["ok"])
         linked, merged = self.config.read_bytes(), settings.read_bytes()
-        self.assertIn(self.ours(work).encode(), merged)
+        self.assertEqual(self.hooks(read_json(settings)), [self.ours(work)])
         # Our hook is still in them: cut short, not an object, a number JSON does not have, cut short with "\/".
         for bad in (merged[:-4], b"[" + merged + b"]", merged.replace(b'"env"', b'"n": NaN, "env"', 1),
                     merged.replace(b"/", b"\\/")[:-4]):
@@ -449,7 +449,7 @@ class FailureTests(WorkdirFixture):
         write_json(self.store.data / "settings.json", dict(ai_backend="claude", ai_config_backend=None))
         self.assertTrue(api.client_unlink_workdir(KEY)["ok"])
         self.assertTrue(api.client_link_workdir(KEY, str(work))["ok"])
-        self.assertIn(self.ours(work).encode(), settings.read_bytes())
+        self.assertEqual(self.hooks(read_json(settings)), [self.ours(work)])
         settings.write_bytes(b"{bad")
         self.assertTrue(api.client_unlink_workdir(KEY)["ok"])
         self.assertEqual((settings.read_bytes(), backup.exists()), (b"{bad", False))

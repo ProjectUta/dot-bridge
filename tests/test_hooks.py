@@ -24,7 +24,7 @@ from swall import backends, farewell, hooks
 from swall.gitio import Git
 from swall.scan import _local_identity_warning
 from swall.state import read_json, write_json
-from tests.test_groupadmin import KEY
+from tests.test_groupadmin import KEY, add_command
 from tests.test_workdir_link import WorkdirFixture, link_folder
 
 OURS = ["/.claude/settings.local.json", "/.claude/settings.local.json.bak"]
@@ -316,7 +316,7 @@ class LifecycleTests(HookFixture):
         api = self.api()
         api.client_link_workdir(KEY, str(work), True, True)
         data = read_json(settings)
-        data["hooks"]["SessionStart"][0]["hooks"][0]["command"] += " && echo mine"
+        add_command(data["hooks"]["SessionStart"][0]["hooks"][0])
         write_json(settings, data)
         api.client_unlink_workdir(KEY)
         self.assertEqual(len(self.commands(work)), 1)
@@ -783,14 +783,6 @@ class AliasAndUninstallTests(HookFixture):
 
 
 class KeepWhatIsThereTests(HookFixture):
-    def setUp(self):
-        super().setUp()
-        # These are about writing again what is there, for the shell found. Where this machine cannot tell whether
-        # Claude Code finds a Git Bash (install_snapshot.NOT_SURE: a Git Bash terminal's PATH), the hooks there would
-        # keep their shell (FormFollowsShellTests): here none is found, as before.
-        if installer.git_bash() is installer.NOT_SURE:
-            self.enterContext(patch.object(installer, "git_bash", return_value=None))
-
     def finish(self):
         with patch("install_snapshot.subprocess.run", return_value=subprocess.CompletedProcess([], 0)):
             installer.report_setup(self.root, dict(read_json(self.config), ai_backend="claude"), preview=False)
@@ -868,7 +860,7 @@ class KeepWhatIsThereTests(HookFixture):
         api.client_link_workdir(KEY, str(work), True, True)
         settings = work / ".claude/settings.local.json"
         data = read_json(settings)
-        data["hooks"]["SessionStart"][0]["hooks"][0]["command"] += " && echo mine"
+        add_command(data["hooks"]["SessionStart"][0]["hooks"][0])
         write_json(settings, data)
         self.assertIs(api.client_workdir_candidates(KEY)["session_hooks"], False)
         self.assertIs(api.client_link_workdir(KEY, str(work), True, False)["session_hooks"], False)
@@ -1026,8 +1018,8 @@ class WhatTheUserSetTests(HookFixture):
     def test_a_hook_in_an_older_form_is_written_again_with_the_users_key_and_bridge_me(self):
         work, settings = self.linked()
         data = read_json(settings)
-        entry = data["hooks"]["SessionStart"][0]["hooks"][0]
-        entry.update(command=installer._unguarded_command(self.root, work), timeout=30)
+        data["hooks"]["SessionStart"][0]["hooks"][0] = {
+            "type": "command", "command": installer._unguarded_command(self.root, work), "timeout": 30}
         data["env"]["BRIDGE_ME"] = "bob-laptop"
         write_json(settings, data)
         self.assertTrue(hooks.startup(self.root, read_json(self.config), self.store.data))
@@ -1244,8 +1236,7 @@ class RunningHooksTests(HookFixture):
             self.assertNotIn("shell", read_json(path)["hooks"]["UserPromptSubmit"][0]["hooks"][0])
         # The one taking handoffs in with the user's command after it is theirs: the others are not put back.
         settings = read_json(path)
-        mine = dict(settings["hooks"]["UserPromptSubmit"][0]["hooks"][0])
-        mine["command"] += "; echo mine"
+        mine = add_command(dict(settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]))
         settings["hooks"]["UserPromptSubmit"] = [{"hooks": [mine]}]
         del settings["hooks"]["SessionEnd"]
         write_json(path, settings)
@@ -1333,7 +1324,8 @@ class GitBashTests(unittest.TestCase):
     def test_the_form_follows_what_is_found(self):
         root, folder = Path(os.path.abspath("install")), Path(os.path.abspath("work"))
         for found in (Path("C:/Program Files/Git/bin/bash.exe"), None):
-            with self.subTest(git_bash=found), patch.object(installer, "git_bash", return_value=found):
+            with self.subTest(git_bash=found), patch.object(installer, "git_bash", return_value=found), \
+                    patch.object(installer, "claude_version", return_value=(2, 1, 138)):   # one that needs a shell
                 entry = installer.hook_entry(root, folder, "handoff-inbox")
                 if os.name == "nt" and found is None:
                     self.assertEqual(entry, {"type": "command", "shell": "powershell",
@@ -1365,8 +1357,13 @@ class GitBashTests(unittest.TestCase):
 
 
 class FormFollowsShellTests(HookFixture):
-    """When what Claude Code would run a hook in changes (Git Bash installed or removed), installing, upgrading,
-    syncing and Dot Bridge's start write this installation's hooks again in the form for it, and nothing else."""
+    """When what a Claude Code that needs a shell for its hooks would run them in changes (Git Bash installed or
+    removed), installing, upgrading, syncing and Dot Bridge's start write this installation's hooks again in the form
+    for it, and nothing else."""
+
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch.object(installer, "claude_version", return_value=(2, 1, 138)))
 
     def test_a_hook_is_for_the_shell_it_names_or_its_form_says(self):
         # installer.entry_shell: the shell a hook already there keeps where Git Bash cannot be told.
@@ -1407,7 +1404,7 @@ class FormFollowsShellTests(HookFixture):
             after = read_json(path)
             self.assertEqual(_outdated(self.root, read_json(self.config)), [])
         self.assertEqual([h for event in after["hooks"].values() for g in event for h in g["hooks"]
-                          if installer._hook_call(h["command"], (self.root,))[0] == self.root],
+                          if installer._hook_call(installer._command_text(h), (self.root,))[0] == self.root],
                          [installer.hook_entry(self.root, work, sub, "bash") for sub in installer.HOOK_SUBCOMMANDS])
         self.assertFalse([h for event in after["hooks"].values() for g in event for h in g["hooks"] if h.get("shell")])
         # The user's own hook and another installation's are as they were, where they were.
@@ -1433,7 +1430,7 @@ class FormFollowsShellTests(HookFixture):
         path = work / ".claude/settings.local.json"
 
         def ours():
-            calls = [(installer._hook_call(h["command"], (self.root,)), h)
+            calls = [(installer._hook_call(installer._command_text(h), (self.root,)), h)
                      for event in read_json(path)["hooks"].values() for g in event for h in g["hooks"]]
             return {call[1]: h for call, h in calls if call[0] == self.root}
 
@@ -1446,7 +1443,7 @@ class FormFollowsShellTests(HookFixture):
         write_json(path, settings)
         self.assertEqual(list(ours()), [installer.REPORT])
         with patch.object(installer, "git_bash", return_value=installer.NOT_SURE):
-            self.assertTrue(hooks.keeps_shells())
+            self.assertTrue(hooks.keeps_shells(self.root))
             self.assertEqual(_outdated(self.root, read_json(self.config)), [work])   # the older form
             core._reform_hooks(self.store.data)   # Dot Bridge starts
             self.assertEqual(_outdated(self.root, read_json(self.config)), [])
@@ -1460,7 +1457,7 @@ class FormFollowsShellTests(HookFixture):
                                      for sub in installer.RUNNING})
             self.assertEqual(_outdated(self.root, read_json(self.config)), [])
         with patch.object(installer, "git_bash", return_value=None):   # none, for sure
-            self.assertFalse(hooks.keeps_shells())
+            self.assertFalse(hooks.keeps_shells(self.root))
             self.assertEqual(_outdated(self.root, read_json(self.config)), [work])
             core._reform_hooks(self.store.data)
             self.assertEqual(ours(), {sub: installer.hook_entry(self.root, work, sub, "powershell")
@@ -1552,7 +1549,7 @@ class InstalledVersionTests(unittest.TestCase):
         rules.unlink()
         # The report with a command of the user's after it: one more beside it would say the report twice.
         settings = read_json(theirs)
-        settings["hooks"]["SessionStart"][0]["hooks"][0]["command"] += "; echo mine"
+        add_command(settings["hooks"]["SessionStart"][0]["hooks"][0])
         write_json(theirs, settings)
         extended = theirs.read_bytes()
         # The hook gone, and a name the user set since.
@@ -1610,7 +1607,7 @@ class StartTests(HookFixture):
                 for entry in group["hooks"]:
                     target, sub, extended = installer._hook_call(installer._command_text(entry), tuple(roots))
                     if target in roots and not extended:
-                        rows.append((name, sub, entry["command"]))
+                        rows.append((name, sub, installer._command_text(entry)))
         return rows
 
     def subs(self, roots=None):
@@ -1631,11 +1628,12 @@ class StartTests(HookFixture):
             for group in groups:
                 rows = []
                 for entry in group["hooks"]:
-                    target, sub, _ = installer._hook_call(entry["command"], (self.root,))
+                    target, sub, _ = installer._hook_call(installer._command_text(entry), (self.root,))
                     if target == self.root and not keep(name, sub):
                         continue
                     if target == self.root:
                         entry = dict(entry, command=installer._unguarded_command(self.root, self.wd, sub))
+                        entry.pop("args", None)
                     rows.append(entry)
                 group["hooks"] = rows
         write_json(self.path, settings)
@@ -1695,7 +1693,7 @@ class StartTests(HookFixture):
         settings = read_json(self.path)
         settings["hooks"]["SessionStart"][0]["hooks"] = [
             entry for entry in settings["hooks"]["SessionStart"][0]["hooks"]
-            if installer._hook_call(entry["command"], (before,))[1] != installer.REPORT]   # taken out by hand
+            if installer._hook_call(installer._command_text(entry), (before,))[1] != installer.REPORT]   # taken out by hand
         write_json(self.path, settings)
         os.rmdir(before) if os.name == "nt" else before.unlink()   # moved: the old place is gone
         self.start()

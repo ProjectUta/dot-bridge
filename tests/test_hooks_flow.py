@@ -182,7 +182,7 @@ class FlowTests(HookFixture):
                 self.assertTrue((folder / hooks.RULES).exists())
                 self.assertIn(hooks.BEGIN.encode(), self.global_file.read_bytes())
                 self.clean(folder, top)
-                command = self.ours(folder)
+                command = installer._sh_command(self.root, folder)
                 self.uninstall(kind)
                 settings = folder / ".claude/settings.local.json"
                 if folder == sub:
@@ -200,7 +200,7 @@ class FlowTests(HookFixture):
                 # As after an uninstall that kept the files and the data: the group is still linked there.
                 api = self.api()
                 self.assertTrue(api.client_unlink_workdir(KEY)["ok"])
-        # The install folder deleted by hand: the hook a folder still has runs nothing and succeeds.
+        # The install folder deleted by hand: the hook a folder still has runs nothing and succeeds (in a shell).
         if shutil.which("bash"):
             done = subprocess.run(["bash", "-c", command.replace(str(self.root.as_posix()),
                                                                  (self.folder / "gone").as_posix())],
@@ -332,7 +332,7 @@ class PortableMoveTests(unittest.TestCase):
             self.assertTrue(hooks.startup(new, config))
             for folder in (outside, inside):
                 settings = read_json(folder / ".claude/settings.local.json")
-                commands = [h["command"] for g in settings["hooks"]["SessionStart"] for h in g["hooks"]]
+                commands = [installer._command_text(h) for g in settings["hooks"]["SessionStart"] for h in g["hooks"]]
                 self.assertEqual(commands, [installer.hook_command(new, folder)])
                 self.assertEqual(Git(folder, create_hooks=False).text("status", "--porcelain"), "")
             self.assertEqual(hooks.folders(new), [outside, inside])
