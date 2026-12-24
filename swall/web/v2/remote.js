@@ -775,8 +775,10 @@
       foot.appendChild(words);
       var deny = el("button", "btn-soft", T("remote.ask_deny"));
       var allow = el("button", "btn-soft remote-allow", T(ask.questions.length ? "remote.ask_send" : "remote.ask_allow"));
-      foot.appendChild(deny);
-      foot.appendChild(allow);
+      var buttons = el("span", "remote-ask-buttons");
+      buttons.appendChild(deny);
+      buttons.appendChild(allow);
+      foot.appendChild(buttons);
       box.appendChild(foot);
 
       // The answer to each question, null while one has none.

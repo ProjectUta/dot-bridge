@@ -8711,6 +8711,17 @@ html[data-theme="dark"] .device-nav-item.is-active .device-sys-icon {
   margin-top: var(--df-sp-5);
 }
 
+.remote-ask-head .msg-time {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.remote-ask-buttons {
+  display: flex;
+  gap: var(--df-sp-4);
+  margin-left: auto;
+}
+
 .remote-ask-words {
   flex: 1 1 var(--df-size-196);
   width: auto;
