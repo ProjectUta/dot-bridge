@@ -1,7 +1,8 @@
 """配置 Dot Bridge，在 Windows 上从已审阅的 Git 提交或解压目录安装。"""
 
 import argparse
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 import errno
 import io
 import json
@@ -1997,13 +1998,25 @@ def _language_code(value):
 # 安装引导取后端的安装命令）照上游约定一律用中文，由应用的出口按界面语言翻；groupadmin 还拿
 # merge_settings 的返回值作比较，它不能随安装器或系统的语言变。
 _command_line = False
+_shown_in = ContextVar("installer_shown_in", default="zh")   # 只有 speaking 改它
+
+
+@contextmanager
+def speaking(lang):
+    """应用把这里说的话原样给用户看时（便携版卸载结束时的说明，swall.maintenance.clean_rules）：其间按 lang 说，
+    出了这一段照旧是中文。不用在拿返回值作比较的调用上。"""
+    token = _shown_in.set(lang)
+    try:
+        yield
+    finally:
+        _shown_in.reset(token)
 
 
 def _installer_language():
     """命令行运行时依次看 DOTBRIDGE_LANG（安装、卸载脚本按各自的顺序定好后交给本进程，一次安装只用一种语言）、
-    本安装存的界面语言、系统显示语言；认不出的按英文。被应用当库导入时一律是中文。"""
+    本安装存的界面语言、系统显示语言；认不出的按英文。被应用当库导入时是中文，speaking 里按它给的语言。"""
     if not _command_line:
-        return "zh"
+        return _shown_in.get()
     return _language_code(os.environ.get("DOTBRIDGE_LANG") or _saved_language or _system_language())
 
 

@@ -38,14 +38,17 @@ kind of uninstall, switching the analysis backend, moving a portable install fol
   folder are kept relative to it (portable.paths), so the records follow the folder when it is moved.
 - No new hook without the user. The hook goes into a folder that does not have it only when it is linked (the
   reminder tick of the working folder card, of the setup wizard's link dialog or of the handoff dialog's folder row;
-  adding a group or creating a bridge: when the analysis backend is Claude) or the tick is turned on; the hooks for
+  adding a group or creating a bridge: when the analysis backend is Claude), the tick is turned on, or the first
+  start of an installed version puts back a recorded reminder that is still switched on (startup: once a version,
+  each folder logged; the hook may have gone with a lost or restored settings file); the hooks for
   running sessions only by the handoff dialog's tick, never by upgrading, installing, starting or switching the
   backend (those keep them where the one taking handoffs in is there). Upgrading, starting and switching the
   analysis backend keep the hooks that are there: installing and upgrading write a hook that is there again in the
   current form (keys the user added to it stay), starting and switching the backend leave one already in the current
   form as it is (with what the user set on it, and their BRIDGE_ME) and write only an older one (or one from before
-  the install folder moved) again; a folder without them stays without them, also when the user took them out by hand
-  or added commands of their own to the hook (then it is theirs).
+  the install folder moved) again; but for that first start, a folder without them stays without them, also when the
+  user took them out by hand; and one whose hook the user added commands of their own to always does (then it is
+  theirs).
 - The sections by default (project_instructions, global_instructions in the settings: both on unless the user turned
   them off; nothing is written while the settings cannot be read, as they may say off). Every linked working folder
   and every folder a card was continued in gets one, and while there is a group or another device to hand off to, so
@@ -68,7 +71,7 @@ kind of uninstall, switching the analysis backend, moving a portable install fol
 - What only the user wrote is never changed: their own settings, hooks and backups, their own text around a section.
   A .claude folder made for the settings goes with them when nothing else is left in it.
 """
-from contextlib import contextmanager, redirect_stdout, suppress
+from contextlib import ExitStack, contextmanager, redirect_stdout, suppress
 from io import StringIO
 import hashlib
 import json
@@ -85,6 +88,7 @@ import install_snapshot as installer
 
 from . import locations
 from .executable import ROOT
+from .remove_portable import unlink
 
 REGISTRY = "hook_folders.json"   # in the data folder
 EVENTS = tuple(event for event, _ in installer.HOOK_EVENTS)
@@ -152,6 +156,12 @@ def settings_path(entry, root=ROOT):
     """The Claude settings this installation writes for a group, the same file every reader of BRIDGE_ME reads."""
     folder = workdir(entry, root)
     return None if folder is None else folder / ".claude" / "settings.local.json"
+
+
+def legacy_hook_target(entry):
+    """The card can change an older group's own clone only when it can verify its GitHub origin."""
+    return ("workdir" not in entry and entry.get("scope") != "bridge"
+            and bool(entry.get("github") and entry.get("path")))
 
 
 def commands(root, folder):
@@ -307,12 +317,12 @@ def _save(root, rows, rollback=None, globals_=None):
         document = _document(root)
         globals_ = [] if document is None else document["globals"]
     _keep(rollback, path)
-    data = locations.data_dir(root)
+    data = locations.data_dir(root).resolve()   # unlink goes through no link; one may lead to the install folder
     for name in OLD_INDEX:
         _keep(rollback, data / name)
-        (data / name).unlink(missing_ok=True)   # folded into this registry
+        unlink(data / name, missing_ok=True)   # folded into this registry
     if not rows and not globals_:
-        path.unlink(missing_ok=True)
+        unlink(data / path.name, missing_ok=True)
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     value = installer.portable_paths(path, {"folders": rows, "globals": globals_}, False)
@@ -617,7 +627,8 @@ def _note(rows, rec, root, exclude, lines, added, joined, rollback, there=()):
         rec["needs"] = []
         rec.pop("joined", None)
     needs = rec.get("needs") or []
-    existed = [line for line in rec.get("existed", []) if line in needs] + [
+    # A file gone since the last merge and recreated now is no longer a pre-existing user file.
+    existed = [line for line in rec.get("existed", []) if line in needs and (line not in lines or line in there)] + [
         line for line in lines if line not in needs and line in there]
     rec.update(exclude=where, needs=needs + [line for line in lines if line not in needs] if where else [],
                lines=rec["lines"] + [line for line in added if line not in rec["lines"]])
@@ -909,7 +920,14 @@ def take_back(root, folder, me, rollback, *, config=None, leaving=None):
                 raise ValueError(path)
         except (OSError, ValueError):
             if not merged:
-                return True   # without our hook unlinking goes on; the record stays for the uninstaller
+                # Without our hook unlinking goes on; the record stays for the uninstaller, as switched off, so that no
+                # new version puts the reminder back (startup).
+                rows = load(root)
+                rec = record(rows, folder)
+                if rec is not None and rec.get("on"):
+                    rec["on"] = False
+                    _save(root, rows, rollback)
+                return True
             raise i18n.coded(ValueError("Claude 设置无法自动清理，请检查 settings.local.json"),
                              "workdir_settings") from None
         for item in (path, backup):
@@ -985,10 +1003,11 @@ def drop_running(root, folder, rollback=None):
                                          + "\n").encode("utf-8"))
 
 
-def view(root, entry, config, data):
-    """For the working folder card: whether the hook in the linked folder's settings is on now (active); with none
-    linked, whether linking puts it there (wanted)."""
-    folder = workdir(entry, root) if entry.get("workdir") else None
+def view(root, entry, config, data, *, link=False):
+    """For the working folder card: whether the hook in the linked folder's settings (an older group's own clone:
+    legacy_hook_target) is on now (active); with none linked, whether linking puts it there (wanted). link: for a
+    tick that is about a folder to link, as such a clone is none."""
+    folder = workdir(entry, root) if entry.get("workdir") or not link and legacy_hook_target(entry) else None
     if folder is None:
         return wanted(config, data)
     return active(root, folder)
@@ -996,11 +1015,52 @@ def view(root, entry, config, data):
 
 def view_running(root, entry):
     """For the working folder card: whether the linked folder has the hooks for running sessions (takes_handoffs)."""
-    folder = workdir(entry, root) if entry.get("workdir") else None
+    folder = workdir(entry, root) if entry.get("workdir") or legacy_hook_target(entry) else None
     return folder is not None and takes_handoffs(root, folder)
 
 
-def sync(root, config, *, preview=False, as_is=False):
+def _users_report(root, folder):
+    """Whether folder's settings have this installation's session report as the user made it theirs (with commands of
+    their own after it, or under another event), where it is not on (active): one more beside it would say the report
+    twice."""
+    roots = (Path(root), Path(root).resolve(), *aliases(root, folder))
+    try:
+        hooks = json.loads((Path(folder) / FILES[0]).read_bytes().decode("utf-8-sig"))["hooks"]
+        return any(parse(installer._command_text(entry), roots)[0] in roots
+                   for event in EVENTS for group in hooks.get(event) or () for entry in group["hooks"])
+    except (OSError, ValueError, RecursionError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def _restore_reminder(root, folder, me, group, version):
+    """First start of a version, for a recorded 'on'. Refresh existing hooks as on any start.
+    For a missing reminder use the switch's merge and rollback, leaving the running-session choice alone, and a
+    BRIDGE_ME the user set since as it is; one the user made theirs (_users_report) stays the only one."""
+    from .state import Store
+    fields = dict(folder=str(folder), repo=group, version=version)
+    try:
+        if not folder.is_dir():
+            raise FileNotFoundError(folder)
+        if current(root, folder):
+            return
+        on = active(root, folder)
+        if not on and _users_report(root, folder):
+            return
+        merged = (record(load(root), folder) or {}).get("merged")   # else an uninstall took it out: back whole (sync)
+        with ExitStack() as undo:
+            install(root, folder, me, group=group, rollback=undo, keep_me=on or bool(merged))
+            undo.pop_all()
+        if on:
+            return   # only the usual refresh of an older form
+    except Exception as error:
+        # A broken folder must not prevent the remaining folders from being checked.
+        fields["error"] = getattr(error, "ui_code", None) or type(error).__name__
+    with suppress(OSError, ValueError):
+        Store(locations.data_dir(root)).log_event(
+            "hook_restore_failed" if "error" in fields else "hook_restored", **fields)
+
+
+def sync(root, config, *, preview=False, as_is=False, restore_version=None):
     """Keep what is there (installing, upgrading, starting, switching the analysis backend): each linked folder whose
     hook is on (active) gets it again in the current form (the hooks for running sessions with it where the one taking
     handoffs in is there; never added), kept out of Git and recorded, with BRIDGE_ME as the
@@ -1009,9 +1069,11 @@ def sync(root, config, *, preview=False, as_is=False):
     now). as_is (starting, switching the backend: nothing the user asked for): a hook already in the current form is
     not touched at all (current), and one written again keeps a BRIDGE_ME the user set since. One that an
     uninstall which kept the files took it out of gets the reminder back (the hooks for running sessions come back by
-    the handoff dialog's tick only); nothing else gets it. The folder of an older
+    the handoff dialog's tick only). The folder of an older
     whole-repository group without the workdir key is its own clone, where older versions wrote the hook
-    (hook_folder for uninstalling): a hook there is written again, none is put back. A recorded folder no longer
+    (hook_folder for uninstalling): a hook there is written again, none is put back. On the first start of an
+    installed version (restore_version: startup) both kinds of folder also get a missing reminder back if the
+    registry says it is on (_restore_reminder); nothing else gets it. A recorded folder no longer
     linked to any group is taken back. Never raises for one folder; returns the notes."""
     root = Path(root)
     notes = []
@@ -1029,6 +1091,10 @@ def sync(root, config, *, preview=False, as_is=False):
         if _key(folder) in written:
             continue
         rec = record(load(root), folder)
+        if restore_version and rec is not None and rec.get("on") is True:
+            written.add(_key(folder))
+            _restore_reminder(root, folder, me, entry.get("key") or entry.get("github"), restore_version)
+            continue
         if not folder.is_dir():
             if rec is not None:
                 # The installer's console, in its language (install_snapshot._installer_text), as its other notes.
@@ -1655,15 +1721,30 @@ def clear(root, *, preview=False):
 
 def startup(root, config, data=None):
     """Starting: the hooks as they should be, none added (one written before the portable folder was moved runs from
-    where it is now), and the sections as the settings say (reconcile), with the notice of the first ones (tell).
+    where it is now) but, once for each installed version (data/hook_version.json), the reminders switched on whose
+    hook is gone (sync, restore_version); and the sections as the settings say (reconcile: one the user took out stays
+    out), with the notice of the first ones (tell).
     Never raises; returns whether everything is as it should be."""
-    from .state import Store
+    from . import health
+    from .state import Store, read_json, write_json
     root = Path(root)
     try:
         if not config.get("repos") and not locations.data_dir(root).exists():
             return True
         with _guard(root, data):
-            sync(root, config, as_is=True)
+            # The resident on both platforms reaches here after Setup or an in-app update.
+            # An unversioned checkout has no install event. Scans and backend changes never consume it.
+            version = health.install_code(root)
+            marker = (Path(data) if data is not None else locations.data_dir(root)) / "hook_version.json"
+            restore = None
+            if version:
+                with suppress(OSError, ValueError):
+                    if read_json(marker) != version:
+                        restore = version
+            sync(root, config, as_is=True, restore_version=restore)
+            if restore:
+                with suppress(OSError):
+                    write_json(marker, restore)
             ok = reconcile(root, config, data)
         tell(root, Store(data if data is not None else locations.data_dir(root)))
         return ok

@@ -684,7 +684,7 @@ run(async () => {
                       '          clearReplyTarget(true);\n', click)
         self.assertIn('          state.lastAppliedFocus = msgKey;\n'
                       '          activateReplyForMessage(m);\n', click)
-        self.assertIn('          loadFullBody(m, focusCall);\n'
+        self.assertIn('          drawOpened(m, focusCall, { preserveAnim: true });\n'
                       '          markMessageSeen(m, true);\n', click)   # opened by the user: overrides "mark as unseen"
         self.assertIn('              if (focusMsg) {\n'
                       '                activateReplyForMessage(focusMsg);\n'

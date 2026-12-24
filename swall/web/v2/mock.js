@@ -1105,6 +1105,7 @@
               { kind: "did", text: "复查了两次水位读数。" },
               { kind: "did", text: "拍摄了旧水尺。" },
               { kind: "situation", text: "北岸水位比上周高三厘米。" },
+              { kind: "differs", text: "对方想改成每两周测一次；我们定的是每周一次。" },
               { kind: "said", text: "本周的观测记录需要附照片吗？" }
             ],
             reply_count: 1,
@@ -2460,8 +2461,8 @@
       body: "请查收附件", read: false,
       delivery: "published", analysis_state: "ready", handoff_ready: true,
       analysis_error: null, prior_risk: null, analysis_notice: null,
-      analysis: {risk_level: "low", suspicious_instructions: [], said: "请查收附件", did: "", situation: "",
-        translated_title: "", translated_body: ""}}
+      analysis: {risk_level: "low", suspicious_instructions: [], situation: "- 请我们查收附件", differs: "",
+        said: "- 附件是周五用的清单", did: "", translated_title: "", translated_body: ""}}
   ];
   var resetBy = "新电脑";
   /* i18n-exempt-end */
@@ -3780,7 +3781,7 @@
             running_hooks: Boolean(folder && groupObj.session_hooks !== false && groupObj.running_hooks === true),
             // The reminder's tick as the working folder card has it: with no folder, what linking adds (Claude
             // is the sample analysis backend).
-            session_hooks: Boolean(!folder || groupObj.session_hooks !== false) });
+            session_hooks: Boolean(!folder || groupObj.session_hooks !== false), legacy_hooks: false });
         }
       });
       var token = "mock-handoff-" + (++mockHandoffCounter);
@@ -4152,9 +4153,12 @@
     // omitted, the folder linked now keeps what it has and another one gets the reminder (Claude is the sample
     // analysis backend). runningHooks: the tick of the hooks for running sessions (the handoff dialog's, the
     // card's second one): true turns the reminder on as well, false takes only them out.
-    linkWorkdir: function (group, folder, confirmed, sessionHooks, runningHooks) {
+    linkWorkdir: function (group, folder, confirmed, sessionHooks, runningHooks, legacyHooks) {
       if (confirmed !== undefined && confirmed !== true) return Promise.resolve({ok: false, code: "confirm_required"});
       if (isPywebviewPresent()) {
+        if (legacyHooks === true) {
+          return callApi("client_link_workdir", [group, folder, true, sessionHooks, runningHooks, true]);
+        }
         if (typeof runningHooks === "boolean") {
           return callApi("client_link_workdir", [group, folder, true,
             typeof sessionHooks === "boolean" ? sessionHooks : null, runningHooks]);

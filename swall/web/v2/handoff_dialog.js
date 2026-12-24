@@ -1204,7 +1204,8 @@
           box.disabled = true;
           showError("");
           var reminder = box.checked || ticked[g.group] ? null : false;
-          Promise.resolve(window.DotBridgeData.linkWorkdir(g.group, g.workspace, true, reminder, box.checked)).then(function (res) {
+          Promise.resolve(window.DotBridgeData.linkWorkdir(g.group, g.workspace, true, reminder, box.checked,
+            g.legacy_hooks)).then(function (res) {
             box.disabled = false;
             if (!res || res.ok === false) {
               box.checked = !box.checked;

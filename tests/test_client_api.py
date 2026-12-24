@@ -735,7 +735,7 @@ class ClientApiTests(unittest.TestCase):
         sha = "b" * 40
         with self.store.edit() as state:
             state["repos"]["chat"] = {"checked_sha": sha, "last_sha": "a" * 40}
-        report = dict(VALID, did="- one\n- two", risk_level="medium")
+        report = dict(VALID, did="- one\n- two", differs="- They ship first; we check first", risk_level="medium")
         item = dict(repo="chat", filename=parent, fingerprint="id", pinned="a" * 40, blob_id="same", analysis=report,
                     analysis_version=SCHEMA_VERSION, analysis_language="zh")
         self.store.put(item)
@@ -783,7 +783,8 @@ class ClientApiTests(unittest.TestCase):
                                               "pending", "reply_count", "starred")],
                              ["friend", "2026-12-01T09:10:00", "topic", "hello", "medium", True, 1, True])
             self.assertEqual(a["key_points"], [dict(kind=k, text=v) for k, v in
-                             (("did","one"), ("did","two"), ("situation",report["situation"]), ("said", report["said"]))])
+                             (("situation", report["situation"]), ("differs", "They ship first; we check first"),
+                              ("said", report["said"]), ("did", "one"), ("did", "two"))])
             self.assertEqual([b[k] for k in ("risk_level", "pending", "key_points", "reply_count")], [None,False,[],0])
             self.assertEqual(webui.backends.read_settings(self.store.data)["starred"], {"chat": [parent]})
             self.assertTrue(self.api.star_topic("chat", parent, False)["ok"])

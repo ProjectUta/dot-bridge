@@ -425,7 +425,7 @@ def sync(config, store, runner=None, *, analyzer=None, budget=0, refresh=lambda:
 
     if snap.status == "active":
         device_files.sync(config, store)
-    if analyzer and budget and any(m.get("analysis_pending") and device_mail.reviewable(m) for m in messages.values()):
+    if analyzer and budget and any(m.get("analysis_pending") for m in messages.values()):
         left = device_mail.review(config, store, data, messages, analyzer, budget, refresh)
         if left != budget:
             device_mail.merge_reviews(store, repo, messages)

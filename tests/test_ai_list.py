@@ -166,7 +166,7 @@ class SupportedListTests(unittest.TestCase):
         self.assertLessEqual(WITH_LISTS, listed)
         named = {place.partition(":")[0] for place in sentences()}
         self.assertLessEqual({f"swall/web/v2/i18n/{name}.js" for name in ("folders", "rules", "transfer", "wizard")}
-                             | {"swall/catalog/devices.py", "SPEC.md", *READMES}, named)
+                             | {"swall/catalog/devices.py", *READMES}, named)   # SPEC.md lists them nowhere now
         for name in READMES:   # the sentence about sessions that are running, with a word after "Claude"
             self.assertTrue(any(text.startswith("- **") for place, text in sentences().items()
                                 if place.startswith(name + ":")), name)

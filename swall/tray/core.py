@@ -470,13 +470,13 @@ def _check_updates(data):
 
 def _reform_hooks(data):
     """When Dot Bridge starts (the resident, Windows and macOS alike): what this installation wrote into the working
-    folders and the global AI files as it should be now (hooks.startup: no hook added; the AI instructions as the
-    settings say): a hook written for another shell than the one Claude Code would run it in now (Git Bash installed
-    or removed since), or before the portable folder moved, is written again in the current form. Under the scan lock
-    (linking, changing and unlinking hold it too), with the configuration read under it as Dot Bridge reads it
-    (locations.read_config). A scan holding it past a minute leaves it to the next start (installing, upgrading and
-    switching the backend do it too; a window does not: this thread is the one place a start does it). No
-    configuration yet (a first start): nothing to do, no lock taken."""
+    folders and the global AI files as it should be now (hooks.startup: no hook added, but for a reminder gone since
+    the last version; the AI instructions as the settings say): a hook written for another shell than the one Claude
+    Code would run it in now (Git Bash installed or removed since), or before the portable folder moved, is written
+    again in the current form. Under the scan lock (linking, changing and unlinking hold it too), with the
+    configuration read under it as Dot Bridge reads it (locations.read_config). A scan holding it past a minute leaves
+    it to the next start (installing, upgrading and switching the backend do it too; a window does not: this thread is
+    the one place a start does it). No configuration yet (a first start): nothing to do, no lock taken."""
     from .. import hooks
     from ..state import LockBusy
     root = locations.root_of_data(data)
