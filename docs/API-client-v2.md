@@ -446,7 +446,7 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 带了任一个勾而 `data/hook_folders.json` 读不懂，或者设置文件、它所在的文件夹没有写入权限时，返回 `workdir_settings`，什么都不改。
 
-每个新装的版本第一次启动时（`data/hook_version.json` 记着上次的版本），记录里信件提醒开着、文件夹里的钩子却不在了的（设置文件丢了、被换回旧的），补回信件提醒，早期整仓群的克隆也一样；补了和没补成都记进日志（`hook_restored`、`hook_restore_failed`）。勾掉的、用户在钩子命令后追加过自己命令的不补，带进交接单的三条不新加，`CLAUDE.local.md` 里用户手工删掉的段不写回。同一版本的后几次启动、扫描和切换后端都不补。
+每个新装的版本第一次启动时（`data/hook_version.json` 记着上次的版本），记录里信件提醒开着、文件夹里的钩子却不在了的（设置文件丢了、被换回旧的），补回信件提醒，早期整仓群的克隆也一样；补了和没补成都记进日志（`hook_restored`、`hook_restore_failed`）。勾掉的、用户在钩子命令后追加过自己命令的不补，带进交接单的五条不新加，`CLAUDE.local.md` 里用户手工删掉的段不写回。同一版本的后几次启动、扫描和切换后端都不补。
 
 ```json
 {"args":["example-org/team-chat","D:\\Projects\\team-chat",true,true],"result":{"ok":true,"group":"example-org/team-chat","workdir":"D:\\Projects\\team-chat","session_hooks":true,"running_hooks":false}}
@@ -2334,7 +2334,7 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 
 ### 远程群组
 
-一个远程群组对应一个项目，由本人的几台电脑共用设备仓库。每台电脑各自选一个本机文件夹加入，路径只存在本机。发给某台电脑的消息由那台电脑直接交给 AI，在它选的文件夹里开新会话去做，不再确认：依据是设备签名，名单以外的签名一律不收。结果由 AI 用 `main.py remote-answer <消息 ID> --file <文件>` 发回，只显示，不会再触发执行。仅完整客户端提供。
+一个远程群组对应一个项目，由本人的几台电脑共用设备仓库。每台电脑各自选一个本机文件夹加入，路径只存在本机。发给某台电脑的消息由那台电脑直接交给 AI，在它选的文件夹里做：有叫得醒的 Claude Code 会话开着就送进去，没有才开新会话，不再确认：依据是设备签名，名单以外的签名一律不收。结果由 AI 用 `main.py remote-answer <消息 ID> --file <文件>` 发回，只显示，不会再触发执行。仅完整客户端提供。
 
 聊天窗口用 `open_device_chat("remote:<群组 ID>")` 打开群组，`client_chat_target()` 的 `device` 就是这个值。群组有变化时，刷新事件的 `kinds` 同样包含 `"devices"`。
 
@@ -2348,10 +2348,18 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 
 #### `client_remote_messages(group)`
 
-对应 `remoteMessages(group)`，只含本机收发的消息。`delivery` 为 pending、failed 或 published。`answers` 是所答消息的 ID，只有结果才有。`receipt` 由收件电脑签名，`state` 为 `started`（已开新会话）、`taken`（已交给正在用的会话）、`unsure`（可能已经开始，不会重试）或 `failed`，失败时 `code` 为 `no_ai`、`no_folder`、`open_failed` 或 `left`。`run` 是本机收到后的处理进度，没有时为 null。
+对应 `remoteMessages(group)`，只含本机收发的消息。`delivery` 为 pending、failed 或 published。`answers` 是所答消息的 ID，只有结果才有。`receipt` 由收件电脑签名，`state` 为 `queued`（那个会话正忙，办完手上的事就做，之后会被别的状态换掉）、`started`（已开新会话）、`taken`（开着的会话已领走）、`unsure`（可能已经开始，不会重试）或 `failed`，失败时 `code` 为 `no_ai`、`no_folder`、`open_failed` 或 `left`。`run` 是本机收到后的处理进度，没有时为 null。
 
 ```json
 {"args":["<群组 ID>"],"result":{"ok":true,"messages":[{"id":"<消息 ID>","group":"<群组 ID>","from":"<本机 ID>","to":"<对端 ID>","at":"2026-01-02T12:05:00Z","seq":7,"body":"列出交付清单","from_name":"Desk","to_name":"Notebook","mine":true,"delivery":"published","run":null,"receipt":{"state":"started","code":"","at":"2026-01-02T12:05:09Z"}}]}}
+```
+
+#### `client_remote_sessions(group)`
+
+对应 `remoteSessions(group)`，只对本机已加入的群组有效。`sessions` 是绑定的文件夹里开着、能自己醒来接消息的 Claude Code 会话，默认的在前，每项的字段同 `handoff_sessions`，`group` 为 null。`chosen` 是设置里选定的会话，没选或它已经不在时为空字符串。`taking` 为 false 表示那里没有接收消息的钩子，每条消息都开新会话。
+
+```json
+{"args":["<群组 ID>"],"result":{"ok":true,"taking":true,"chosen":"","sessions":[{"id":"0123456789abcdef01234567","short":"1a2b3c4d","started_at":1767312000.0,"source":"startup","title":null,"last_active":1767315300.0,"group":null,"tool":"claude-code","folder":"<本机文件夹>","can_wake":true,"open":true,"default":true}]}}
 ```
 
 #### `client_remote_change(action, values)`
@@ -2361,7 +2369,7 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 | action | values | 作用 |
 | --- | --- | --- |
 | create | `{name,folder,permissions}` | 新建群组，本机随即加入 |
-| join | `{group,folder,permissions}` | 本机加入，已加入时改设置 |
+| join | `{group,folder,permissions,session}` | 本机加入，已加入时改设置。`session` 是优先交给哪个会话（`client_remote_sessions` 的 `id`），空字符串是最近在用的 |
 | open | `{group}` | 在群组文件夹里打开一次 AI，让用户点掉首次确认 |
 | state | `{group,state}` | `on` 恢复、`paused` 暂停、`left` 退出 |
 | pause_all | `{paused}` | 暂停或恢复本机的全部远程执行，不通知其他电脑 |
