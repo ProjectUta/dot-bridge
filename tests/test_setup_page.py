@@ -1199,14 +1199,15 @@ await open("step=prefs");
 const {lines} = window.DotBridgeRulesDialog;
 assert.equal(lines(null), null);
 assert.equal(lines({files: ["a"], body: "b"}), null);
-const all = lines({files: ["/h/CLAUDE.md"], in_git: ["/h/AGENTS.md"], linked: ["/h/GEMINI.md"], missing: ["Antigravity"],
+const all = lines({files: ["/h/CLAUDE.md"], in_git: ["/h/AGENTS.md"], linked: ["/h/GEMINI.md"],
   body: "SECTION", confirm: "x"});
 assert.ok(all[0].endsWith("\n/h/CLAUDE.md"));
 assert.ok(all[1].includes("Git") && all[1].endsWith("\n/h/AGENTS.md"));
 assert.equal(all[2], DotBridgeI18n.T("rules.global_linked") + "\n/h/GEMINI.md");
-assert.ok(all[3].includes("Antigravity"));
 assert.equal(all.at(-1), "SECTION");
-assert.equal(lines({files: [], in_git: [], linked: [], missing: [], body: "", confirm: "x"}).length, 2);
+// Nothing to write to: said so, and no tool that is not installed is named.
+const none = lines({files: [], in_git: [], linked: [], body: "", confirm: "x"});
+assert.deepEqual([none[0], none.length], [DotBridgeI18n.T("rules.global_no_files"), 3]);
 """)
 
 

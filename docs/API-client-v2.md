@@ -126,7 +126,7 @@
 }
 ```
 
-返回的 `project_instructions` 为工作目录里的交接说明（`CLAUDE.local.md`）开关，`global_instructions` 为全局 AI 说明开关，两者默认都是 true。没存过 `global_instructions` 时跟随存着的 `project_instructions`（只有一个开关的旧版存的“关”对两处都算）。`global_instructions_preview` 是打开全局说明时会写什么、写到哪：`files`（各工具的全局说明文件）、`in_git`（在 Git 仓库里又没被忽略、或那个仓库 Dot Bridge 的 Git 读不了，因此跳过的文件）、`linked`（本身是链接、因此跳过的文件）、`missing`（未安装而跳过的工具）、`body`（要写的那一段，没有群也没有别的设备时为空）和 `confirm`（打开时要带回的确认值）。`project_instructions_status` 是本地化说明，说明写入位置、未安装的工具，以及没写或没更新的文件和原因：Git 已跟踪、Git 没忽略、文件是链接、标记里的内容被改过、是另一个安装写的、更新失败（含 Dot Bridge 的 Git 读不了所在的仓库）。`project_instructions_files` 是当前含本安装的说明段、Git 排除文件里本安装加的行或本安装 Claude 会话钩子的文件绝对路径数组，去重排序，无写入时为 `[]`。这些全部经 `swall/hooks.py` 一处写、一张登记表（`data/hook_folders.json`）记、按同一套规则撤。
+返回的 `project_instructions` 为工作目录里的交接说明（`CLAUDE.local.md`）开关，`global_instructions` 为全局 AI 说明开关，两者默认都是 true。没存过 `global_instructions` 时跟随存着的 `project_instructions`（只有一个开关的旧版存的“关”对两处都算）。`global_instructions_preview` 是打开全局说明时会写什么、写到哪：`files`（各工具的全局说明文件）、`in_git`（在 Git 仓库里又没被忽略、或那个仓库 Dot Bridge 的 Git 读不了，因此跳过的文件）、`linked`（本身是链接、因此跳过的文件）、`body`（要写的那一段，没有群也没有别的设备时为空）和 `confirm`（打开时要带回的确认值）。`project_instructions_status` 是本地化说明，说明写入位置，以及没写或没更新的文件和原因：Git 已跟踪、Git 没忽略、文件是链接、标记里的内容被改过、是另一个安装写的、更新失败（含 Dot Bridge 的 Git 读不了所在的仓库）。`project_instructions_files` 是当前含本安装的说明段、Git 排除文件里本安装加的行或本安装 Claude 会话钩子的文件绝对路径数组，去重排序，无写入时为 `[]`。这些全部经 `swall/hooks.py` 一处写、一张登记表（`data/hook_folders.json`）记、按同一套规则撤。
 
 ### `client_set_preferences(values)`
 
@@ -390,7 +390,7 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 ]}
 ```
 
-目录可用时显示「打开文件夹」「复制路径」和「在 Claude Code、Codex 或 Antigravity 里打开这个文件夹工作，AI 就能读到群聊规则并收发消息。」复制使用该行的 `path`。已关联但找不到目录时保留路径并禁用打开。未关联时提示用户关联已有工作克隆或先克隆再关联。预览数据依次包含以上三种状态。
+目录可用时显示「打开文件夹」「复制路径」和「在你的 AI 工具里打开这个文件夹工作，AI 就能读到群聊规则并收发消息。」复制使用该行的 `path`。已关联但找不到目录时保留路径并禁用打开。未关联时提示用户关联已有工作克隆或先克隆再关联。预览数据依次包含以上三种状态。
 
 ### `client_open_project_folder(group)`
 

@@ -1931,7 +1931,8 @@
         container.appendChild(h);
       } else if (bType === "list") {
         var listEl = document.createElement(block.ordered ? "ol" : "ul");
-        listEl.className = block.ordered ? "body-ol" : "body-ul";
+        listEl.className = (block.ordered ? "body-ol" : "body-ul") + (block.level > 0 ? " body-level-" + Math.min(block.level, 3) : "");
+        if (block.ordered && Number.isInteger(block.start)) listEl.setAttribute("start", String(block.start));
         (block.items || []).forEach(function (item) {
           var li = document.createElement("li");
           if (typeof item === "string") {
