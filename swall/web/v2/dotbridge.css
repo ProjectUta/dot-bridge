@@ -2705,6 +2705,10 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
 .body-ol:last-child {
   margin-bottom: 0;
 }
+/* A list inside another one (richtext.parse "level"). */
+.body-level-1 { margin-left: var(--df-sp-px-18); }
+.body-level-2 { margin-left: calc(2 * var(--df-sp-px-18)); }
+.body-level-3 { margin-left: calc(3 * var(--df-sp-px-18)); }
 .body-quote {
   margin: var(--df-sp-3) 0;
   padding: var(--df-sp-2) var(--df-sp-5);

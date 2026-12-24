@@ -158,15 +158,14 @@ class SupportedListTests(unittest.TestCase):
                 patch.dict(handoff.CLI_LABELS, {backend: name + " CLI"}):   # made from NAMES when it is imported
             found = [line for line in missing() if line.endswith(f": {backend}")]
             self.assertEqual(found, [f"{place}: {backend}" for place in places() if place not in FIRST])
-        self.assertGreater(len(found), 60)
+        self.assertGreater(len(found), 50)
 
     def test_the_lists_and_the_sentences_are_found_where_they_are(self):
         # Without this, a pattern that finds nothing any more would leave its files out of the check.
         listed = {place.partition(":")[0] for place in places() if place.endswith("(a list of the ids)")}
         self.assertLessEqual(WITH_LISTS, listed)
         named = {place.partition(":")[0] for place in sentences()}
-        self.assertLessEqual({f"swall/web/v2/i18n/{name}.js" for name in ("folders", "rules", "transfer", "wizard")}
-                             | {"swall/catalog/devices.py", *READMES}, named)   # SPEC.md lists them nowhere now
+        self.assertLessEqual(set(READMES), named)   # the interface and SPEC.md list them nowhere now
         for name in READMES:   # the sentence about sessions that are running, with a word after "Claude"
             self.assertTrue(any(text.startswith("- **") for place, text in sentences().items()
                                 if place.startswith(name + ":")), name)

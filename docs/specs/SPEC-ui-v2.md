@@ -53,7 +53,7 @@
 
 ### 3.3 富文本
 - 信件正文的排版在 **Python 侧** 完成。`richtext.parse(markdown) -> list[Block]` 输出纯数据，JS 只负责把它映射成 DOM 元素，文字一律用 `textContent`。
-- 块的类型：`heading`（level 1–3）、`paragraph`、`list`（ordered 布尔值，items 为行内片段列表）、`code`（代码块，整段文本）、`quote`、`rule`。
+- 块的类型：`heading`（level 1–3）、`paragraph`、`list`（ordered 布尔值，items 为行内片段列表；套在别的列表里的有 `level` 1–3，编号不从 1 起的有 `start`）、`code`（代码块，整段文本）、`quote`、`rule`。
 - 行内片段：`{"text": str, "bold": bool, "code": bool}`。链接只保留链接文字，URL 以括号形式放在文字后面，作为普通文本，**不可点**。
 - 不认识的语法一律原样当普通文本。这个解析器在 Python 里要有完整的单元测试。
 

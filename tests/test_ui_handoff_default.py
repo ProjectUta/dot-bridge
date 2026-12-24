@@ -4,10 +4,12 @@ menu that changes it, and the sidebar's line and setting, which follow a change 
 Node runs the real pages in tests/fake_dom.js with a fake backend (or the preview data of mock.js), as in
 tests/test_ui_in_place.py. There is no layout there: that nothing moves is checked by the widths the button keeps.
 """
+import json
 import re
 import shutil
 import unittest
 
+from swall import richtext
 from tests.test_ui_in_place import CHAT, SIDEBAR, PageTest
 from tests.ui_css import rules, sheet
 
@@ -177,6 +179,26 @@ run(async () => {
   }
 });
 """)
+
+    def test_a_list_inside_another_is_drawn_under_it_and_the_numbers_go_on(self):
+        body = richtext.parse("1. One\n\n   - a\n   - b\n\n2. Two\n\n   - c\n     - d")
+        self.node("const BODY = " + json.dumps(body) + r""";
+run(async () => {
+  const page = card(backend({client_body: () => ({ok: true, body: BODY})}));
+  await page.ready;
+  await page.settle();
+  await open(page, "Title 1.md");
+  if (!one(".msg-full-body")) page.fire(one(".body-toggle"), "click");
+  await page.settle();
+  const lists = one(".msg-full-body").children.filter(el => el.classList.contains("body-ol") || el.classList.contains("body-ul"));
+  assert.deepEqual(lists.map(el => [el.className, el.getAttribute("start"), el.children.map(text)]), [
+    ["body-ol", null, ["One"]], ["body-ul body-level-1", null, ["a", "b"]],
+    ["body-ol", "2", ["Two"]], ["body-ul body-level-1", null, ["c"]], ["body-ul body-level-2", null, ["d"]]]);
+});
+""")
+        css = sheet("dotbridge.css")
+        for level in range(1, richtext._LEVELS + 1):
+            self.assertIn(f".body-level-{level} {{", css)
 
     def test_the_records_second_line_is_kept_in_a_narrow_window(self):
         # Handed off again, the record gets the link to the earlier ones and wraps there: the room for it is kept from

@@ -1,10 +1,12 @@
 """把审核正文转换为纯数据。解析器不解释 HTML、URL 或文件路径。"""
+import itertools
 import re
 import unicodedata
 
 
 _HEADING = re.compile(r"^(#{1,3})[ \t]+(.*)$")
-_LIST = re.compile(r"^(?:([-+*])|([0-9]{1,9})[.)])[ \t]+(.*)$")
+_LIST = re.compile(r"^([ \t]*)(?:[-+*]|([0-9]{1,9})[.)])[ \t]+(.*)$")
+_LEVELS = 3  # how deep a list is drawn inside others; deeper ones are drawn at this level
 _FENCE = re.compile(r"^(`{3,}|~{3,})[^`]*$")
 _RULE = re.compile(r"^(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$")
 _INLINE = re.compile(
@@ -39,10 +41,23 @@ def _inlines(text, bold=False):
     return spans
 
 
+def _bullet(line, parents):
+    """(indent, first number or None, text) of a line that is a list item, or None. Four columns in and more, only
+    inside a list (parents: the indents of the items around it)."""
+    match = None if _RULE.fullmatch(line) else _LIST.fullmatch(line)
+    if not match:
+        return None
+    indent = len(match[1].expandtabs(4))
+    return (indent, match[2] and int(match[2]), match[3]) if indent < 4 or parents else None
+
+
 def parse(markdown):
+    """The blocks of the text. A list has "level" (1 to _LEVELS) when it is inside another one, and "start" when its
+    numbers do not begin at 1: an indented or blank line in between ends a list block, the next one goes on from it."""
     lines = markdown.replace("\r\n", "\n").split("\n")
     blocks = []
     paragraph = []
+    parents = []
 
     def flush():
         if paragraph:
@@ -55,7 +70,9 @@ def parse(markdown):
         i += 1
         fence = _FENCE.fullmatch(line)
         heading = _HEADING.fullmatch(line)
-        bullet = _LIST.fullmatch(line)
+        bullet = _bullet(line, parents)
+        if line.strip() and not line[0].isspace() and not bullet:
+            parents.clear()
         if not line.strip():
             flush()
         elif fence:
@@ -78,15 +95,21 @@ def parse(markdown):
             blocks.append({"type": "rule"})
         elif bullet:
             flush()
-            ordered = bullet[2] is not None
-            items = [_inlines(bullet[3])]
+            indent, start, text = bullet
+            while parents and parents[-1] >= indent:
+                parents.pop()
+            level = min(len(parents), _LEVELS)
+            parents.append(indent)
+            ordered = start is not None
+            items = [_inlines(text)]
             while i < len(lines):
-                next_item = _LIST.fullmatch(lines[i])
-                if not next_item or _RULE.fullmatch(lines[i]) or (next_item[2] is not None) != ordered:
+                following = _bullet(lines[i], parents)
+                if not following or following[0] != indent or (following[1] is not None) != ordered:
                     break
-                items.append(_inlines(next_item[3]))
+                items.append(_inlines(following[2]))
                 i += 1
-            blocks.append({"type": "list", "ordered": ordered, "items": items})
+            blocks.append({"type": "list", "ordered": ordered, "items": items,
+                           **({"level": level} if level else {}), **({"start": start} if ordered and start != 1 else {})})
         elif line.startswith(">"):
             flush()
             quoted = [line[1:].removeprefix(" ")]
@@ -121,8 +144,9 @@ def drawn_text(markdown):
         elif kind == "rule":
             parts.append("---")
         elif kind == "list":
-            marks = [f"{n}." if block["ordered"] else "-" for n in range(1, len(block["items"]) + 1)]
-            parts.append("\n".join(f"{mark} {_plain(item)}" for mark, item in zip(marks, block["items"])))
+            margin = "  " * block.get("level", 0)
+            marks = (f"{n}." if block["ordered"] else "-" for n in itertools.count(block.get("start", 1)))
+            parts.append("\n".join(f"{margin}{mark} {_plain(item)}" for mark, item in zip(marks, block["items"])))
         elif kind == "quote":
             parts.append("\n".join("> " + line for line in _plain(block["inlines"]).split("\n")))
         else:

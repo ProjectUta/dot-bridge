@@ -15,13 +15,11 @@
     var files = texts(shown.files);
     var inGit = texts(shown.in_git);
     var linked = texts(shown.linked);
-    var missing = texts(shown.missing);
     var section = typeof shown.body === "string" ? shown.body : "";
     return [
-      files.length ? T("rules.global_intro") + "\n" + files.join("\n") : "",
+      files.length ? T("rules.global_intro") + "\n" + files.join("\n") : T("rules.global_no_files"),
       inGit.length ? T("rules.global_in_git") + "\n" + inGit.join("\n") : "",
       linked.length ? T("rules.global_linked") + "\n" + linked.join("\n") : "",
-      missing.length ? T("rules.global_missing", { tools: missing.join(", ") }) : "",
       T("rules.global_local"),
       section || T("rules.global_none")
     ].filter(Boolean);

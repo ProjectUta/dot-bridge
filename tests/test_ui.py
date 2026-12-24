@@ -1305,8 +1305,7 @@ const assert = require("node:assert/strict");
     assert.ok(rows.some(m => m.card_state === "sent" && m.from === data.me));
     assert.equal(api.deviceHandoffInstructions, undefined);
     assert.ok(data.project_instructions_status.includes("CLAUDE.local.md"));
-    assert.ok(data.project_instructions_status.includes("Codex"));
-    assert.ok(data.project_instructions_status.includes("Antigravity"));
+    for (const tool of ["Claude Code", "Codex", "Antigravity"]) assert.ok(!data.project_instructions_status.includes(tool), tool);
     // Both on until the user turns them off; turning the global files on again needs what the window showed.
     assert.equal((await api.preferences()).project_instructions, true);
     assert.equal((await api.preferences()).global_instructions, true);

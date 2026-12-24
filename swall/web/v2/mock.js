@@ -2626,7 +2626,7 @@
   }
 
   function mockGlobalPreview() {
-    return { files: MOCK_GLOBAL_FILES.slice(), in_git: [], linked: [], missing: [], confirm: "mock-confirm",
+    return { files: MOCK_GLOBAL_FILES.slice(), in_git: [], linked: [], confirm: "mock-confirm",
       body: "<!-- BEGIN Dot Bridge -->\n" + previewText("preview.global_rules_sample") + "\n<!-- END Dot Bridge -->\n" };
   }
 
