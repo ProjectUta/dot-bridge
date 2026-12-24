@@ -30,8 +30,6 @@
   var remindTrackEl = document.getElementById("remind-track");
   var remindDescEls = Array.prototype.slice.call(remindPanelEl.querySelectorAll("[data-remind-desc]"));
 
-  var autoHideBtnEl = document.getElementById("auto-hide-btn");
-  var autoHideSwitchEl = document.getElementById("auto-hide-switch");
 
   var cardBackdropEl = document.getElementById("card-backdrop");
   var remarkCardEl = document.getElementById("remark-card");
@@ -1400,46 +1398,37 @@
 
   var PIN_STRINGS = {
     zh: {
-      label: "置顶侧边栏",
-      on: "已置顶：侧边栏总在其他窗口上面。点击取消置顶",
-      off: "未置顶：点击让侧边栏总在其他窗口上面",
-      failed: "切换置顶失败"
+      label: "钉住侧边栏",
+      on: "已钉住：一直显示，总在其他窗口上面。点击松开",
+      off: "没钉住：贴着屏幕边时，鼠标离开就收起。点击钉住",
+      failed: "没能切换图钉"
     },
     en: {
-      label: "Keep sidebar on top",
-      on: "Pinned: the sidebar stays above other windows. Click to unpin",
-      off: "Not pinned: click to keep the sidebar above other windows",
-      failed: "Could not change pinning"
+      label: "Pin the sidebar",
+      on: "Pinned: the sidebar stays open, above other windows. Click to unpin",
+      off: "Not pinned: at the screen edge, the sidebar hides when the pointer leaves it. Click to pin",
+      failed: "Could not change the pin"
     },
     ja: {
-      label: "サイドバーを最前面に固定",
-      on: "固定中：サイドバーは常にほかのウィンドウより手前に表示されます。クリックで解除",
-      off: "固定していません。クリックするとサイドバーを常に手前に表示します",
+      label: "サイドバーを固定",
+      on: "固定中：サイドバーは開いたままで、常にほかのウィンドウより手前に表示されます。クリックで解除",
+      off: "固定していません。画面の端では、ポインターが離れるとサイドバーが隠れます。クリックで固定",
       failed: "固定を切り替えられませんでした"
     }
   };
-  var drawerOnTop = true;
+  var drawerPinned = false;
 
   function P(key) {
     return (PIN_STRINGS[getUiLang()] || PIN_STRINGS.zh)[key];
   }
 
-  function renderPin(onTop) {
-    if (typeof onTop === "boolean") drawerOnTop = onTop;
+  function renderPin(pinned) {
+    if (typeof pinned === "boolean") drawerPinned = pinned;
     if (!pinBtnEl) return;
-    pinBtnEl.classList.toggle("is-pinned", drawerOnTop);
-    pinBtnEl.setAttribute("aria-checked", drawerOnTop ? "true" : "false");
+    pinBtnEl.classList.toggle("is-pinned", drawerPinned);
+    pinBtnEl.setAttribute("aria-checked", drawerPinned ? "true" : "false");
     pinBtnEl.setAttribute("aria-label", P("label"));
-    pinBtnEl.title = P(drawerOnTop ? "on" : "off");
-  }
-
-  // The switch under Personalization: whether a docked sidebar tucks itself away at the edge. No drag changes it.
-  var drawerAutoHide = true;
-
-  function renderAutoHide(on) {
-    drawerAutoHide = on;
-    autoHideBtnEl.setAttribute("aria-checked", on ? "true" : "false");
-    autoHideSwitchEl.classList.toggle("is-on", on);
+    pinBtnEl.title = P(drawerPinned ? "on" : "off");
   }
 
   // The window buttons at the right end of the top bar. Close puts both windows away at once, whatever is
@@ -12523,29 +12512,18 @@
 
   if (pinBtnEl) {
     pinBtnEl.addEventListener("click", function () {
-      var previous = drawerOnTop;
+      var previous = drawerPinned;
       renderPin(!previous);
-      window.DotBridgeData.setDrawerOnTop(!previous).then(function (res) {
+      window.DotBridgeData.setDrawerPinned(!previous).then(function (res) {
         if (!res || res.ok === false) {
           renderPin(previous);
           showToast((res && res.error) || P("failed"));
-        } else if (typeof res.on_top === "boolean") {
-          renderPin(res.on_top);
+        } else if (typeof res.pinned === "boolean") {
+          renderPin(res.pinned);
         }
       });
     });
   }
-
-  autoHideBtnEl.addEventListener("click", function () {
-    var previous = drawerAutoHide;
-    renderAutoHide(!previous);
-    window.DotBridgeData.setDrawerAutoHide(!previous).then(function (res) {
-      if (!res || res.ok === false) {
-        renderAutoHide(previous);
-        showToast((res && res.error) || T("shell.auto_hide_failed"));
-      }
-    });
-  });
 
   if (minimizeBtnEl) {
     minimizeBtnEl.addEventListener("click", function () {
@@ -13349,7 +13327,7 @@
       ev.preventDefault();
       closeContextMenu();
       var nextOpen = !drawerEl.classList.contains("is-open");
-      // The backend toggles: a docked sidebar is tucked away at its edge then (with auto-hide on), as with the global
+      // The backend toggles: a docked sidebar is tucked away at its edge then (unless it is pinned), as with the global
       // shortcut (macOS has none; this one is the shortcut there).
       window.DotBridgeData.toggleDrawer(window.DotBridgeData.hasBackend() ? null : nextOpen).then(function (res) {
         if (res && res.ok === false) {
@@ -13384,11 +13362,8 @@
   window.DotBridgeData.bindWindowDrag(drawerEl.querySelector(".drawer-top"), "drawer");
   window.DotBridgeData.onReady(function () {
     renderWindowButtons();
-    window.DotBridgeData.drawerOnTop().then(function (res) {
-      if (res && res.ok !== false) renderPin(res.on_top);
-    });
-    window.DotBridgeData.drawerAutoHide().then(function (res) {
-      if (res && res.ok !== false) renderAutoHide(res.auto_hide);
+    window.DotBridgeData.drawerPinned().then(function (res) {
+      if (res && res.ok !== false) renderPin(res.pinned);
     });
   });
 

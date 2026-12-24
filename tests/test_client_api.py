@@ -500,7 +500,7 @@ class ClientApiTests(unittest.TestCase):
             with patch("swall.backends.update_settings", side_effect=error):   # a write call
                 self.assertEqual(self.api.set_language("ja"), {"ok": False, "error": message, "code": "roster_missing"})
             with patch("swall.backends.update_setting", side_effect=error):   # a read call
-                self.assertEqual(self.api.set_drawer_on_top(True),
+                self.assertEqual(self.api.set_drawer_pinned(True),
                                  {"ok": False, "error": message, "code": "roster_missing"})
         other = ValueError(original)
         other.ui_code = 7   # only a string is a client code
@@ -508,7 +508,7 @@ class ClientApiTests(unittest.TestCase):
             with patch("swall.backends.update_settings", side_effect=plain):
                 self.assertEqual(self.api.set_language("ja"), {"ok": False, "error": message})
             with patch("swall.backends.update_setting", side_effect=plain):
-                self.assertEqual(self.api.set_drawer_on_top(True), {"ok": False, "error": message})
+                self.assertEqual(self.api.set_drawer_pinned(True), {"ok": False, "error": message})
 
     def test_theme_persistence_validation_and_shared_lock(self):
         self.assertEqual(self.api.client_theme(), "system")
