@@ -2386,7 +2386,7 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 
 #### `client_remote_change(action, values)`
 
-对应 `remoteChange(action, values)`。`values` 的字段必须正好是下表所列。`permissions` 为空字符串时照平时的设置，另可为 `acceptEdits`、`auto`、`bypassPermissions`。`bypassPermissions` 也管交给已开着的会话的那一回合，但删除文件、AI 的选择题和计划仍会问用户。
+对应 `remoteChange(action, values)`。`values` 的字段必须正好是下表所列。`permissions` 为空字符串时照平时的设置，另可为 `acceptEdits`、`auto`、`bypassPermissions`。`bypassPermissions` 也管交给已开着的会话的那一回合，但常见的删除命令、AI 的选择题和计划仍会问用户。
 
 | action | values | 作用 |
 | --- | --- | --- |
