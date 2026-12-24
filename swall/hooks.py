@@ -11,9 +11,9 @@
   each without a shell; for one too old for that each is written for the shell it runs hooks in
   (install_snapshot.hook_shell: Git Bash where it finds one, else PowerShell;
   where that cannot be told, a hook already there keeps its shell: keeps_shells),
-  found again whenever they are written and each time Dot Bridge starts (startup: one written for another shell is
-  not in the current form). Its CLAUDE.local.md gets a section of handoff instructions. A folder a device card was
-  continued in gets the same section.
+  found again whenever they are written and, for those written for a shell, each time Dot Bridge starts (startup: one
+  written for another shell is not in the current form). Its CLAUDE.local.md gets a section of handoff instructions.
+  A folder a device card was continued in gets the same section.
 - The global instruction files of the AI tools (Claude Code's CLAUDE.md, Codex CLI's AGENTS.md, Antigravity's
   GEMINI.md, under the home folder) get the same section.
 
@@ -350,19 +350,21 @@ def present(root, folder, extra=()):
     except OSError:
         return True
     roots = (Path(root), Path(root).resolve(), *aliases(root, folder), *extra)
-    forms, searched = installer._hook_texts(Path(root), Path(folder), roots[2:]), text
-    if os.name == "nt":
-        searched, forms = text.casefold(), {form.casefold() for form in forms}
-    if any(form in searched for form in forms):
-        return True
-    # Another form merging takes for this installation's (python main.py session-report written by hand, as older
-    # instructions had it): a hook of this installation's main.py, under any of the events.
     try:
         hooks = json.loads(text)["hooks"]
         groups = [group for event in EVENTS for group in hooks.get(event, ())]
         found = [installer._command_text(entry) for group in groups for entry in group["hooks"]]
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        found = None
+    forms, searched = installer._hook_texts(Path(root), Path(folder), roots[2:], found is not None), text
+    if os.name == "nt":
+        searched, forms = text.casefold(), {form.casefold() for form in forms}
+    if any(form in searched for form in forms):
+        return True
+    if found is None:
         return False
+    # Another form merging takes for this installation's (python main.py session-report written by hand, as older
+    # instructions had it): a hook of this installation's main.py, under any of the events.
     return (any(installer._hook_call(command, roots)[0] in roots for command in found if command)
             or any(installer._watch_root(group) in roots for group in groups))
 

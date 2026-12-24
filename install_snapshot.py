@@ -443,6 +443,7 @@ except SystemExit as end:
 except Exception as error:
     print(error, file=sys.stderr)
 sys.exit(2 if code == 75 else 0)"""
+_RUNS = (_RUN,)   # and every text it had in a version that is out: any other is the user's (_command_text)
 _PS_QUOTES = "'‘’‚‛"   # PowerShell takes the typographic single quotes for quotes as well
 # Where Claude Code looks for Git Bash when CLAUDE_CODE_GIT_BASH_PATH names none (its install troubleshooting page):
 # Git for Windows' default folders, then the Git installation of the git on PATH.
@@ -499,11 +500,13 @@ def git_bash(environ=None):
 @lru_cache(maxsize=4)
 def claude_version(root):
     """Claude Code's version here, as numbers, or None when it cannot be asked (none on PATH: the desktop app brings its
-    own): that counts as new. Asked once."""
+    own): that counts as new. () when it did not answer in time (a busy computer): takes_args. Asked once."""
     from swall import backends, locations, tools
     try:
         config = locations.read_config(locations.config_path(root))   # what it names, and never one from a group's folder
         version = tools.version_of(tools.runner("claude", backends.command_prefix(config, "claude")))
+    except subprocess.TimeoutExpired:
+        return ()
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
     return version and tuple(map(int, version.split(".")))
@@ -514,11 +517,13 @@ def knows_file_changed(root):
     for one hook event it did not know, and the user's permission rules in it: an older one gets no WAKE, and its
     sessions take handoffs in at the next prompt. Asked only where WAKE is not there yet (_merge_wake)."""
     version = claude_version(root)
-    return version is None or version >= (2, 1, 83)
+    return not version or version >= (2, 1, 83)
 
 
 def takes_args(root):
-    """Whether Claude Code here starts a hook that has args itself, without a shell (since 2.1.139)."""
+    """Whether Claude Code here starts a hook that has args itself, without a shell (since 2.1.139). Not one that did not
+    answer in time: written for a shell a hook works in either, and the next start asks again (swall.hooks.current),
+    while one with args is not asked about any more."""
     version = claude_version(root)
     return version is None or version >= (2, 1, 139)
 
@@ -672,13 +677,13 @@ def _hook_commands(root, folder, aliases=()):
     return set().union(*_hook_forms(root, folder, aliases).values())
 
 
-def _hook_texts(root, folder, aliases=()):
-    """How this installation's hooks show in the text of a settings file (one that cannot be parsed, or read through a
-    link): each command as written or escaped as JSON; without a shell, main.py's path as a string of its own."""
+def _hook_texts(root, folder, aliases=(), parsed=False):
+    """How this installation's hooks show in the text of a settings file: each command as written or escaped as JSON;
+    without a shell, main.py's path as a string of its own (not of a file that was parsed: its entries tell)."""
     texts = {text for command in _hook_commands(root, folder, aliases)
              for text in (command, json.dumps(command)[1:-1], json.dumps(command, ensure_ascii=False)[1:-1])}
-    return texts | {json.dumps((r / "main.py").as_posix(), ensure_ascii=ascii) for r in (root, root.resolve(), *aliases)
-                    for ascii in (True, False)}
+    return texts if parsed else texts | {json.dumps((r / "main.py").as_posix(), ensure_ascii=ascii)
+                                         for r in (root, root.resolve(), *aliases) for ascii in (True, False)}
 
 
 def _runs_main(args):
@@ -690,13 +695,15 @@ def _runs_main(args):
 
 def _command_text(entry):
     """What a command hook runs, as text. An installation's without a shell reads as sh would have it
-    (_unguarded_command), for _hook_call and _hook_forms; of another with args, the user's, only the program."""
+    (_unguarded_command), for _hook_call and _hook_forms; one whose program (_RUN) the user changed, as with commands
+    of theirs after it; of another with args, the user's, only the program."""
     if not (isinstance(entry, dict) and entry.get("type", "command") == "command" and isinstance(entry.get("command"), str)):
         return ""
     if not _runs_main(entry.get("args")):
         return entry["command"]
     words = [arg if re.fullmatch("[a-z-]+", arg) else quote_path(Path(arg)) for arg in entry["args"][3:]]
-    return " ".join([quote_path(Path(entry["command"])), "-I", *words])
+    changed = () if entry["args"][2] in _RUNS else ("&&", "-c")
+    return " ".join([quote_path(Path(entry["command"])), "-I", *words, *changed])
 
 
 def _no_shell_there(hooks, roots):
@@ -814,8 +821,8 @@ def _merge_event(event, groups, entries, forms, roots, path, kept=None):
             if mine is not None and mine not in first and isinstance(entry, dict):
                 first[mine] = {key: value for key, value in entry.items() if key not in _FORM}
                 shells[mine] = entry_shell(entry)
-    written = {sub: dict(first.get(sub, {}), **(kept[shells[sub]][sub] if kept and sub in shells else entry))
-               for sub, entry in entries.items()}
+    written = {sub: dict(first.get(sub, {}), **(kept or {}).get(shells.get(sub), entries)[sub])
+               for sub in entries}
     for group in groups:
         keep = []
         for entry in group["hooks"]:
@@ -889,7 +896,8 @@ def _merge_wake(groups, root, folder, forms, roots, path, shell, keep_shells=Fal
     found = next((entry for group in groups for entry in group["hooks"] if mine(entry)), None)
     if found is None and not knows_file_changed(root):
         return groups
-    entry = hook_entry(root, folder, WAKE, entry_shell(found) if keep_shells and found else shell)
+    kept = entry_shell(found) if keep_shells and found else NO_SHELL
+    entry = hook_entry(root, folder, WAKE, shell if kept == NO_SHELL else kept)
     if found:
         entry = dict({key: value for key, value in found.items() if key not in _FORM}, **entry)
     missing, merged, place = _wake_groups(root, folder, entry), [], None
@@ -1002,7 +1010,7 @@ def merge_settings(root, folder, me, preview, *, keep_me=False, running=None, al
                 continue
             entries = {sub: hook_entry(root, folder, sub, shell) for sub in subs}
             by_shell = ({form: {sub: hook_entry(root, folder, sub, form) for sub in subs}
-                         for form in ("bash", "powershell", NO_SHELL)} if keep_shells else None)
+                         for form in ("bash", "powershell")} if keep_shells else None)
             hooks[event], _ = _merge_event(event, groups, entries, forms, roots, path, by_shell)
         kept = keep_me and isinstance(env.get("BRIDGE_ME"), str) and env["BRIDGE_ME"] != me
         if not kept:
