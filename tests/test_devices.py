@@ -196,14 +196,18 @@ class DevicesTests(DevicesFixture):
         self.apply(self.b, "send", to=a, body="Before removal")
         self.sync(self.b)
         self.assertFalse(Git(self.origin).objects("main", remote.PAIR))   # read, and of no use any more
-        removed = self.apply(self.a, "remove", id=b)
+        path = remote.LETTERS + "/" + b + "-1.json"
+        self.apply(self.a, "remove", id=b)
+        self.assertEqual(self.sync(self.a)["notices"], [])   # what it had written is no fault
+        self.edit(path, b"[]")
+        removed = self.sync(self.a)
         notice, = removed["notices"]
         first, = removed["notice_ids"]
         self.assertTrue(self.a.client_devices_dismiss_notice(first)["ok"])
         self.assertFalse(self.sync(self.a)["notices"])
         self.apply(self.a, "rename", id=a, name="Room")
         self.assertFalse(devices.status(Store(self.a._store.data))["notices"])
-        self.edit(remote.LETTERS + "/" + b + "-1.json", b"{}")
+        self.edit(path, b"{}")
         changed = self.sync(self.a)
         self.assertEqual(changed["notices"], [notice])
         second, = changed["notice_ids"]

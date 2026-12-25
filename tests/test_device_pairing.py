@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from swall import device_protocol as p, device_repo as remote, devices
+from swall import device_mail, device_protocol as p, device_repo as remote, devices, remote_groups as groups
 from swall.state import Store
 
 from tests.remote_world import Clone, World
@@ -355,6 +355,130 @@ class PairingTests(unittest.TestCase):
         self.assertEqual((len(tried), tried[0]["id"], {row["name"] for row in tried}), (5, card["id"], {"Notebook"}))
         self.assertTrue(all("proof" in row and row["id"] != late["id"] for row in tried))
         self.assertEqual(len({row["id"] for row in tried}), 5)
+
+    def test_a_reset_after_it_was_allowed_and_before_it_looks(self):
+        self.allow(self.ask())
+        self.reset(self.a, "Study")
+        for _ in range(2):
+            status = self.sync(self.b)
+            self.assertEqual((status["status"], status["code"]), ("reset", None))
+            self.assertIn("『Study』", status["warning"])
+        self.allow(self.ask())
+        self.connected("Study", "Notebook")
+
+    def test_a_reset_is_not_said_where_it_was_removed(self):
+        code = self.ask()
+        self.reset(self.a, "Study")
+        self.allow(code)
+        self.do(self.a, "remove", id=self.me(self.b))
+        self.assertEqual(self.sync(self.b)["status"], "removed")
+
+    def between(self, at):
+        """What two computers that are on the list have written to each other, all of it: {path: (signed as, row)}."""
+        a, b, gid = self.me(self.a), self.me(self.b), "e" * 32
+        seeds, there = {a: self.seed(self.a), b: self.seed(self.b)}, {}
+
+        def file(path, purpose, by, **fields):
+            row = p.sign(seeds[by], purpose, {"from": by, "at": at, **fields})
+            there[path] = purpose, row
+            return p.digest(p.canonical(row))
+        for by, to in ((a, b), (b, a)):
+            id = file(f"{remote.LETTERS}/{by}-7.json", "letter", by, to=to, seq=7, body="A letter")
+            file(f"{remote.RECEIPTS}/{id}.json", "receipt", to, to=by, message=id)
+        file(groups.path(gid, "group"), "remote-group", a, group=gid, name="Garden")
+        for by in (a, b):
+            file(groups.path(gid, "members", by), "remote-member", by, group=gid, state="on", joined=at)
+        file(groups.path(gid, "letters", b + "-7"), "remote-letter", b, group=gid, to=[a], seq=7, body="Other work", joined={a: at})
+        id = file(groups.path(gid, "letters", a + "-7"), "remote-letter", a, group=gid, to=[b], seq=7, body="Work", joined={b: at})
+        file(groups.path(gid, "receipts", f"{id}-{b}"), "remote-receipt", b, group=gid, message=id, states={b: ["queued", ""]})
+        file(groups.path(gid, "orders", a + "-8"), "remote-order", a, group=gid, seq=8, do="withdraw", message=id, target=b)
+        return there
+
+    def test_what_is_from_before_a_reset(self):
+        self.allow(self.ask())
+        self.connected("Desk", "Notebook")
+        before = self.between(p.now())
+        for name, (_, row) in before.items():
+            self.put(name, row)
+        self.connected("Desk", "Notebook")   # nothing is wrong with any of it, and all of it is seen
+        a, b = self.a.read()["devices"], self.b.read()["devices"]
+        self.assertEqual([sorted(m["read"] for m in d["messages"].values()) for d in (a, b)], [[True, True]] * 2)
+        item, _ = sorted(b["remote"]["messages"].values(), key=lambda m: m["from"] != self.me(self.a))
+        self.assertEqual((len(b["remote"]["groups"]["e" * 32]["members"]), len(item["receipts"]), len(item["orders"])), (2, 1, 1))
+        there = {name: self.hub.trees[self.hub.head][name] for name in before}
+        odd = {"from": self.me(self.a), "to": self.me(self.b), "seq": 9, "body": "A letter", "at": p.now(), "more": 1}
+        self.put(remote.LETTERS + "/" + device_mail.filename(odd), p.sign(self.seed(self.a), "letter", odd))
+        self.assertEqual(self.sync(self.b)["notices"], [device_mail.BAD])   # both are on the list: it is wrong
+        self.put(remote.LETTERS + "/" + device_mail.filename(odd), None)
+        off = {self.me(self.a): self.a, self.me(self.b): self.b}
+        self.reset(self.a, "Study")
+        self.assertEqual(devices.status(self.a)["notices"], [])
+        self.assertEqual(self.sync(self.b)["status"], "reset")
+        self.allow(self.ask())
+        self.connected("Study", "Notebook")   # nor now
+        for store in (self.a, self.b):
+            data = store.read()["devices"]
+            self.assertEqual((data["messages"], data["remote"]["groups"]), ({}, {}))
+        self.assertEqual({name: self.hub.trees[self.hub.head][name] for name in before}, there)   # as the question says
+
+        # A computer that is on the list may still have been in such a group.
+        _, stranger = self.stranger("Another")
+        now = groups.path("e" * 32, "members", self.me(self.a))
+        for seed, gid, wrong in ((self.seed(self.a), "e", 0), (self.seed(self.a), "f", 1), (stranger, "e", 1)):
+            self.put(now, p.sign(seed, "remote-member", {"group": gid * 32, "from": self.me(self.a), "at": p.now(),
+                                                        "state": "on", "joined": p.now()}))
+            self.assertEqual(len(self.sync(self.b)["notices"]), wrong)
+        self.put(now, None)
+
+        # Whatever else is put there is told of: it is not what they had written.
+        unlisted, theirs = self.stranger("Unlisted")
+        keys = {id: p.load_seed(store, dict(id=id, public=p.fold(self.log()).known[id])) for id, store in off.items()}
+        late = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(p.timestamp(p.fold(self.log()).left[next(iter(off))][0]) + 1))
+        for name, (purpose, row) in before.items():
+            bare = {key: value for key, value in row.items() if key != "sig"}
+            for what, other in dict(
+                    signed_by_another=p.sign(stranger, purpose, bare), not_signed=bare, changed=dict(row, at="2026-01-02T12:00:00Z"),
+                    never_listed=p.sign(theirs, purpose, {**bare, "from": unlisted["id"]}),
+                    later=p.sign(keys[row["from"]], purpose, dict(bare, at=late)), nothing=dict()).items():
+                with self.subTest(name=name.replace("e" * 32, "…"), what=what):
+                    self.put(name, other)
+                    self.assertEqual(len(self.sync(self.a)["notices"]), 1)
+            self.put(name, row)
+        self.connected("Study", "Notebook")
+        for name in before:   # nor is it where it was
+            other = name.replace("-7.json", "-9.json").replace("-8.json", "-9.json").replace("e" * 32, "f" * 32)
+            if name.startswith(remote.RECEIPTS):
+                other = remote.RECEIPTS + "/" + "0" * 64 + ".json"
+            with self.subTest(other=other):
+                self.put(other, before[name][1])
+                self.assertEqual(len(self.sync(self.a)["notices"]), 1)
+                self.put(other, None)
+
+    def test_what_a_removed_computer_had_written(self):
+        self.allow(self.ask())
+        self.connected("Desk", "Notebook")
+        before = self.between(p.now())
+        for name, (_, row) in before.items():
+            self.put(name, row)
+        self.connected("Desk", "Notebook")
+        gone, key = self.me(self.b), self.seed(self.b)
+        self.do(self.a, "remove", id=gone)
+        self.assertEqual(self.sync(self.a)["notices"], [])
+        self.assertEqual(self.a.read()["devices"]["messages"], {})
+        self.assertEqual(len(self.a.read()["devices"]["remote"]["groups"]), 1)
+        _, stranger = self.stranger("Another")
+        for name, (purpose, row) in before.items():
+            if row["from"] != gone:
+                continue
+            with self.subTest(name=name.replace("e" * 32, "…")):
+                self.put(name, p.sign(stranger, purpose, {key: value for key, value in row.items() if key != "sig"}))
+                self.assertEqual(len(self.sync(self.a)["notices"]), 1)
+                self.put(name, row)
+        self.assertEqual(self.sync(self.a)["notices"], [])
+        self.put(f"{remote.LETTERS}/{gone}-9.json", p.sign(key, "letter", {
+            "from": gone, "to": self.me(self.a), "seq": 9, "body": "Still here",
+            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 5))}))
+        self.assertEqual(self.sync(self.a)["notices"], [device_mail.BAD])
 
     def test_a_request_that_is_not_from_where_the_code_is_shown(self):
         code = self.ask()

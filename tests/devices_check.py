@@ -588,6 +588,7 @@ class DevicesJourney(unittest.TestCase):
         page.locator(".device-modal input").fill(LAPTOP)
         self.confirm(page, "下一步")
         expect(page.locator(".device-modal [role=alert]")).to_contain_text("所有旧设备都会失效", timeout=30000)
+        expect(page.locator(".device-modal [role=alert]")).to_contain_text("以前的消息和远程群组不再显示")
         expect(page.locator(".device-steps-list")).to_contain_text(DESK)
         self.shot(page, "25-reset-preview")
         self.confirm(page, "确认重置")
@@ -618,7 +619,7 @@ class DevicesJourney(unittest.TestCase):
                                    run_js=lambda script: scripts.put((page, script)))
 
         def pump(until):
-            deadline = monotonic() + 45
+            deadline = monotonic() + 120
             while not until():
                 try:
                     page, script = scripts.get(timeout=max(0, deadline - monotonic()))

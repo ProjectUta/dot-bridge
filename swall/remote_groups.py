@@ -62,6 +62,8 @@ ORDERS = ("withdraw", "move", "open", "continue")
 BEGUN = "那边已经开始做了，没有改"
 AI_LIMIT = 30   # pieces of work AI sessions give each other before the user speaks again
 AI_STOP = "AI 之间互相派的活已满 30 件，先停在这里，等用户说话"
+PURPOSES = {None: "remote-group", "members": "remote-member", "letters": "remote-letter",
+            "receipts": "remote-receipt", "orders": "remote-order"}   # what each kind of file is signed as
 FILE = re.compile(r"([0-9a-f]{32})/(?:group\.json|(members|letters|receipts|orders)/([0-9a-f-]+)\.json)")
 SMALL = 8192
 STARTING = 120   # seconds a start may take before it counts as one that was interrupted
@@ -206,7 +208,8 @@ def collect(config, repo, snap, before=None):
     """What the repository says of the remote groups at this commit: {"groups", "messages"}; only what a device of the
     list signed. Anything else there is left out and noticed, one file at a time. before: what it said when this
     computer last looked. A group a device since removed had made is as it was then (stray, until one of the list signs
-    it anew: _adopt), as that device can still sign and may still write there."""
+    it anew: _adopt), as that device can still sign and may still write there. One this computer has never seen, as
+    after a reset, is left out without a word, but for what nobody of the list has signed in it."""
     result = dict(groups={}, messages={})
     if snap.status != "active":
         return result
@@ -235,7 +238,7 @@ def collect(config, repo, snap, before=None):
             blobs.update(snap.git.blobs(batch, max_letter_bytes=max(SMALL, config["max_letter_bytes"])))
             batch, size = [], 0
     keys = {id: member["public"] for id, member in snap.roster.members.items()}
-    known, unknown = (before or {}).get("groups", {}), set()
+    known, unknown, former = (before or {}).get("groups", {}), set(), set()
     # A group's own file first, then who is in it, then the messages, then what became of them.
     order = {None: 0, "members": 1, "letters": 2, "receipts": 3, "orders": 4}
     for (directory, leaf), (match, entry) in sorted(names.items(), key=lambda row: (order[row[1][0][2]], row[0])):
@@ -249,9 +252,20 @@ def collect(config, repo, snap, before=None):
                     result["groups"][gid] = dict(id=gid, name=row["name"], at=row["at"], by=row["from"], members={}, ai=0)
                 except (ValueError, KeyError, TypeError):
                     unknown.add(gid)
-                    if gid not in known:
+                    if gid in known:
+                        result["groups"][gid] = dict(known[gid], members={}, ai=0, stray=True)
+                    elif _former(snap.roster, kind, p.parse(raw), gid):
+                        former.add(gid)
+                    else:
                         raise
-                    result["groups"][gid] = dict(known[gid], members={}, ai=0, stray=True)
+                continue
+            if gid in former:
+                row = p.parse(raw)
+                if row["from"] in keys:
+                    p.require(row["group"] == gid)
+                    p.verify(keys[row["from"]], PURPOSES[kind], row)
+                else:
+                    p.require(_former(snap.roster, kind, row, gid))
                 continue
             if gid not in result["groups"] and gid in unknown:
                 continue   # noticed once
@@ -259,16 +273,17 @@ def collect(config, repo, snap, before=None):
             group = result["groups"][gid]
             if kind == "members":
                 p.require(row.get("from") == name and row.get("state") in MEMBER_STATES)
-                if name in snap.roster.known and name not in keys:
-                    continue   # removed from the list: it is in no group any more, and nothing is wrong
-                _signed(keys, "remote-member", row, {"group", "from", "at", "state", "joined", "sig"}, gid)
+                _signed(snap.roster.known, "remote-member", row, {"group", "from", "at", "state", "joined", "sig"}, gid)
                 p.timestamp(row["joined"])
+                if name not in keys:
+                    continue   # removed from the list: it is in no group any more, and nothing is wrong
                 group["members"][name] = dict(state=row["state"], at=row["at"], joined=row["joined"])
                 continue
             # A device since removed says nothing any more, but for what became of a message at it, and which orders
             # of its were followed (_course).
             p.require(row.get("from") in snap.roster.known)
             if row["from"] not in keys and (kind == "letters" or row.get("do") == "continue"):
+                p.verify(snap.roster.known[row["from"]], PURPOSES[kind], row)
                 continue
             if kind == "letters":
                 p.require(name == f'{row["from"]}-{row["seq"]}')
@@ -313,6 +328,10 @@ def collect(config, repo, snap, before=None):
         except (ValueError, KeyError, TypeError):
             snap.notice(BAD, directory, leaf)
     return result
+
+
+def _former(roster, kind, row, gid):
+    return row["group"] == gid and roster.former(PURPOSES[kind], row)
 
 
 def _made(keys, row, gid):

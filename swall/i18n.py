@@ -937,7 +937,11 @@ _DIAGNOSTICS = {
     "设备名单已被『{name}』重置，本机已不在名单内。如果不是你本人操作，请立即检查 GitHub 账号安全": (
         "“{name}” reset the device list. This device is no longer on the list. If you did not do this, check your GitHub account security now.",
         "「{name}」が端末リストをリセットし、この端末はリストから外れました。心当たりがない場合は、すぐに GitHub アカウントの安全を確認してください。"),
-    "所有旧设备都会失效": ("All previous devices will lose access.", "既存の端末はすべて無効になります。"),
+    "所有旧设备都会失效。以前的消息和远程群组不再显示，它们在仓库里的文件不会删除": (
+        "All previous devices will lose access. Earlier messages and remote groups are no longer shown; "
+        "their files in the repository are not deleted.",
+        "既存の端末はすべて無効になります。"
+        "以前のメッセージとリモートグループは表示されなくなりますが、リポジトリ内のファイルは削除されません。"),
     "配对码不对，请照那台电脑上显示的再输一次": ("Wrong pairing code. Enter it again as shown on that computer.", "ペアリングコードが違います。相手の PC の表示どおりに入力し直してください。"),
     "那台电脑的 Dot Bridge 版本太旧，请先更新，再在那边重新连接": (
         "Dot Bridge on that computer is too old. Update it there, then connect again.",

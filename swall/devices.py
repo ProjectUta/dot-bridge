@@ -283,7 +283,7 @@ def _plan(action, values, repo, snap):
             p.name_check(name, roster.members.values())
         else:
             p.name_check(name)
-            plan["warning"] = "所有旧设备都会失效"
+            plan["warning"] = "所有旧设备都会失效。以前的消息和远程群组不再显示，它们在仓库里的文件不会删除"
         return dict(plan, name=name, devices=list(roster.members.values()))
     p.require(snap.status == "active", snap.warning or "本机尚未加入")
     target = values.get("id")
