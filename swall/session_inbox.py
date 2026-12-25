@@ -606,10 +606,14 @@ def run(args, data, stdin=None, stdout=None, stderr=None):
             forget(data, session_id)
         elif command == PERMIT:
             from . import session_ask
+            allowed = session_ask.passes(data, event, folder)
+            ours = not allowed and permits(data, event, folder)
             # What the user has set to be asked, by a rule or a hook, is asked: of this program's own commands too.
-            said = ({"behavior": "allow"} if session_ask.passes(data, event, folder)
-                    or permits(data, event, folder) and not session_ask.guarded(event, folder)
-                    else session_ask.wait(data, folder, event, pid=_pid()))
+            if allowed or ours and not session_ask.guarded(event, folder):
+                said = {"behavior": "allow"}
+            else:
+                said = (None if ours else session_ask.misplaced(data, event)) or session_ask.wait(
+                    data, folder, event, pid=_pid())
             if said is not None:
                 json.dump({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": said}},
                           sys.stdout if stdout is None else stdout)

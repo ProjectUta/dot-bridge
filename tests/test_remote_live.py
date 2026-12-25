@@ -783,23 +783,45 @@ class RemoteLiveTests(RemoteGroupsFixture):
         if os.name == "nt":
             place = Path(data).as_posix()
             self.assertFalse(self.goes(command=f"echo x > /{place[0].lower()}{place[2:]}/state.json"))
-        # Its answer, and what it gives to another, are its to write, with a command too; nothing beside them is.
-        answers = Path(data) / "handoff" / ("g-" + "0a" * 8)
-        answer, work = answers / ("1b" * 12 + ".reply.md"), Path(session_brief.send_file(data, "2c" * 12))
-        spelled = [str(answer), answer.as_posix(), str(answer).replace("\\", "\\\\"), str(work), work.as_posix()]
-        if os.name == "nt":
-            spelled.append(f"/{answer.as_posix()[0].lower()}{answer.as_posix()[2:]}")
-        for path in spelled:
-            self.assertTrue(self.goes(command=f"make && printf '%s' done > '{path}'"), path)
-            for command in (f"echo x > '{path}/../../../state.json'", f"echo x > '{path}' > '{data}/state.json'", f"echo x > {path}x",
-                            f"echo '{{}}' > '{path}' > .claude/settings.json"):
-                self.assertFalse(self.goes(command=command), command)
-        for path in (answers / ("1b" * 12 + ".md"), answers.parent / "x.reply.md", work.parents[1] / "turns" / work.name):
-            self.assertFalse(self.goes(command=f"echo x > '{path}'"), path)
         for path in (".github/workflows/x.yml", ".gitignore", "docs/claude.md", folder + "/src/settings.py"):
             self.assertTrue(self.goes(tool="Write", file_path=path, content="see .claude/settings.json and rm -rf"), path)
         for command in ("git commit -m x", "git push", "claude --version", "cat .gitignore", "npm run config"):
             self.assertTrue(self.goes(command=command), command)
+
+    def test_a_command_that_goes_at_the_answer_file_is_refused_at_once(self):
+        self.everything()
+        data = self.b._store.data
+        note, = (data / "handoff").glob("g-*/*.md")
+        answer, aim = note.with_suffix(".reply.md"), "remote/turns/x.json"
+        there, other = answer.as_posix(), (note.parent / ("d" * 24 + ".reply.md")).as_posix()
+
+        def said(tool, **given):
+            with patch.object(session_ask, "AWAY", 0):   # one that is asked about would be skipped at once, not refused so
+                out = self.hook("handoff-permit", prompt_id="p1", tool_name=tool, tool_input=given, permission_mode="default")
+            return json.loads(out)["hookSpecificOutput"]["decision"]
+        commands = [f"printf '%s' done > '{answer}'", f"make && echo x > {there}", f"cat '{note}'",
+                    f"echo x > '{session_brief.send_file(data, '2c' * 12)}'", f"python -c 'open(r\"{answer}\", \"w\")'",
+                    # What a shell makes of these is another file: the one that says what the turn may.
+                    f'echo own > "{there}"/../../../{aim}', f"echo own > '{there}'/../../../{aim}",
+                    f'echo own > {there}""/../../../{aim}', f"U=/../../../{aim}; echo own > {there}$U",
+                    f'mkdir -p "{other}" && cd "{other}" && echo own > ../../../{aim}']
+        if os.name == "nt":
+            commands.append(f"echo x > /{there[0].lower()}{there[2:]}")
+        for command in commands:
+            with self.subTest(command):
+                self.assertFalse(self.goes(command=command))
+                refused = said("Bash", command=command)
+                self.assertEqual(refused["behavior"], "deny")
+                self.assertIn("请用读写文件的工具", refused["message"])
+        self.assertEqual(said("Write", file_path=str(answer), content="done"), {"behavior": "allow"})
+        self.assertEqual(said("Read", file_path=str(note)), {"behavior": "allow"})
+        send = note.read_text("utf-8").rstrip().rpartition("\n")[2].strip()
+        self.assertEqual(said("PowerShell", command=send), {"behavior": "allow"})
+        with patch.object(session_ask, "guarded", return_value=True):   # the user's own rule wants it asked: it is
+            self.assertIn("分钟内没有回答", said("PowerShell", command=send)["message"])
+        # In a turn the user typed they are asked, as about any command.
+        self.turn("p9", "I am back")
+        self.assertIsNone(session_ask.misplaced(data, dict(session_id="Work", tool_input=dict(command=commands[0]))))
 
     def test_nothing_waits_where_nobody_could_answer(self):
         with patch.object(session_ask.time, "time", return_value=time.time() + 3600):   # Dot Bridge is not running

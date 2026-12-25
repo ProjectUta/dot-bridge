@@ -68,6 +68,11 @@ MESSAGES = {
         'The user refused this step from another computer of their own, and said: {text}',
         'ユーザーが自分の別の PC からこの操作を拒否し、次のように言いました：{text}',
     ),
+    "remote_ask_misplaced": (
+        '这一步没有做，也没有问用户：Dot Bridge 给你的文件（交给你的内容、你要写的结果或派活内容）请用读写文件的工具读写，不要用命令。发送用的那一行命令要单独运行，照抄不改。',
+        'This step was not done, and the user was not asked: read and write the files Dot Bridge gave you (what you were given, your result, or the work you give) with your tools for files, not with a command. Run the line that sends them by itself, exactly as it is.',
+        'この操作は行われておらず、ユーザーにも確認していません。Dot Bridge が渡したファイル（渡された内容、結果、頼む作業の内容）は、コマンドではなくファイルを読み書きするツールで扱ってください。送信用の 1 行は、そのまま単独で実行してください。',
+    ),
     "remote_ask_skipped": (
         '用户 {minutes} 分钟内没有回答，这一步先不做，也不要换别的办法做成同一件事。不靠它的部分接着做完，最后写明哪一步没做、为什么，用户看到后会决定。',
         'The user did not answer within {minutes} minutes. Leave this step for now, and do not reach the same end in another way. Go on with everything that does not need it, and say at the end which step was left and why, so that the user can decide.',

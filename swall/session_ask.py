@@ -35,6 +35,7 @@ LASTING = re.compile(r"(?:^|[^\w.-])\.(?:claude|git|husky)(?=$|[^\w.-])|\.claude
                      r"|settings\.local\.json|\.config[\\/]+git\b"
                      r"|\bgit\b(?:\s+-\S+(?:\s+[^\s-]\S*)?)*\s+config\b(?!\.)|\bclaude(?:\.exe|\.cmd)?\s+(?:config|mcp|plugin)\b"
                      r"|claude_config_dir", re.I)
+TOLD = re.compile(r"[0-9a-f]{24}(?:\.reply)?\.md", re.I)   # remote_groups.note, session_brief.send_file
 CHUNK = 4 * 1024 * 1024
 HERE = 120           # seconds since the keyboard or the mouse was last used in which somebody is at the computer
 NOTIFIED = re.compile(r"<tool-use-id>([\w-]{1,200})</tool-use-id>")
@@ -160,25 +161,28 @@ def _lasting(data, tool, given):
     if tool in READS:
         return False
     where = given.get("file_path") or given.get("notebook_path")
-    said = [where, os.path.realpath(where)] if isinstance(where, str) and where else list(_texts(given))
+    said = [where, os.path.realpath(where)] if isinstance(where, str) and where else [
+        text for text in _texts(given) for text in (text, _bare(text))]
     home = os.environ.get("CLAUDE_CONFIG_DIR")
-    own = {_plain(place) for one in (os.fspath(data), *([home] if home else ()))
-           for place in (os.path.abspath(one), os.path.realpath(one))}
-    told = _told_to_write(data)
-    return any(LASTING.search(text) or LASTING.search(_bare(text)) or any(
-        place in _plain(told.sub(" ", text)) for place in own) for text in said)
+    own = _places(data) | (_places(home) if home else set())
+    return any(LASTING.search(text) or any(place in _plain(text) for place in own) for text in said)
 
 
-def _told_to_write(data):
-    """The files of this program's that an AI is told to write, in a command: its answer, and what it gives to another.
-    Nothing they say allows anything."""
-    places = []
-    for place in {os.path.abspath(data), os.path.realpath(data)}:
-        drive, rest = os.path.splitdrive(place)
-        parts = r"[\\/]+".join(re.escape(part) for part in re.split(r"[\\/]+", rest))
-        places.append((f"(?:{re.escape(drive)}|/{re.escape(drive[0])})" if drive[1:] == ":" else re.escape(drive)) + parts)
-    return re.compile(rf"(?:{'|'.join(places)})[\\/]+(?:handoff[\\/]+g-[0-9a-f]{{16}}[\\/]+[0-9a-f]{{24}}\.reply"
-                      r"|remote[\\/]+send[\\/]+[0-9a-f]{24})\.md(?![\w.\\/-])", re.I if os.name == "nt" else 0)
+def _places(folder):
+    return {_plain(place) for place in (os.path.abspath(folder), os.path.realpath(folder))}
+
+
+def misplaced(data, event):
+    """What an AI is told that goes at a file it was told to read or write (what it was given, its answer, work for
+    another) with a command, in a turn a message to a group started; None: it does not. Such a command is refused at
+    once and never allowed by itself: nobody need be asked about it, and what a shell makes of a path cannot be told
+    from the command. With its tool for files it may (session_inbox.permits)."""
+    command = (event.get("tool_input") or {}).get("command")
+    if not (isinstance(command, str) and TOLD.search(command) and _away(data, event["session_id"])
+            and any(place in _plain(command) for place in _places(data))):
+        return None
+    from . import i18n   # here only: no other hook needs it
+    return {"behavior": "deny", "message": i18n.t("remote_ask_misplaced", i18n.current(data))}
 
 
 def _plain(place):
