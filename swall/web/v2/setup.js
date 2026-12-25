@@ -250,7 +250,7 @@
       window_minimize: "最小化安装引导",
       window_close: "关闭安装引导，稍后再继续",
       window_minimize_failed: "无法最小化安装引导",
-      dev_title: "我的设备",
+      dev_title: "远程会话",
       dev_repo_label: "设备仓库",
       dev_name_label: "这台电脑的名称",
       dev_name_hint: "1 至 40 个可显示字符，用于区分不同电脑。",
@@ -259,11 +259,11 @@
       dev_skip_btn: "跳过",
       dev_reset_link: "旧设备都不在身边？重置设备名单",
       dev_join_confirm_title: "连接这台电脑",
-      dev_join_confirm_intro: "发送连接请求后，两台电脑将显示同一个 6 位配对码。",
+      dev_join_confirm_intro: "发送连接请求后，这台电脑会显示一个 8 位配对码，请到已连好的电脑上输入。",
       dev_join_confirm_btn: "发送连接请求",
       dev_existing_label: "已有设备",
-      dev_code_heading: "连接请求已发送，等待另一台电脑收到",
-      dev_code_hint: "在另一台电脑的「我的设备」里核对这 6 位数字，一致后点「允许」。你可以继续完成安装。",
+      dev_code_heading: "连接请求已发送",
+      dev_code_hint: "请到已连好的电脑上，在「远程会话」里输入这个配对码，再点「允许」。那边没出现请求的话，先把那台的 Dot Bridge 更新到最新版。你可以继续完成安装。",
       dev_join_sending: "正在发送连接请求…",
       dev_connected: "已连接，可以互发消息了",
       dev_pill_disconnected: "已断开",
@@ -272,7 +272,7 @@
       dev_reset_confirm_title: "确认重置设备名单",
       dev_reset_old_heading: "以下旧设备将全部失效：",
       dev_reset_confirm_btn: "确认重置设备名单",
-      dev_reset_done: "已重置设备名单，本机已启用「我的设备」。",
+      dev_reset_done: "已重置设备名单，本机已启用「远程会话」。",
     },
     en: {
       page_title: "Dot Bridge · Setup",
@@ -513,7 +513,7 @@
       window_minimize: "Minimize Setup",
       window_close: "Close Setup and continue later",
       window_minimize_failed: "Could not minimize Setup",
-      dev_title: "My Devices",
+      dev_title: "Remote Sessions",
       dev_repo_label: "Device repository",
       dev_name_label: "Name for this computer",
       dev_name_hint: "1 to 40 printable characters, to tell your computers apart.",
@@ -522,11 +522,11 @@
       dev_skip_btn: "Skip",
       dev_reset_link: "Old devices unavailable? Reset device list",
       dev_join_confirm_title: "Connect this computer",
-      dev_join_confirm_intro: "After you send the request, both computers will show a six-digit pairing code.",
+      dev_join_confirm_intro: "After you send the request, this computer shows an 8-character pairing code. Enter it on a computer that is already connected.",
       dev_join_confirm_btn: "Send connection request",
       dev_existing_label: "Existing devices",
-      dev_code_heading: "Request sent. Waiting for the other computer to receive it.",
-      dev_code_hint: "In My Devices on the other computer, compare the six digits and click Allow if they match. You can continue setup.",
+      dev_code_heading: "Connection request sent",
+      dev_code_hint: "On a computer that is already connected, open Remote Sessions, enter this code and click Allow. If no request appears there, update Dot Bridge on that computer first. You can continue setup.",
       dev_join_sending: "Sending connection request…",
       dev_connected: "Connected. You can send messages now.",
       dev_pill_disconnected: "Disconnected",
@@ -535,7 +535,7 @@
       dev_reset_confirm_title: "Reset the device list?",
       dev_reset_old_heading: "All old devices below will stop working:",
       dev_reset_confirm_btn: "Reset list",
-      dev_reset_done: "Device list reset. This device is now active in My Devices.",
+      dev_reset_done: "Device list reset. This device is now active in Remote Sessions.",
     },
     ja: {
       page_title: "Dot Bridge · セットアップ",
@@ -776,7 +776,7 @@
       window_minimize: "セットアップを最小化",
       window_close: "セットアップを閉じて後で続ける",
       window_minimize_failed: "セットアップを最小化できませんでした",
-      dev_title: "自分の端末",
+      dev_title: "リモートセッション",
       dev_repo_label: "端末リポジトリ",
       dev_name_label: "この PC の名前",
       dev_name_hint: "端末を見分けるための名前（表示できる文字で 1～40 文字）",
@@ -785,11 +785,11 @@
       dev_skip_btn: "スキップ",
       dev_reset_link: "古い端末が手元にありませんか？端末リストをリセット",
       dev_join_confirm_title: "この PC を接続",
-      dev_join_confirm_intro: "リクエストを送信すると、両方の PC に 6 桁のペアリングコードが表示されます。",
+      dev_join_confirm_intro: "リクエストを送信すると、この PC に 8 文字のペアリングコードが表示されます。接続済みの PC で入力してください。",
       dev_join_confirm_btn: "接続リクエストを送信",
       dev_existing_label: "既存の端末",
-      dev_code_heading: "接続リクエストを送信しました。もう一方の PC が受け取るのを待っています。",
-      dev_code_hint: "もう一方の PC の「自分の端末」で 6 桁のコードが一致したら「許可」を押してください。このままセットアップを続けられます。",
+      dev_code_heading: "接続リクエストを送信しました",
+      dev_code_hint: "接続済みの PC の「リモートセッション」でこのコードを入力し、「許可」を押してください。リクエストが表示されない場合は、その PC の Dot Bridge を最新版に更新してください。このままセットアップを続けられます。",
       dev_join_sending: "接続リクエストを送信中…",
       dev_connected: "接続しました。メッセージを送信できます。",
       dev_pill_disconnected: "接続解除",
@@ -2603,6 +2603,11 @@
     }, 1000);
   }
 
+  // This computer was connected, or asked to be, and has to ask anew.
+  function mustReconnect(dev) {
+    return Boolean(dev) && ["removed", "expired", "rejected", "reset"].includes(dev.status);
+  }
+
   function renderDevicesCard() {
     if (!ghDevicesCardEl) return;
     var ghToolOk = Boolean(state.status && state.status.git && state.status.git.available && state.status.gh && state.status.gh.available);
@@ -2619,7 +2624,7 @@
     var isWaiting = devSt.status === "waiting";
     var done = devSt.status !== "active" ? "" : state.devices.justConnected ? "dev_connected"
       : state.devices.justReset ? "dev_reset_done" : "";
-    var reconnect = ["removed", "expired", "rejected"].includes(devSt.status);
+    var reconnect = mustReconnect(devSt);
     if (reconnect) repos = [devSt];
     var isDiscoverable = reconnect || (devSt.status === "disabled" && repos.length > 0);
     if (!isWaiting) {
@@ -2674,7 +2679,7 @@
     var sep = DotBridgeI18n.listSep();
     var namesStr = devList.map(function (d) { return (d && (d.name || d.id)) || ""; }).filter(Boolean).join(sep);
 
-    ghDevicesPillEl.textContent = t(devSt.status === "removed" ? "dev_pill_disconnected" : "dev_pill_not_connected");
+    ghDevicesPillEl.textContent = t(["removed", "reset"].includes(devSt.status) ? "dev_pill_disconnected" : "dev_pill_not_connected");
     ghDevicesDescEl.textContent = reconnect && devSt.warning ? devSt.warning : DotBridgeI18n.TN("shell.devices_found", devList.length, { names: namesStr });
     ghDevicesDescEl.classList.remove("is-hidden-el");
 
@@ -2722,7 +2727,7 @@
 
   function selectedDiscoveredRepo() {
     var dev = state.devices.status;
-    if (dev && ["removed", "expired", "rejected"].includes(dev.status)) return dev;
+    if (mustReconnect(dev)) return dev;
     var repos = state.devices.repositories || [];
     if (!repos.length) return null;
     return repos[state.devices.selectedRepoIdx] || repos[0];

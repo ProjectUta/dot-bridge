@@ -16,12 +16,14 @@
   <script src="i18n/mock.js"></script>
   <script src="i18n/notices.js"></script>
   <script src="i18n/preview.js"></script>
+  <script src="i18n/remote.js"></script>
   <script src="i18n/rules.js"></script>
   <script src="i18n/shell.js"></script>
   <script src="i18n/transfer.js"></script>
   <script src="i18n/wizard.js"></script>
   <script src="mock.js"></script>
   <script src="devices.js" defer></script>
+  <script src="remote.js" defer></script>
   <script src="handoff_dialog.js" defer></script>
   <script src="group_tags.js" defer></script>
   <script src="chat.js" defer></script>
@@ -37,6 +39,10 @@
       </div>
     </aside>
 
+    <aside class="device-sidebar remote-only-el" id="remote-sidebar">
+      <div class="device-sidebar-scroll" id="remote-side"></div>
+    </aside>
+
     <div class="chat-main">
     <header class="chat-head" id="chat-head">
       <div class="chat-head-left">
@@ -48,7 +54,7 @@
           </div>
           <button class="chat-sub chat-members-btn is-hidden-el group-only-el" id="chat-members" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="chat-members-panel" title="点击查看全部成员" data-i18n-attr="title:chat.members_tip"><span class="chat-members-text" id="chat-members-text"></span><span class="chat-members-caret" aria-hidden="true">▾</span></button>
           <div class="members-panel is-hidden-el group-only-el" id="chat-members-panel" role="dialog" aria-label="群成员" data-i18n-attr="aria-label:chat.members_panel_aria"></div>
-          <div class="chat-sub device-only-el" id="device-chat-sub"></div>
+          <div class="chat-sub device-only-el is-remote-too" id="device-chat-sub"></div>
         </div>
       </div>
       <div class="chat-head-right">
@@ -56,6 +62,7 @@
         <button class="seg-pill group-only-el" data-filter="pending" id="filter-pending-btn" type="button" data-i18n-js>待审 2</button>
         <button class="seg-pill group-only-el" id="switch-group" type="button" data-i18n="chat.ux_groups" title="切换群组 · Ctrl/⌘ K" data-i18n-attr="title:chat.ux_groups_hint" aria-keyshortcuts="Control+k Meta+k">切换群组</button>
         <button class="seg-pill group-only-el" id="search-chat" type="button" data-i18n="chat.ux_search" title="搜索消息正文 · Ctrl/⌘ F" data-i18n-attr="title:chat.ux_search_hint" aria-keyshortcuts="Control+f Meta+f">搜索</button>
+        <button class="seg-pill remote-only-el" id="remote-settings-btn" type="button"></button>
         <div class="window-controls">
           <button class="window-btn" id="chat-minimize-btn" type="button" aria-label="最小化聊天卡片" title="最小化聊天卡片" data-i18n-js>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 12h12"/></svg>
@@ -106,9 +113,11 @@
             <div class="to-dropdown device-project-menu is-hidden-el" id="device-project-menu" role="menu"></div>
           </div>
         <span class="mini-chip is-locked device-only-el" id="device-to-chip"></span>
+        <div class="remote-to remote-only-el" id="remote-to"></div>
       </div>
+      <div class="to-dropdown remote-menu is-hidden-el remote-only-el" id="remote-menu" role="listbox"></div>
 
-      <div class="device-composer-locked is-hidden-el device-only-el" id="device-composer-locked" role="status"></div>
+      <div class="device-composer-locked is-hidden-el device-only-el is-remote-too" id="device-composer-locked" role="status"></div>
 
       <div class="send-confirm is-hidden-el" id="send-confirm" role="region" tabindex="-1" aria-label="发送前确认" data-i18n-attr="aria-label:chat.confirm_title">
         <div class="send-confirm-head">

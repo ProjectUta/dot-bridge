@@ -602,14 +602,15 @@ def _cli_arguments(backend, prompt):
     return ["-i", prompt] if backend == "agy" else [prompt]
 
 
-def _launch_cli(argv, folder, script):
+def _launch_cli(argv, folder, script, env=None):
     """在新终端窗口里起 CLI，工作目录是工作区。不经过 shell 拼命令（Windows），或只用 shlex 引号（macOS）。"""
     if sys.platform == "win32":
         subprocess.Popen(argv, cwd=folder, creationflags=CREATE_NEW_CONSOLE, close_fds=True,
-                         stdin=None, stdout=None, stderr=None)
+                         stdin=None, stdout=None, stderr=None, **({"env": {**os.environ, **env}} if env else {}))
     elif sys.platform == "darwin":
         # The script removes itself once Terminal runs it; sh keeps reading the file it already opened.
-        body = ("#!/bin/sh\nrm -f -- \"$0\"\ncd -- " + shlex.quote(str(folder)) + " || exit 1\nexec "
+        body = ("#!/bin/sh\nrm -f -- \"$0\"\ncd -- " + shlex.quote(str(folder)) + " || exit 1\n"
+                + "".join(f"export {key}={shlex.quote(value)}\n" for key, value in (env or {}).items()) + "exec "
                 + " ".join(shlex.quote(str(part)) for part in argv) + "\n")
         script.write_text(body, encoding="utf-8")
         script.chmod(0o700)
@@ -700,11 +701,12 @@ def _failed(code, lang, error=None):
 
 
 def open_handoff(repo, path, target, *, config=None, data, workspace=None, available=None, opener=None,
-                 launcher=None, copier=None):
+                 launcher=None, copier=None, arguments=(), env=None):
     """Open one handoff file at the target the user chose. Returns {"outcome": …} (OUTCOMES), with "code" and
     "error" when it failed: what the user can change (another target, a working folder) is never raised, and
     nothing is opened anywhere else instead. AI sessions only ever start in workspace, never under data; only
-    "file" opens a folder of Dot Bridge's own, the one this handoff file is in."""
+    "file" opens a folder of Dot Bridge's own, the one this handoff file is in. arguments: more for a CLI's command
+    line, before the prompt; env: more for its environment."""
     data = Path(data)
     path = _check_path(path, data)
     lang = i18n.current(data)
@@ -730,8 +732,8 @@ def open_handoff(repo, path, target, *, config=None, data, workspace=None, avail
             workspace = Path(workspace)
         if target.endswith("-cli"):
             name = target[:-4]
-            argv = backends.command_prefix(config or {}, name) + _cli_arguments(name, text)
-            (launcher or _launch_cli)(argv, workspace, path.with_suffix(".command"))
+            argv = backends.command_prefix(config or {}, name) + [*arguments, *_cli_arguments(name, text)]
+            (launcher or _launch_cli)(argv, workspace, path.with_suffix(".command"), **({"env": env} if env else {}))
             return dict(outcome="started")
         prompt = quote(text, safe="")
         folder = quote(str(workspace), safe="")
@@ -774,7 +776,8 @@ def open_sessions(store, folder, *, group=None, taking=True):
     gone, or has gone on in another session, is left out (over without its SessionEnd hook). can_wake: it watches the
     folder's bell, so that a delivery wakes it (push_to_session); any other takes it in at the next prompt there.
     default: at most one, where a letter goes unless the user chooses: among those known to be open, one that can be
-    woken before any other, then the one spoken in last. taking: whether the folder's hooks take handoffs in now
+    woken before any other, then the one spoken in last; never one that nobody need be watching and that asks nothing
+    (session_inbox.unasked). taking: whether the folder's hooks take handoffs in now
     (hooks.takes_handoffs); where they do not, no session can be woken and none is the default. Reads files only, and
     asks the system about each process."""
     try:
@@ -789,12 +792,12 @@ def open_sessions(store, folder, *, group=None, taking=True):
         born = health.started(row["pid"]) if there and made else None
         found.append(dict(row, folder=str(folder), group=group, tool=session_inbox.TOOL, open=there, default=False,
                           can_wake=taking and row["can_wake"] and not (born and born < made)))
-    best = max((row for row in found if taking and row["open"]), key=lambda r: (r["can_wake"], r["last_active"]),
-               default=None)
+    best = max((row for row in found if taking and row["open"] and not row["unasked"]),
+               key=lambda r: (r["can_wake"], r["last_active"]), default=None)
     if best is not None:
         best["default"] = True
     for row in found:
-        del row["pid"], row["pid_at"], row["left"]   # this device's business
+        del row["pid"], row["pid_at"], row["left"], row["unasked"], row["opened"]   # this device's business
     return sorted(found, key=lambda r: (not r["default"], -r["last_active"]))
 
 
@@ -820,16 +823,22 @@ def _session_ended(data, key):
 # (what the user did, and whether to wait for them), and what wakes it.
 TOLD = {"clicked": ("handoff_inbox_line", "handoff_inbox_many", "handoff_wake_line"),
         "auto": ("handoff_inbox_auto", "handoff_inbox_auto_many", "handoff_wake_auto"),
-        "device": ("handoff_inbox_device", "handoff_inbox_device", "handoff_wake_line")}
+        "device": ("handoff_inbox_device", "handoff_inbox_device", "handoff_wake_line"),
+        "remote": ("remote_inbox_line", "remote_inbox_line", "remote_wake_line"),
+        "remote_ai": ("remote_inbox_ai", "remote_inbox_ai", "remote_wake_ai"),
+        "remote_result": ("remote_inbox_result", "remote_inbox_result", "remote_wake_result")}
 
 
-def queue_for_session(store, folder, note, *, session=None, lang="zh", origin="clicked", count=1):
+def queue_for_session(store, folder, note, *, session=None, lang="zh", origin="clicked", count=1, passes=False):
     """Leave a handoff file for a session running in folder: the next prompt there (in that session only, given its
     key) takes it in, with the line saying which file to read (and where the file is in the data folder, for the hook
     to name it there should a portable install folder move meanwhile). It wakes nobody (push_to_session does). origin:
     what the line says of where it comes from (TOLD): "clicked", letters of the group (count of them in the file) the
-    user just handed off, "auto", letters that went on their own and are not marked as read (swall.autohandoff), or
-    "device", a message from another device of theirs. Returns the delivery's name (records keep it)."""
+    user just handed off, "auto", letters that went on their own and are not marked as read (swall.autohandoff),
+    "device", a message from another device of theirs, or, of a remote group (remote_groups), to be done without asking,
+    "remote", one of the user's, "remote_ai", work another AI session gives, "remote_result", what came of work this
+    session gave. passes: the turn it wakes the session for, of a remote group's, is allowed everything
+    (session_ask.begin_turn). Returns the delivery's name (records keep it)."""
     one, many, wake = TOLD[origin]
     line = t(one if count == 1 else many, lang, path=Path(note), n=count)
     try:
@@ -837,10 +846,10 @@ def queue_for_session(store, folder, note, *, session=None, lang="zh", origin="c
     except (OSError, ValueError):
         inside = None
     return session_inbox.deliver(store.data, folder, line, session=session, note=str(note), note_in_data=inside,
-                                 wake=t(wake, lang))
+                                 wake=t(wake, lang), **({"passes": passes} if origin.startswith("remote") else {}))
 
 
-def push_to_session(store, folder, note, *, session=None, lang="zh", origin="clicked", count=1):
+def push_to_session(store, folder, note, *, session=None, lang="zh", origin="clicked", count=1, passes=False):
     """Leave a handoff file for one session open in folder and ring the folder's bell: an idle session wakes up and
     takes it in within a second or two, a busy one as soon as it can, one that cannot be woken at the next prompt
     there. session: its key (open_sessions' id); None: the default one. Returns at once: {"delivery": its name,
@@ -851,7 +860,8 @@ def push_to_session(store, folder, note, *, session=None, lang="zh", origin="cli
                None)
     if row is None:
         return None
-    delivery = queue_for_session(store, folder, note, session=row["id"], lang=lang, origin=origin, count=count)
+    delivery = queue_for_session(store, folder, note, session=row["id"], lang=lang, origin=origin, count=count,
+                                 passes=passes)
     session_inbox.ring(store.data, folder)
     return dict(delivery=delivery, session=row)
 
@@ -1425,6 +1435,7 @@ def sweep(store, now=None):
     return failures
 
 
+_REMOTE_WORK = re.compile(r"[0-9a-f]{24}\.md")
 _TAKING = re.compile(session_inbox.NAME.pattern.removesuffix(r"\.json") + r"\.taking")
 
 
@@ -1435,7 +1446,10 @@ def _sweep_sessions(store, now):
     of a folder nothing is written in any more. The hooks record sessions whether or not anything was handed off here
     yet (no data/handoff)."""
     failures = []
-    folders = [(Path(session_inbox.sessions_dir(store.data)), (session_inbox.SESSION_FILE,))]
+    remote = store.data / "remote"   # what a session was told and allowed, and what its AI wrote to give another
+    folders = [(Path(session_inbox.sessions_dir(store.data)), (session_inbox.SESSION_FILE,)),
+               *((remote / name, (session_inbox.SESSION_FILE,)) for name in ("told", "turns")),
+               (remote / "send", (_REMOTE_WORK,))]
     if not handoff_dir(store.data).is_symlink():
         folders += [(Path(session_inbox.expired_dir(store.data)), (session_inbox.EXPIRED,)),
                     (Path(session_inbox.claimed_dir(store.data)), (session_inbox.NAME, _TAKING)),
@@ -1453,7 +1467,7 @@ def _sweep_sessions(store, now):
             try:
                 if (any(p.fullmatch(path.name) for p in patterns)
                         and path.lstat().st_mtime < now - SESSION_DAYS * 86400
-                        and not (session_inbox.SESSION_FILE.fullmatch(path.name)
+                        and not ((session_inbox.SESSION_FILE.fullmatch(path.name) or _REMOTE_WORK.fullmatch(path.name))
                                  and _session_runs(store.data, path.stem))):
                     path.unlink(missing_ok=True)
             except OSError as error:

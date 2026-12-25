@@ -938,7 +938,19 @@ _DIAGNOSTICS = {
         "“{name}” reset the device list. This device is no longer on the list. If you did not do this, check your GitHub account security now.",
         "「{name}」が端末リストをリセットし、この端末はリストから外れました。心当たりがない場合は、すぐに GitHub アカウントの安全を確認してください。"),
     "所有旧设备都会失效": ("All previous devices will lose access.", "既存の端末はすべて無効になります。"),
-    "两台电脑上的码一致再点允许": ("Allow only if both computers show the same code.", "2 台の PC のコードが一致することを確認してから許可してください。"),
+    "配对码不对，请照那台电脑上显示的再输一次": ("Wrong pairing code. Enter it again as shown on that computer.", "ペアリングコードが違います。相手の PC の表示どおりに入力し直してください。"),
+    "那台电脑的 Dot Bridge 版本太旧，请先更新，再在那边重新连接": (
+        "Dot Bridge on that computer is too old. Update it there, then connect again.",
+        "相手の PC の Dot Bridge が古いため接続できません。更新してから、もう一度接続してください。"),
+    "配对码是对的，但那台电脑看到的设备名单和这台的不一样，仓库可能被人改过。请拒绝，并检查 GitHub 账号的安全": (
+        "The code is right, but that computer was shown a different device list. Someone may have changed the repository. Reject the request and check your GitHub account security.",
+        "コードは正しいものの、相手の PC が読んだ端末リストはこの PC のものと異なります。リポジトリが書き換えられた可能性があります。拒否して、GitHub アカウントの安全を確認してください。"),
+    "这份连接申请是更新前发出的，不能再用，请重新连接": (
+        "This connection request was sent before the update and can no longer be used. Please reconnect.",
+        "この接続リクエストは更新前に送信されたため、使用できません。再接続してください。"),
+    "无法确认这份设备名单是真的，仓库可能被人改过。请重新连接，还是这样就检查一下 GitHub 账号的安全": (
+        "Could not confirm that this device list is genuine. Someone may have changed the repository. Reconnect; if this happens again, check your GitHub account security.",
+        "この端末リストが本物か確認できません。リポジトリが書き換えられた可能性があります。再接続してください。繰り返す場合は、GitHub アカウントの安全を確認してください。"),
     "仅本人及仓库协作者可见": ("Visible to you and repository collaborators.", "自分とリポジトリの共同作業者に表示されます。"),
     "已忽略无法核对的回执": ("Ignored an unverifiable receipt.", "検証できない既読確認を無視しました。"),
     "已丢弃未知设备或无法验证的消息": ("Dropped an unknown or unverifiable device message.", "不明な端末または検証できないメッセージを破棄しました。"),
@@ -949,7 +961,9 @@ _DIAGNOSTICS = {
     "仓库已存在，不会覆盖。请检查设备标记后连接或更换仓库名": (
         "Repository already exists. Check the device marker and connect or choose another name.",
         "既存のリポジトリは上書きできません。マーカーを確認して接続するか、別の名前を選んでください。"),
-    "设备名已使用": ("Device name already in use.", "この端末名は使用中です。"),
+    "名单里已有同名的电脑，请换个名字": (
+        "A computer with this name is already on the list. Choose another name.",
+        "同じ名前の PC がすでにリストにあります。別の名前にしてください。"),
     "请填写 1 至 40 个可显示字符": ("Use 1–40 printable characters.", "表示できる文字を 1～40 文字入力してください。"),
     "本机密钥与名单不符": ("This device's signing key does not match the device list.", "この端末の署名鍵が端末リストと一致しません。"),
     "仓库名请用 1 至 80 个英文字母、数字、短横线或下划线，以字母或数字开头": (
@@ -958,14 +972,14 @@ _DIAGNOSTICS = {
     "专用克隆目录已存在": ("The dedicated clone folder already exists.", "専用のクローンフォルダーが既に存在します。"),
     "设备名单过长": ("The device list is too large.", "端末リストが大きすぎます。"),
     "请重新同步设备": ("Sync devices again.", "端末を再同期してください。"),
-    "尚未开启": ("My Devices is disabled.", "「自分の端末」が無効です。"),
+    "尚未开启": ("Remote Sessions is disabled.", "「リモートセッション」が無効です。"),
     "设备暂时无法同步": ("Device sync is temporarily unavailable.", "現在、端末を同期できません。"),
     "设备投递待重试": ("Device delivery will retry.", "端末への送信を再試行します。"),
     "回执已在队列": ("A receipt is already queued.", "既読確認は既に送信待ちです。"),
     "无法核对设备签名": ("Could not verify the device signature.", "端末の署名を検証できません。"),
     "未确认设备投递结果，请同步后重试": ("Delivery is unconfirmed. Sync and try again.", "送信結果が不明です。同期して再試行してください。"),
     "设备同步失败，请检查设备状态": ("Device sync failed. Check device status.", "同期できませんでした。端末の状態を確認してください。"),
-    "请从“我的设备”加入": ("Join from My Devices.", "「自分の端末」から参加してください。"),
+    "请从“远程会话”加入": ("Join from Remote Sessions.", "「リモートセッション」から参加してください。"),
     "无效的设备操作": ("Invalid device action.", "無効な端末操作です。"),
     "设备数据无效": ("Invalid device data.", "端末のデータが無効です。"),
     "设备仓库已登记": ("A device repository is already registered.", "端末リポジトリは登録済みです。"),

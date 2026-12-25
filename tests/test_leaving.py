@@ -423,10 +423,12 @@ class ShellTests(WindowTests):
                     resident = self.tray()
                     self.unasked()
                     process = self.sidebar(resident)
-                    for _ in range(2):                               # cancelled (the page keeps that to itself), again
+                    for times in (1, 2):                             # cancelled (the page keeps that to itself), again
                         answer = self.close(process, 0, way)
                         if way == "button":
                             self.assertEqual(answer, {"ok": True, "action": "ask"})
+                        else:
+                            wait_until(lambda: self.asked(process) >= times, "the page was not told to ask")
                         time.sleep(.15)
                         self.assertTrue(process.window(0).visible and process.window(1).visible)
                     self.assertEqual(self.asked(process), 0 if way == "button" else 2)
@@ -883,9 +885,6 @@ class ShellTests(WindowTests):
         time.sleep(.1)
         self.assertTrue(process.window(0).visible and process.window(1).visible, "they were put away")
 
-    # Use the normal settling interval here. Two 200 ms waits otherwise make the two
-    # guard contenders race on the same 50 ms Windows retry boundary.
-    @patch.object(leaving, "SETTLED", .5)
     def test_the_windows_go_at_once_while_somebody_holds_the_guard(self):
         process = self.sidebar()
         with held(self.store.data / ".locks.guard"):
@@ -899,8 +898,14 @@ class ShellTests(WindowTests):
             click.start()
             time.sleep(.2)
         click.join(10)
-        wait_until(lambda: process.window(0).visible and process.window(1).visible, "the click was lost")
-        self.assertEqual(self.launched, [])
+        # Either may have the guard first: the click, and these windows come back, or the process that ends, and new ones
+        # open. The click is never lost.
+        wait_until(lambda: [each.open for each in self.processes if each.alive] == [True], "the click was lost")
+        left, = (each for each in self.processes if each.alive)
+        self.assertEqual([command for command, _ in self.launched], [] if left is process else ["drawer"])
+        if left is process:
+            wait_until(lambda: process.window(1).visible, "the chat card did not come back")
+        process = left
         with held(self.store.data / ".locks.guard"), patch.object(leaving, "UNANSWERED", .2):
             self.close(process, 0, "button")                          # held for ever: the process ends all the same
             wait_until(lambda: process.api._leaving.over)

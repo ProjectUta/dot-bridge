@@ -16,12 +16,14 @@
   <script src="i18n/mock.js"></script>
   <script src="i18n/notices.js"></script>
   <script src="i18n/preview.js"></script>
+  <script src="i18n/remote.js"></script>
   <script src="i18n/rules.js"></script>
   <script src="i18n/shell.js"></script>
   <script src="i18n/transfer.js"></script>
   <script src="i18n/wizard.js"></script>
   <script src="mock.js"></script>
   <script src="devices.js" defer></script>
+  <script src="remote.js" defer></script>
   <script src="handoff_dialog.js" defer></script>
   <script src="group_tags.js" defer></script>
   <script src="workdir_field.js" defer></script>
@@ -104,7 +106,7 @@
         <div class="nav-list" id="pending-nav-list"></div>
       </section>
 
-      <section class="nav-group nav-group--teal devices-section" id="devices-section" aria-label="我的设备" data-i18n-js></section>
+      <section class="nav-group nav-group--teal devices-section" id="devices-section" aria-label="远程会话" data-i18n-js></section>
 
       <section class="nav-group nav-group--pink">
         <div class="nav-group-head">
@@ -813,7 +815,7 @@
         <input class="sheet-checkbox" id="workdir-running" type="checkbox">
         <span class="sheet-check-copy">
           <span class="setting-label" data-i18n="groupadmin.workdir_running_label">在这个文件夹的会话里带进交接单</span>
-          <span class="setting-sub is-hidden-el" id="workdir-running-desc" data-i18n="handoff.running_hooks_desc">勾上后，在该文件夹的 .claude/settings.local.json 里加四条钩子：会话开始时登记、结束时撤销登记，来了给它的交接单就叫醒它，再把交接单带进去。还没开信件提醒的，提醒和你的账号一并写上。Git 会忽略这个文件；可在群的“工作目录…”里关掉。</span>
+          <span class="setting-sub is-hidden-el" id="workdir-running-desc" data-i18n="handoff.running_hooks_desc">勾上后，在该文件夹的 .claude/settings.local.json 里加五条钩子：会话开始时登记、结束时撤销登记，来了给它的交接单就叫醒它，再把交接单带进去；这个文件夹在远程群组里时，把 Claude Code 要你确认的事送到你的每台电脑上。还没开信件提醒的，提醒和你的账号一并写上。Git 会忽略这个文件；可在群的“工作目录…”里关掉。</span>
         </span>
       </label>
       <div class="field-note">

@@ -4,11 +4,12 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 import json
 from pathlib import Path
+import re
 import tempfile
 import time
 from urllib.parse import quote
 
-from . import device_protocol as p, groupadmin, send
+from . import bridgeroot, device_protocol as p, groupadmin, send
 from .bridgeroot import DEFAULT_ROOT
 from .gitio import Git
 from .groups import groups_of_repo
@@ -21,11 +22,16 @@ LOG = ROOT + "/log.jsonl"
 REQUESTS = ROOT + "/requests"
 LETTERS = ROOT + "/letters"
 RECEIPTS = ROOT + "/receipts"
-DEFAULT = "dot-bridge-devices"
+# PAIR/<device>.json: what proves to a new computer that the one its pairing code was typed on put it on this list. It
+# is not in the line itself, nor in .bridge/: versions before would raise the alarm.
+PAIR = ".remote/pair"
+DEFAULT = "dot-bridge-remote-control"   # MARKER keeps its first name: it is what is looked for
 ADD = (b"000000", b"100644")
 DELETE = (b"100644", b"000000", None)
 INVALID = "设备仓库缺少有效标记或版本不支持"
 HOST_ERROR = "请核对 GitHub 账号、私有状态和设备仓库身份"
+UNPROVED = "无法确认这份设备名单是真的，仓库可能被人改过。请重新连接，还是这样就检查一下 GitHub 账号的安全"
+BEFORE = "这份连接申请是更新前发出的，不能再用，请重新连接"
 
 
 def marker(raw):
@@ -120,6 +126,7 @@ class Snapshot:
     status: str = "disabled"
     warning: str = ""
     directories: dict = field(default_factory=dict)
+    remote: dict | None = None   # remote_groups.collect, once read
 
     def objects(self, directory):
         return self.directories.get(directory, {})
@@ -140,8 +147,8 @@ def snapshot(git, repo, previous):
     # On Windows, starting a separate Git process per folder costs more than
     # reading the device tree. Keep each listing bound to this immutable pin.
     directories = {}
-    for path, entry in git.objects(pin, ".bridge", recursive=True).items():
-        directory, _, name = (".bridge/" + path).rpartition("/")
+    for path, entry in git.listing(pin, ".bridge", ".remote").items():   # .remote: remote_groups
+        directory, _, name = path.rpartition("/")
         directories.setdefault(directory, {})[name] = entry
     entries = directories.get(".bridge", {})
     mark = entries.get("DEVICES")
@@ -155,7 +162,8 @@ def snapshot(git, repo, previous):
     blobs = git.blobs([mark[2], log[2]], max_letter_bytes=max(mark[1], log[1]))
     p.require(marker(blobs[mark[2]]), INVALID)
     raw = blobs[log[2]]
-    roster = p.fold(raw, previous.get("tail", ""))
+    # What a computer has read before it was connected is nothing to hold the list to: only to be found in it still.
+    roster = p.fold(raw, "" if "pair" in previous else previous.get("tail", ""))
     snap = Snapshot(git, pin, raw, roster, directories=directories)
     for name, entry in snap.objects(REQUESTS).items():
         try:
@@ -168,19 +176,23 @@ def snapshot(git, repo, previous):
                 snap.expired[REQUESTS + "/" + name] = DELETE
             else:
                 snap.requests[request["id"]] = dict(request, request_hash=p.digest(data),
-                                                    code=p.pairing_code(request))
+                                                    listed=request.get("seen") in roster.tails)
         except (TypeError, ValueError, KeyError):
             snap.notice("已忽略无法验证的连接请求", REQUESTS, name)
     if not previous:
         return snap
     me = repo["me"]
-    if roster.reset != previous["epoch"]:
+    if "pair" in previous and (not previous["pair"] or previous["tail"] not in roster.tails):
+        snap.status, snap.warning = "rejected", UNPROVED
+    elif roster.reset != previous["epoch"] and "pair" not in previous:   # one that waits may be let in after a reset
         snap.status = "reset"
         snap.warning = f"设备名单已被『{roster.reset_name}』重置，本机已不在名单内。如果不是你本人操作，请立即检查 GitHub 账号安全"
     elif me in roster.members:
         p.require(roster.members[me]["public"] == previous["public"]
                   and roster.requests.get(me) == previous.get("request_hash"), p.ALARM)
         snap.status = "active"
+        if not _proved(snap, previous):
+            snap.status, snap.warning = "rejected", UNPROVED if "pair" in previous else BEFORE
     elif me in roster.known:
         snap.status, snap.warning = "removed", "本机已断开连接，已停止收发消息"
     else:
@@ -193,7 +205,35 @@ def snapshot(git, repo, previous):
             snap.status, snap.warning = "expired", "连接请求已过期，请重新连接"
         else:
             snap.status, snap.warning = "rejected", "连接请求已被拒绝或删除，请重新连接"
+    for name, entry in snap.objects(PAIR).items():
+        # It stays until who it is for has read it and has written that down (devices.remember), however long that
+        # computer was off; or until that computer is off the list.
+        if owns(PAIR + "/" + name) and entry[0] == b"100644" and (
+                name[:-5] not in roster.members or name[:-5] == me and "pair" not in previous):
+            snap.expired[PAIR + "/" + name] = DELETE
     return snap
+
+
+def owns(name):
+    return re.fullmatch(re.escape(PAIR) + r"/[0-9a-f]{32}\.json", name) is not None
+
+
+def _proved(snap, previous):
+    """Whether this list is one to believe in, by which this computer is connected: so it was when it last looked, or
+    the computer that added it knows the code shown here (none is known for a request of a version before there was
+    one). Whoever can write to the repository could have put another list there before this computer had seen any."""
+    me = previous["repo"]["me"]
+    if "request_hash" not in previous or "pair" not in previous and (
+            previous.get("status") == "active" or any(m.get("local") for m in previous.get("members", ()))):
+        return True
+    entry = snap.objects(PAIR).get(me + ".json")
+    if "pair" not in previous or not entry or entry[0] != b"100644" or entry[1] > 1024:
+        return False
+    try:
+        said = p.parse(snap.git.blobs([entry[2]], max_letter_bytes=1024)[entry[2]])
+    except ValueError:
+        return False
+    return p.proves(bytes.fromhex(previous["pair"]["key"]), "pair-old", snap.roster.lines[me], said.get("proof"))
 
 
 def changed(config, previous, runner=None):
@@ -201,7 +241,8 @@ def changed(config, previous, runner=None):
     repo = previous["repo"]
     key, branch = repo["key"], repo["branch"]
     p.require(groupadmin.parse_link(key) == key, HOST_ERROR)
-    exe, gh = send.gh_command(config, runner, timeout=5)
+    # On a busy computer gh alone takes 7 to 18 s: cut off sooner, nothing would arrive for as long as it is busy.
+    exe, gh = send.gh_command(config, runner, timeout=30)
     route = "repos/" + key + "/git/ref/heads/" + quote(branch, safe="/")
     ref = json.loads(gh([exe, "api", route]))
     p.require(isinstance(ref, dict) and ref.get("ref") == "refs/heads/" + branch
@@ -228,7 +269,7 @@ def current(config, store, previous, runner=None):
         return snap
     except ValueError as error:
         with store.edit() as state:
-            state["devices"].update(status="alarm", warning=str(error), requests=[], messages={})
+            state["devices"].update(status="alarm", warning=str(error), requests=[], messages={}, remote={})
         raise
 
 
@@ -239,8 +280,10 @@ class HeadChanged(send.DeliveryOffline):
 def publish(store, git, branch, base, changes):
     git.check_delivery_refs(branch)
     candidate = send._build(git, base, changes, "Sync signed device data", store.data)
-    # The device repository's files are under .bridge/devices, which the default group's root owns.
-    send._verify(git, base, candidate, changes, root=DEFAULT_ROOT)
+    # The device repository's files are under .bridge/devices, which the default group's root owns; those of PAIR and
+    # of the remote groups are beside it.
+    from . import remote_groups
+    send._verify(git, base, candidate, changes, root=DEFAULT_ROOT, also=remote_groups.owns)
     if not send.push_candidate(git, branch, base, candidate):
         git.fetch(branch)
         tip = git.pin(branch)

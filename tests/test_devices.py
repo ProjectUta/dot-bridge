@@ -16,10 +16,11 @@ from swall.state import FileLock, Store, device_keys, device_waiting, write_json
 from tests.git_fixture import RepositoryFixture
 
 
-KEY = "Fern/dot-bridge-devices"
+KEY = "Fern/dot-bridge-remote-control"
 
 
-class DevicesTests(RepositoryFixture):
+class DevicesFixture(RepositoryFixture):
+    """Two computers of one user, each with its own store, and the device repository between them."""
     clone_names = ("editor",)
     author, email = "Fixture", "fixture@example.invalid"
 
@@ -103,8 +104,7 @@ class DevicesTests(RepositoryFixture):
         self.assertFalse(self.b.client_devices_messages(repo["devices"][0]["id"])["ok"])
         request, = self.sync(self.a)["requests"]
         self.assertEqual(len(device_keys(self.a._store.read())), 1)
-        self.assertEqual(waiting["code"], request["code"])
-        return dict(id=request["id"], request_hash=request["request_hash"])
+        return dict(id=request["id"], request_hash=request["request_hash"], code=waiting["code"])
 
     def pair(self):
         self.apply(self.a, "approve", **self.start())
@@ -118,6 +118,8 @@ class DevicesTests(RepositoryFixture):
         before = git.objects(base, path.rsplit("/", 1)[0]).get(path.split("/")[-1])
         remote.publish(self.a._store, git, "main", base, {path: (before[0] if before else b"000000", b"100644", raw)})
 
+
+class DevicesTests(DevicesFixture):
     def test_device_chat_without_groups_revalidates_on_restore(self):
         me, peer = self.pair()
         api = self.a
@@ -151,6 +153,15 @@ class DevicesTests(RepositoryFixture):
         self.assertFalse(api.client_chat_target()["chat_open"])
         api._present_chat.assert_not_called()
 
+    def test_a_computer_is_connected_whatever_is_in_the_place_of_its_proof(self):
+        request = self.start()
+        path = remote.PAIR + "/" + request["id"] + ".json"
+        self.edit(path, b"{}")
+        self.sync(self.a)
+        self.apply(self.a, "approve", **request)
+        self.assertNotEqual(Git(self.origin).blob("main", path), b"{}")
+        self.assertEqual(self.sync(self.b)["status"], "active")
+
     def test_remove_rejoin_reset(self):
         a, b = self.pair()
         self.assertFalse(self.a.client_devices_preview("rename", dict(id=b, name="DESK"))["ok"])
@@ -181,8 +192,10 @@ class DevicesTests(RepositoryFixture):
 
     def test_dismiss_removed_device_mail_until_rejected_entries_change(self):
         a, b = self.pair()
+        self.assertEqual(set(Git(self.origin).objects("main", remote.PAIR)), {b + ".json"})
         self.apply(self.b, "send", to=a, body="Before removal")
         self.sync(self.b)
+        self.assertFalse(Git(self.origin).objects("main", remote.PAIR))   # read, and of no use any more
         removed = self.apply(self.a, "remove", id=b)
         notice, = removed["notices"]
         first, = removed["notice_ids"]
@@ -217,7 +230,8 @@ class DevicesTests(RepositoryFixture):
         self.edit(path, p.canonical(forged))
         self.assertFalse(self.a.client_devices_confirm("approve", request, preview["preview_hash"], True)["ok"])
         new, = self.sync(self.a)["requests"]
-        self.assertNotEqual(new["code"], self.b.client_devices_status()["code"])
+        refused = self.a.client_devices_preview("approve", dict(request, request_hash=new["request_hash"]))
+        self.assertEqual((refused["ok"], refused["error"]), (False, p.WRONG_CODE))
         self.apply(self.a, "reject", id=new["id"], request_hash=new["request_hash"])
         self.assertEqual(self.a.client_devices_status()["tail"], tail)
         self.assertEqual(self.sync(self.b)["status"], "rejected")
@@ -311,6 +325,18 @@ class DevicesTests(RepositoryFixture):
         self.assertEqual((memo["body"], memo["delivery"], memo["read"]), ("Memo", "published", True))
         self.assertEqual(self.a.client_devices_status()["devices"][0]["id"], me)
         self.assertFalse(self.a._store.read()["outbox"])
+
+    def test_a_preview_that_finds_a_newer_list_keeps_the_messages(self):
+        me, peer = self.pair()
+        self.apply(self.a, "send", to=peer, body="First")
+        self.sync(self.a)
+        self.sync(self.b)
+        self.apply(self.a, "send", to=peer, body="Second")
+        self.sync(self.a)
+        self.apply(self.a, "rename", id=me, name="Laptop")
+        self.assertTrue(self.b.client_devices_preview("rename", dict(id=me, name="Other"))["ok"])   # and closed again
+        self.assertEqual([row["body"] for row in self.b.client_devices_messages(me)["messages"]], ["First", "Second"])
+        self.assertFalse(devices.poll(self.config, self.b._store, self.b._store.read()["devices"]))
 
     def test_simultaneous_messages_retry_once_without_waiting_or_duplicates(self):
         a, b = self.pair()
@@ -838,7 +864,7 @@ class DevicesTests(RepositoryFixture):
         self.apply(self.a, "enable", name="Desk")
         self.assertEqual(self.a._store.read()["devices"]["repo"]["kind"], "devices")
         self.assertEqual(self.a.client_groups(), [])
-        with self.assertRaisesRegex(ValueError, "我的设备"):
+        with self.assertRaisesRegex(ValueError, "远程会话"):
             groupadmin.add_group(self.b._store.data.parent / "config.json", self.b._store, KEY, dry_run=True)
         self.assertFalse(groupadmin._find(self.config, KEY))
         self.assertFalse(self.a.client_devices_start_preview("send", {})["ok"])

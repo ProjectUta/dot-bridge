@@ -25,6 +25,7 @@ NOT_BY_GROUP = {
     "device_files": "this account's devices",
     "device_drafts": "this account's devices",
     "card_workspaces": "folders by the repository of a device card's project",
+    "remote": "the remote groups of this account's devices, by an ID of their own (remote_groups)",
 }
 
 

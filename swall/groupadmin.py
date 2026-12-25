@@ -641,7 +641,7 @@ def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, d
             if bridge not in bridgeroot.group_roots(git, sha):
                 raise i18n.coded(ValueError("这个仓库里没有这个群"), "no_group")
         elif "DEVICES" in entries:
-            raise ValueError("请从“我的设备”加入")
+            raise ValueError("请从“远程会话”加入")
         elif "PROTOCOL.md" not in entries:
             return dict(ok=False, status="no_bridge", key=key, github=github, branch=branch, path=str(dest),
                         reuse=reuse, can_create=info["permissions"].get("push") is True,

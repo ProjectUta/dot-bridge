@@ -1,10 +1,12 @@
 import hashlib
+import hmac
 import json
 import os
 import secrets
 import tempfile
 import unittest
-from unittest.mock import Mock
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from swall import device_mail, device_protocol as p, device_repo
 from swall.state import Store
@@ -73,11 +75,35 @@ class ProtocolTests(unittest.TestCase):
 
     def test_pair_and_domain(self):
         request = p.sign(self.seed, "request", dict(self.me, at=p.now(), nonce=secrets.token_hex(16)))
-        raw = json.dumps(request, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
-        number = int.from_bytes(hashlib.sha256(b"dot-bridge-devices/v1/pair\n" + raw).digest()[:8], "big")
-        self.assertEqual(p.pairing_code(request).replace(" ", ""), "%06d" % (number % 1000000))
         with self.assertRaises(ValueError):
             p.verify(self.me["public"], "log", request)
+
+        nonce, value = "0f" * 16, dict(name="Notebook", n=1)
+        key = hashlib.scrypt(b"7K3MQ9TX", salt=bytes.fromhex(nonce), n=32768, r=8, p=1, maxmem=2 ** 26, dklen=32)
+        self.assertEqual(p.pairing_key("7K3MQ9TX", nonce), key)
+        for purpose in ("pair-new", "pair-old"):
+            message = b"dot-bridge-devices/v1/" + purpose.encode() + b'\n{"n":1,"name":"Notebook"}'
+            self.assertEqual(p.prove(key, purpose, value), hmac.new(key, message, hashlib.sha256).hexdigest())
+            self.assertTrue(p.proves(key, purpose, value, p.prove(key, purpose, value)))
+            for bad in (p.prove(key, "pair-", value), p.prove(key, purpose, dict(value, n=2)), "0" * 64, "", None, 1,
+                        p.prove(p.pairing_key("7K3MQ9TY", nonce), purpose, value),
+                        p.prove(p.pairing_key("7K3MQ9TX", "1f" * 16), purpose, value)):
+                self.assertFalse(p.proves(key, purpose, value, bad), bad)
+
+    def test_a_code_as_it_may_be_typed(self):
+        self.assertEqual((len(set(p.CODE)), set("ILOU") & set(p.CODE)), (32, set()))
+        made = {p.new_code() for _ in range(200)}
+        self.assertEqual(len(made), 200)
+        self.assertEqual({len(code) for code in made}, {8})
+        self.assertGreater(len(set("".join(made))), 28)
+        for code in made:
+            self.assertEqual(p.typed_code(p.shown_code(code)), code)
+        for text in ("70KM 11TX", " 7okm-ilTx", "\uff17\uff2f\uff2b\uff2d\u3000\uff11\uff29\uff34\uff38", "7 0 K M 1 1 T X"):
+            self.assertEqual(p.typed_code(text), "70KM11TX", text)
+        for text in ("", "7K3M Q9T", "7K3M Q9TXX", "7K3M Q9TU", "7K3M Q9T\u4e00", None, 73739999, ["7K3MQ9TX"],
+                     " " * 101 + "7K3MQ9TX"):
+            with self.subTest(text), self.assertRaisesRegex(ValueError, p.WRONG_CODE):
+                p.typed_code(text)
 
     def test_cached_signature_is_bound_to_exact_bytes_domain_and_signer(self):
         peer = p.new_identity(self.store, "Notebook")
@@ -103,6 +129,19 @@ class ProtocolTests(unittest.TestCase):
         runner.return_value = json.dumps(dict(result, ref="refs/heads/other"))
         with self.assertRaises(ValueError):
             device_repo.changed({}, previous, runner)
+
+    def test_ref_probe_waits_for_a_busy_computer(self):
+        # 7 to 18 s were measured for one probe while the computer was busy.
+        previous = dict(repo=dict(key="Fern/dot-bridge-devices", branch="main"), pin="a"*40)
+        found = json.dumps(dict(ref="refs/heads/main", object=dict(type="commit", sha="b"*40))).encode()
+
+        def run(tools, name, args, *, timeout, **more):
+            if timeout < 20:
+                raise TimeoutError
+            return SimpleNamespace(returncode=0, stdout=found, stderr=b"")
+
+        with patch("swall.toolrun.Tools.run", run), patch("swall.toolrun.Tools.path", return_value="gh"):
+            self.assertTrue(device_repo.changed({}, previous))
 
     def test_prefix_and_rewrite(self):
         roster = p.fold(self.raw)

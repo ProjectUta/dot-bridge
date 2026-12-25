@@ -189,7 +189,7 @@ assert.equal(label.textContent, "ラベル");
 """)
 
     def test_sidebar_switches_in_place_and_back_to_exactly_the_same_text(self):
-        # Preview data: groups, pending items, My Devices open; the settings select switches without reloading.
+        # Preview data: groups, pending items, Remote Sessions open; the settings select switches without reloading.
         self.node(r"""
 const page = openPage("drawer.html", {search: "?preview=1&lang=zh&devices=active", hash: ""});
 run(async () => {
@@ -199,7 +199,7 @@ run(async () => {
   await page.settle();
   page.fire(document.getElementById("settings-open-general"), "click");
   const zh = visible();
-  assert.ok(zh.includes("我的设备") && zh.includes("本机"));
+  assert.ok(zh.includes("远程会话") && zh.includes("本机"));
   const select = document.getElementById("setting-language");
   select.value = "en";
   page.fire(select, "change");
@@ -208,15 +208,15 @@ run(async () => {
   assert.deepEqual(titles("drawer-minimize-btn", "drawer-close-btn"),
                    ["Minimize sidebar", "Close the sidebar and the chat card"]);
   const en = visible();
-  assert.ok(en.includes("My Devices") && en.includes("This device") && en.includes("Language"), en.join(" | "));
-  assert.ok(!en.includes("我的设备"));
+  assert.ok(en.includes("Remote Sessions") && en.includes("This device") && en.includes("Language"), en.join(" | "));
+  assert.ok(!en.includes("远程会话"));
   select.value = "zh";
   page.fire(select, "change");
   await page.settle();
   assert.deepEqual(visible(), zh);
   // The named tables redraw at the switch itself, before the refresh that follows comes back.
   DotBridgeI18n.setLang("ja");
-  assert.ok(visible().includes("自分の端末"));
+  assert.ok(visible().includes("リモートセッション"));
 });
 """)
 
@@ -238,8 +238,8 @@ run(async () => {
   await page.ready;
   const zh = visible();
   assert.equal(document.documentElement.getAttribute("lang"), "zh-CN");
-  assert.ok(zh.includes("我的设备"), zh.join(" | "));
-  // Changed elsewhere (setup, another window): a mail-only refresh brings it. It does not fetch My Devices
+  assert.ok(zh.includes("远程会话"), zh.join(" | "));
+  // Changed elsewhere (setup, another window): a mail-only refresh brings it. It does not fetch Remote Sessions
   // again, so the section redraws on the switch itself.
   language = "ja";
   const before = reads.length;
@@ -251,7 +251,7 @@ run(async () => {
   assert.deepEqual(reads.slice(before), ["part:ja", "full:ja"]);
   assert.deepEqual(titles("drawer-minimize-btn"), ["サイドバーを最小化"]);
   const ja = visible();
-  assert.ok(ja.includes("自分の端末") && !ja.includes("我的设备"), ja.join(" | "));
+  assert.ok(ja.includes("リモートセッション") && !ja.includes("远程会话"), ja.join(" | "));
   language = undefined;                             // a backend without the field changes nothing
   await window.DotBridgeV2.refresh();
   await page.settle();
@@ -470,11 +470,11 @@ run(async () => {
   await page.ready;
   assert.ok(document.querySelector(".chat-window").classList.contains("is-device-mode"));
   const zh = visible();
-  assert.ok(zh.some(t => t.startsWith("我的设备 · ")), zh.join(" | "));
+  assert.ok(zh.some(t => t.startsWith("远程会话 · ")), zh.join(" | "));
   window.dispatchEvent({type: "storage", key: "dotbridge_v2_language", newValue: JSON.stringify("en")});
   await page.settle();
   const en = visible();
-  assert.ok(en.some(t => t.startsWith("My Devices · ")), en.join(" | "));
+  assert.ok(en.some(t => t.startsWith("Remote Sessions · ")), en.join(" | "));
   window.dispatchEvent({type: "storage", key: "dotbridge_v2_language", newValue: JSON.stringify("zh")});
   await page.settle();
   assert.deepEqual(visible(), zh);

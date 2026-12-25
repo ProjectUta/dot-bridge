@@ -4,7 +4,7 @@ import time
 from . import analyze, backends, device_protocol as p, device_repo as remote
 from . import device_attachments as attachments, device_cloud, device_project, projects, handoff, i18n, outbox, send
 from .gitio import Git
-from . import device_files, locations
+from . import device_files, locations, remote_groups
 from .groups import delivery_guard
 from .state import LockBusy, put_back
 
@@ -102,6 +102,7 @@ def _receipt(row, snap, name):
 
 def collect(config, data, snap):
     messages = {}
+    snap.remote = remote_groups.collect(config, data["repo"], snap, data.get("remote"))
     if snap.status != "active":
         return messages
     for name, entry, raw in _batch(snap, remote.LETTERS, config["max_letter_bytes"]):
@@ -248,7 +249,7 @@ def messages(store, peer, project="all", *, config=None):
         if (task["group"] != repo["key"] or task["kind"] != "device" or task["identity"] != outbox._identity(repo)):
             continue
         row = task["envelope"]
-        if row["to"] != peer:
+        if "group" in row or row["to"] != peer:
             continue
         if "message" in row:
             for view in rows:
@@ -491,7 +492,8 @@ def cancel(store, id):
     state = store.read()
     data, row = state.get("devices", {}), state["outbox"].get(id)
     repo = data.get("repo")
-    p.require(row is not None and row["kind"] == "device" and "message" in row["envelope"] and isinstance(repo, dict)
+    p.require(row is not None and row["kind"] == "device" and "message" in row["envelope"]
+              and "group" not in row["envelope"] and isinstance(repo, dict)
               and row["group"] == repo.get("key"), STALE)
     lock = delivery_guard(repo, store)
     try:
@@ -549,6 +551,9 @@ def _hand_off(config, store, repo, plan, item):
 def _prepare(config, data, snap, task, items):
     repo = data["repo"]
     row = task["envelope"]
+    if "group" in row:
+        p.require(task["identity"] == outbox._identity(repo) and snap.status == "active", STALE)
+        return remote_groups.prepare(config, data, snap, task)
     p.require(task["identity"] == outbox._identity(repo) and snap.status == "active"
               and row["from"] == repo["me"] and row["to"] in snap.roster.members, STALE)
     raw = p.canonical(row)
@@ -604,7 +609,11 @@ def deliver(config, store, data, snap, pending, items):
         try:
             remote.publish(store, snap.git, repo["branch"], snap.pin, snap.expired | changes)
         except ValueError as error:
-            outbox._error(store, repo, ready, error)
+            # Refused by GitHub. What a computer says of itself in a remote group, or the user of a message there, has
+            # no button to send it again: it is tried again by itself, ever more seldom.
+            later = [task for task in ready if "group" in task["envelope"] and "body" not in task["envelope"]]
+            outbox._error(store, repo, later, send.DeliveryOffline(str(error)))
+            outbox._error(store, repo, [task for task in ready if task not in later], error)
             return []
         except remote.HeadChanged:
             raise

@@ -1,4 +1,4 @@
-"""Letters handed to a running Claude Code session, and the four hook commands of a working folder that take them in
+"""Letters handed to a running Claude Code session, and the five hook commands of a working folder that take them in
 (the hooks swall.hooks writes; install_snapshot.hook_groups). Standard library only, and nothing slow: Claude Code runs
 handoff-inbox on every prompt, before Claude sees it.
 
@@ -13,7 +13,7 @@ handoff-inbox on every prompt, before Claude sees it.
   data/handoff/inbox for this folder, for any session or for this one, by renaming each out of the inbox: one rename
   wins, so one session gets each delivery. For each it prints the line Dot Bridge wrote for it, which Claude Code adds
   to that prompt's context (naming the handoff file where it is now, should a portable install folder have moved
-  since: _line). It prints nothing else, ever.
+  since: _line). It prints nothing else outside of a remote group's folder.
 - session-end (SessionEnd): forgets the session.
 - handoff-wake (FileChanged, in the background: asyncRewake): the app rings the folder's bell (ring) once it has left a
   delivery for one session; every session open there runs this, and the one a delivery names is woken: a receipt for
@@ -21,6 +21,14 @@ handoff-inbox on every prompt, before Claude sees it.
   to say on stderr, and exit code RUNG, which the hook command alone turns into the 2 that wakes a session. It takes
   nothing in: the turn it starts runs handoff-inbox, as any prompt does. A delivery for any session wakes none: all
   would wake, and one would get it.
+- handoff-permit (PermissionRequest: only when Claude Code is about to ask the user): a message to a remote group is to
+  be done with nobody at this computer, so what Dot Bridge itself asks for in it is allowed (permits): reading its
+  handoff file, writing the answer's, and sending that with the very command the file gives. Anything else Claude Code
+  asks as ever; in the folder of a remote group the user may answer it from another of their computers too, so the hook
+  waits for that (session_ask).
+
+In the folder of a remote group, session-start and handoff-inbox also print what there is to know of the group
+(session_brief).
 
 The app takes a delivery back the same way, before a session takes it (withdraw: the letter went elsewhere, or is no
 longer waiting; withdraw_folder: the folder no longer takes handoffs in), or once none took it in a day.
@@ -42,7 +50,8 @@ import time
 import unicodedata
 
 WAKE = "handoff-wake"
-HOOKS = ("session-start", "handoff-inbox", "session-end", WAKE)
+PERMIT = "handoff-permit"
+HOOKS = ("session-start", "handoff-inbox", "session-end", WAKE, PERMIT)
 RUNG = 75   # what WAKE exits with to wake the session. Not 2: Python and argparse exit 2 on their own errors.
 BELL = "dot-bridge.bell"
 TOOL = "claude-code"
@@ -59,6 +68,11 @@ FOLDER = re.compile(r"[0-9a-f]{16}")
 SESSION = re.compile(r"[0-9a-f]{24}")
 SESSION_FILE = re.compile(r"[0-9a-f]{24}\.json")
 SOURCES = ("startup", "resume", "clear", "compact", "fork")
+OPENED = "DOT_BRIDGE_TURN"   # in the environment of a session opened for a message to a remote group: its file's name
+# One command of plain words, in quotes or not: nothing a shell would do anything else with. PowerShell takes curly
+# quotes for quotes, and in Bash a backslash takes the quote after it along.
+WORD = r"""'[^'\u2018-\u201b\r\n]*'|"(?:[^"\u201c-\u201e$`\\\r\n]|\\(?!["\\]))*"|[\w./:\\-]+"""
+COMMAND = re.compile(rf"(?:& )?((?:{WORD})(?: +(?:{WORD}))*)(?: 2>&1)?")
 
 
 def folder_key(folder):
@@ -223,12 +237,12 @@ def drop_bells(data, gone):
                 pass
 
 
-def claim(data, folder, session_id):
+def claim(data, folder, session_id, *, own=False):
     """Take the deliveries for folder that this session may take, oldest first. Each is renamed out of the inbox
     (claimed/<stem>.taking: whoever renames it first has it), then written to claimed/<name> with when and by whom.
-    Returns their contents."""
+    own: only what is for this very session. Returns their contents."""
     inbox, claimed = inbox_dir(data), claimed_dir(data)
-    mine = (folder_key(folder), ("any", session_key(session_id)))
+    mine = (folder_key(folder), (session_key(session_id),) if own else ("any", session_key(session_id)))
     try:
         names = sorted(os.listdir(inbox))
     except OSError:
@@ -245,7 +259,7 @@ def claim(data, folder, session_id):
         except OSError:
             continue   # another session took it, or has it open this moment: it is not this one's
         payload = read(taking) or {}
-        payload.update(claimed_at=time.time(), claimed_by=mine[1][1])
+        payload.update(claimed_at=time.time(), claimed_by=mine[1][-1])
         try:
             write(os.path.join(claimed, name), payload)
             os.unlink(taking)
@@ -323,20 +337,31 @@ def _row(data, session_id):
 
 
 def register(data, folder, session_id, *, source=None, title=None, started=None, pid=None, can_wake=False,
-             quiet=False):
+             quiet=False, transcript=None, mode=None, opened=None):
     """pid: the session's process, seen running now (pid_at: a process that started later is another one). quiet: it
-    is recorded already, and nobody has spoken in it now: its last activity (the record's time) stays."""
+    is recorded already, and nobody has spoken in it now: its last activity (the record's time) stays. transcript:
+    where Claude Code writes down what is said in it (remote_live). mode: its permission mode, as last said. opened:
+    the message to a remote group it was opened for (OPENED)."""
     path = _row(data, session_id)
     active = os.stat(path).st_mtime_ns if quiet else None
     write(path, dict(tool=TOOL, session_id=session_id, folder=os.fspath(folder), folder_key=folder_key(folder),
                      started_at=started, source=source if source in SOURCES else None,
                      title=title if isinstance(title, str) and title.strip() else None,
-                     pid=pid, pid_at=None if pid is None else time.time(), can_wake=bool(can_wake)))
+                     pid=pid, pid_at=None if pid is None else time.time(), can_wake=bool(can_wake),
+                     transcript=transcript if isinstance(transcript, str) else None,
+                     mode=mode if isinstance(mode, str) else None, opened=opened))
     if quiet:
         os.utime(path, ns=(active, active))
 
 
-def touch(data, folder, session_id, *, title=None, pid=None, spoken=True):
+def unasked(row):
+    """Whether a session (its record) may do anything without a question, and was opened for a message to a remote group,
+    so that nobody need be watching it: nothing but the user's own words goes there. A mode that is not known is none
+    that asks."""
+    return bool(row.get("opened")) and row.get("mode") in (None, "bypassPermissions")
+
+
+def touch(data, folder, session_id, *, title=None, pid=None, spoken=True, transcript=None, mode=None, opened=None):
     """A prompt in the session: its record's time is its last activity, unless nobody spoke (_spoken): then only what
     the record lacks is written, its time left as it was. A session that started before the hook was there is recorded
     now, without a start, as one that cannot be woken."""
@@ -344,11 +369,15 @@ def touch(data, folder, session_id, *, title=None, pid=None, spoken=True):
     row = read(path)
     title = title if isinstance(title, str) and title.strip() else None
     there = row is not None and row.get("folder_key") == folder_key(folder)
-    if not there or (title and row.get("title") != title) or (pid is not None and row.get("pid") != pid):
+    transcript, mode = (value if isinstance(value, str) else None for value in (transcript, mode))
+    if (not there or (title and row.get("title") != title) or (pid is not None and row.get("pid") != pid)
+            or (transcript and row.get("transcript") != transcript) or (mode and row.get("mode") != mode)):
         row = row or {}
         register(data, folder, session_id, source=row.get("source"), title=title or row.get("title"),
                  started=row.get("started_at") if there else None, pid=row.get("pid") if pid is None else pid,
-                 can_wake=there and row.get("can_wake"), quiet=there and not spoken)
+                 can_wake=there and row.get("can_wake"), quiet=there and not spoken,
+                 transcript=transcript or row.get("transcript"), mode=mode or row.get("mode"),
+                 opened=opened or row.get("opened"))
     elif spoken:
         os.utime(path)
 
@@ -369,7 +398,9 @@ def _spoken(event):
 
 def _bell_watched(data, folder):
     """Whether folder's settings now have this installation's wake hook, watching its bell: a session that opens now
-    can be woken. Settings that cannot be read have none."""
+    can be woken. Settings that cannot be read have none. Claude Code hears nothing of a bell whose own folder was made
+    after it started to watch: gone (the data folder was cleared, these settings were not), it is made for the next
+    session, and this one cannot be woken."""
     def place(path):
         return folder_key(os.path.realpath(path))
 
@@ -382,8 +413,17 @@ def _bell_watched(data, folder):
                     for group in groups for entry in group["hooks"]]
     except (OSError, ValueError, LookupError, TypeError, AttributeError, RecursionError):
         return False
-    return (any(f" {WAKE} " in command for command in commands)
-            and place(bell_path(data, folder)) in {place(path) for path in watched})
+    bell = bell_path(data, folder)
+    if (not any(f" {WAKE} " in command for command in commands)
+            or place(bell) not in {place(path) for path in watched}):
+        return False
+    if os.path.isdir(os.path.dirname(bell)):
+        return True
+    try:
+        os.makedirs(os.path.dirname(bell), exist_ok=True)
+    except OSError:
+        pass
+    return False
 
 
 def any_recorded(data):
@@ -432,12 +472,13 @@ def recorded(data):
 
 def sessions(data, folder):
     """The sessions recorded in folder, the most recently active first: [{id: session key, short, started_at, source,
-    title, last_active, can_wake, pid, pid_at, left}] (no process: a record of an older version, or of an older Claude
-    Code; left: recorded). The session ID itself stays on this device's disk."""
+    title, last_active, can_wake, pid, pid_at, left, unasked, opened}] (no process: a record of an older version, or of
+    an older Claude Code; left: recorded). The session ID itself stays on this device's disk."""
     folder = folder_key(folder)
     rows = [dict(id=key, short=row["session_id"][:8], started_at=row.get("started_at"), source=row.get("source"),
                  title=row.get("title"), last_active=row["last_active"], can_wake=row.get("can_wake") is True,
-                 pid=row.get("pid"), pid_at=row.get("pid_at"), left=row["left"])
+                 pid=row.get("pid"), pid_at=row.get("pid_at"), left=row["left"], unasked=unasked(row),
+                 opened=row.get("opened"))
             for key, row in recorded(data).items() if row.get("folder_key") == folder]
     rows.sort(key=lambda r: -r["last_active"])
     return rows
@@ -485,9 +526,53 @@ def _line(data, payload):
     return text.replace(note, there) if os.path.isfile(there) else text
 
 
+def _words(command, tool="PowerShell"):
+    """The words of a COMMAND, whichever quotes and slashes they are written with; none of any other. tool: what runs it:
+    outside quotes Bash reads a backslash as no slash."""
+    found = COMMAND.fullmatch(command.strip(" "))
+    words = re.findall(WORD, found[1]) if found else []
+    if tool == "Bash" and any(word[0] not in "'\"" and "\\" in word for word in words):
+        return []
+    return [(word[1:-1] if word[0] in "'\"" else word).replace("\\", "/") for word in words]
+
+
+def permits(data, event, folder=None):
+    """Whether what Claude Code is about to ask the user is Dot Bridge's own part of a message to a remote group that
+    this computer has begun (remote_groups.note): its handoff file read, its answer written beside it, or sent with
+    the very command that file ends in, and nothing more; or the AI of this session giving work the way it was told
+    (session_brief)."""
+    from . import session_brief
+    from .state import Store   # here only: no other hook needs it
+    tool, given = event.get("tool_name"), event.get("tool_input")
+    if folder is not None and isinstance(given, dict) and session_brief.is_ours(data, folder, event["session_id"], tool, given):
+        return True
+    store = Store(data)
+    state = store.read()
+    runs = state.get("remote", {}).get("runs", {})
+    if not isinstance(given, dict) or not runs or not state.get("devices"):
+        return False
+    folder = store.handoff_dir(state["devices"]["repo"]["key"])
+    runs = {run["message"] for run in runs.values()}
+    if tool in ("Bash", "PowerShell"):
+        asked = given.get("command")
+        id = next((id for id in runs if isinstance(asked, str) and id in asked), None)
+        if id is None:
+            return False
+        line = (folder / (id[:24] + ".md")).read_text("utf-8").rstrip().rpartition("\n")[2].strip()
+        return asked == line or bool(_words(asked, tool)) and _words(asked, tool) == _words(line)
+    path = given.get("file_path")
+    name = os.path.basename(path) if isinstance(path, str) else ""
+    # Its real place is looked up only for a name that is ours: no other path is touched.
+    if not any(name in (id[:24] + ".md", id[:24] + ".reply.md") for id in runs) or (
+            os.path.normcase(os.path.realpath(path)) != os.path.normcase(os.path.realpath(folder / name))):
+        return False
+    return tool == "Read" or tool in ("Write", "Edit") and name.endswith(".reply.md")
+
+
 def run(args, data, stdin=None, stdout=None, stderr=None):
-    """One of HOOKS as Claude Code runs it. Prints only the lines of the deliveries this session took; WAKE prints on
-    stderr what to wake it with, and returns RUNG then. Every other return is 0."""
+    """One of HOOKS as Claude Code runs it. Prints only the lines of the deliveries this session took (PERMIT: its
+    decision, when it has one); WAKE prints on stderr what to wake it with, and returns RUNG then. Every other return
+    is 0."""
     try:
         command, folder = args[0], _repo(args[1:])
         stream = sys.stdin if stdin is None else stdin
@@ -500,6 +585,7 @@ def run(args, data, stdin=None, stdout=None, stderr=None):
         session_id = _session_id(event)
         if session_id is None:
             return 0
+        written, mode, opened = event.get("transcript_path"), event.get("permission_mode"), os.environ.get(OPENED)
         if command == "session-start":
             row = read(_row(data, session_id)) if event.get("source") == "compact" else None
             if row and row.get("folder_key") == folder_key(folder):
@@ -507,12 +593,30 @@ def run(args, data, stdin=None, stdout=None, stderr=None):
                 # user last spoke in it (it may compact by itself, in a turn it was woken for: _spoken).
                 register(data, folder, session_id, source=row.get("source"),
                          title=event.get("session_title") or row.get("title"), started=row.get("started_at"),
-                         pid=_pid() or row.get("pid"), can_wake=row.get("can_wake"), quiet=True)
+                         pid=_pid() or row.get("pid"), can_wake=row.get("can_wake"), quiet=True,
+                         transcript=written or row.get("transcript"), mode=mode or row.get("mode"),
+                         opened=opened or row.get("opened"))
             else:
                 register(data, folder, session_id, source=event.get("source"), title=event.get("session_title"),
-                         started=time.time(), pid=_pid(), can_wake=_bell_watched(data, folder))
+                         started=time.time(), pid=_pid(), can_wake=_bell_watched(data, folder), transcript=written,
+                         mode=mode, opened=opened)
+            from . import session_brief
+            session_brief.tell(data, folder, session_id, sys.stdout if stdout is None else stdout, start=True)
         elif command == "session-end":
             forget(data, session_id)
+        elif command == PERMIT:
+            from . import session_ask
+            allowed = session_ask.passes(data, event, folder)
+            ours = not allowed and permits(data, event, folder)
+            # What the user has set to be asked, by a rule or a hook, is asked: of this program's own commands too.
+            if allowed or ours and not session_ask.guarded(event, folder):
+                said = {"behavior": "allow"}
+            else:
+                said = (None if ours else session_ask.misplaced(data, event)) or session_ask.wait(
+                    data, folder, event, pid=_pid())
+            if said is not None:
+                json.dump({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": said}},
+                          sys.stdout if stdout is None else stdout)
         elif command == WAKE:
             said = wake(data, folder, session_id)
             if said:
@@ -522,7 +626,8 @@ def run(args, data, stdin=None, stdout=None, stderr=None):
                 return RUNG
         else:
             out = sys.stdout if stdout is None else stdout
-            for payload in claim(data, folder, session_id):
+            given = claim(data, folder, session_id, own=unasked(dict(opened=opened, mode=mode)))
+            for payload in given:
                 line = _line(data, payload)
                 if isinstance(line, str) and line.strip():
                     try:
@@ -531,9 +636,14 @@ def run(args, data, stdin=None, stdout=None, stderr=None):
                     except (OSError, ValueError):
                         pass
             try:
-                touch(data, folder, session_id, title=event.get("session_title"), pid=_pid(), spoken=_spoken(event))
+                touch(data, folder, session_id, title=event.get("session_title"), pid=_pid(), spoken=_spoken(event),
+                      transcript=written, mode=mode, opened=opened)
             except OSError:
                 pass
+            if given or os.path.isdir(os.path.join(os.fspath(data), "remote")):   # this computer is in a remote group
+                from . import session_ask, session_brief
+                session_ask.begin_turn(data, event, given, folder)
+                session_brief.tell(data, folder, session_id, out, spoken=_spoken(event))
     except BaseException:   # a hook never fails: whatever went wrong, the prompt goes through as typed
         pass
     return 0

@@ -474,14 +474,14 @@ run(async () => {
         # 和另一台设备私聊时没有群成员：成员行和面板只在群聊里显示，设备的信息写在另一行。
         # 设备的会话往它的标题行整个写文字（textContent），给它成员行就会把成员行里的文字和 ▾ 一起冲掉。
         page = read("chat.html")
-        self.assertIn('<div class="chat-sub device-only-el" id="device-chat-sub"></div>',
+        self.assertIn('<div class="chat-sub device-only-el is-remote-too" id="device-chat-sub"></div>',
                       part(page, '<div class="chat-title-col">', '<div class="chat-head-right">'))
         css = read("dotbridge.css")
         self.assertIn(".chat-window.is-device-mode .group-only-el {\n  display: none !important;\n}", css)
         self.assertIn(".chat-window:not(.is-device-mode) .device-only-el {\n  display: none !important;\n}", css)
         script = read("chat.js")
         self.assertIn('var deviceChatSubEl = document.getElementById("device-chat-sub");', script)
-        host = part(script, "window.DotBridgeDevices.createChatController({", "})")
+        host = part(script, "window.DotBridgeDevices.createChatController)({", "})")
         self.assertIn("chatMembersEl: deviceChatSubEl,", host)
         self.assertNotIn("chatMembersEl: chatMembersEl", host)
         self.assertNotIn("chatMembersTextEl", host)

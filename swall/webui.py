@@ -112,9 +112,9 @@ def _with_result_code(operation):
         "client_create_subgroup_preview": "join_failed", "client_create_subgroup_confirm": "join_failed",
         "client_preferences": "preferences_failed", "client_set_preferences": "preferences_failed",
     }.get(operation.__name__)
-    if operation.__name__.startswith(("client_device_", "client_project", "client_devices_choose",
+    if operation.__name__.startswith(("client_device_", "client_project", "client_devices_choose", "client_remote_",
                                       "client_devices_send", "client_devices_messages")):
-        fallback = "device_failed" if operation.__name__.startswith("client_device") else "project_failed"
+        fallback = "project_failed" if operation.__name__.startswith("client_project") else "device_failed"
     if not fallback:
         return operation
 
@@ -180,9 +180,10 @@ def _write(method, *, persist=False, windows=False):
                                                "client_devices_confirm",
                                                "client_device_card_confirm", "client_device_card_continue",
                                                "client_device_file_action", "client_device_files_delete",
-                                               "client_devices_start_confirm")
+                                               "client_devices_start_confirm", "client_remote_change")
             if device_write or method.__name__ in ("open_device_chat", "toggle_drawer", "_toggle_requested"):
                 self._device_wake.set()
+                self._live_wake.set()
             if method.__name__ == "client_devices_dismiss_notice":
                 self._refresh(drawer_only=True, groups=[], kinds=["devices"])
             elif device_write:
@@ -388,6 +389,8 @@ class Api(ClientApi):
     client_devices_status = _read(ClientApi.client_devices_status)
     client_devices_discover = _read(ClientApi.client_devices_discover)
     client_devices_messages = _read(ClientApi.client_devices_messages)
+    client_remote_status = _read(ClientApi.client_remote_status)
+    client_remote_messages = _read(ClientApi.client_remote_messages)
     client_projects_list = _read(ClientApi.client_projects_list)
     client_device_project_get = _read(ClientApi.client_device_project_get)
     admin_groups = _persist(ClientApi.admin_groups)
@@ -466,6 +469,7 @@ class Api(ClientApi):
         self._seen_heads = {}
         self._outbox_wake = Event()
         self._device_wake = Event()
+        self._live_wake = Event()
         self._refresh_version = 0
         self._round_data = None
         self._round_lock = Lock()
@@ -2734,13 +2738,20 @@ def _deliver_outbox(api, stop):
 
 def _watch_devices(api, stop, *, setup=False):
     """Keep device mail independent of group deliveries and the full scan schedule."""
-    from . import devices
+    from . import devices, remote_groups
     store = api._store
     wake = api._device_wake
     shell = FileLock(store.data / "ui.lock", stale_after=None)
     mode = None
     next_probe = fast_until = 0
     failures = 0
+    told = None
+
+    def show_what_changed(state):   # before it failed
+        with suppress(Exception):
+            if state is not None and _device_snapshot(store.read()) != _device_snapshot(state):
+                api._refresh(groups=[], kinds=["devices"])
+
     while not stop.is_set():
         if not setup and api._leaving.hidden:   # quit: nothing is sent or received until it is opened again
             stop.wait(1)
@@ -2786,6 +2797,26 @@ def _watch_devices(api, stop, *, setup=False):
                 delay = min(delay, max(0.1, next_probe - time.monotonic()))
             # One that did not go out is tried again when it is due, not up to a delay later.
             delay = outbox.wait_seconds(state, delay, device=True)
+            # What the user's other computers sent to a remote group here. After the exchange has been shown, and
+            # apart from it: a failure here hides and slows nothing of it. The receipt goes out with the next round,
+            # at once.
+            if data and not setup and not stop.is_set():
+                started = False
+                try:
+                    with store.broadcasting():
+                        started = remote_groups.run_due(api._config, store)
+                except LockBusy:
+                    raise
+                except Exception as error:
+                    if told != repr(error):
+                        told = repr(error)
+                        with suppress(OSError):
+                            store.log("远程群组暂缓：" + told[:300])  # i18n: log
+                    show_what_changed(state)
+                if started:
+                    api._refresh(groups=[], kinds=["devices"])
+                    health.ring(store.data)
+                    wake.set()
         except LockBusy:
             delay = 1
         except Exception:
@@ -2793,10 +2824,29 @@ def _watch_devices(api, stop, *, setup=False):
             # Delivery and full sync can record an alarm or a retry before failing.
             failures = min(4, failures + 1)
             next_probe = time.monotonic() + 5 * 2 ** failures
-            with suppress(Exception):
-                if state is not None and _device_snapshot(store.read()) != _device_snapshot(state):
-                    api._refresh(groups=[], kinds=["devices"])
+            show_what_changed(state)
         wake.wait(delay)
+
+
+def _watch_live(api, stop):
+    """What goes on in the sessions of the remote groups, here and on the user's other computers, and what they ask
+    (remote_live). Its own thread: the exchange of messages may take a while, an answer should not."""
+    from . import remote_live
+    live = remote_live.Live(api._config, api._store)
+    while not stop.is_set():
+        delay = 5
+        api._live_wake.clear()
+        if not api._leaving.hidden:
+            try:
+                target = (api._chat_target or {}).get("device", "") if api._chat_open else ""
+                delay, changed = live.turn(watched=target.startswith("remote:"))
+                if changed:
+                    api._refresh(groups=[], kinds=["devices"])
+                    health.ring(api._store.data)
+            except Exception:
+                delay = 20   # what cannot be read this moment is looked at again
+        api._live_wake.wait(delay)
+    live.close()
 
 
 def _show_panel(api, panel):
@@ -3321,6 +3371,7 @@ def _start_shell(webview, api, token, gui, scan_focus):
     def started():
         Thread(target=_deliver_outbox, args=(api, stop), name="dotbridge-outbox", daemon=True).start()
         Thread(target=_watch_devices, args=(api, stop), name="dotbridge-devices", daemon=True).start()
+        Thread(target=_watch_live, args=(api, stop), name="dotbridge-live", daemon=True).start()
         Thread(target=_watch_dock, args=(api, stop), name="dotbridge-dock", daemon=True).start()
         if scan_focus is not None:
             try:
@@ -3344,6 +3395,7 @@ def _start_shell(webview, api, token, gui, scan_focus):
         stop.set()
         api._outbox_wake.set()
         api._device_wake.set()
+        api._live_wake.set()
         api._drawer_card.close()
         api._chat_card.close()
         history.flush_disk_cache(api._store.data, api._history_to_save)

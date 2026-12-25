@@ -666,10 +666,16 @@ assert.deepEqual([$("next-btn").disabled, $("footer-note").textContent], [false,
 
     def test_a_request_that_never_connected_is_not_called_disconnected(self):
         node(self, r"""
-for (const [status, words] of [["rejected", "Not connected"], ["expired", "Not connected"], ["removed", "Disconnected"]]) {
+for (const [status, words] of [["rejected", "Not connected"], ["expired", "Not connected"], ["removed", "Disconnected"], ["reset", "Disconnected"]]) {
   const page = openPage("setup.html", {search: "?preview=1&lang=en&state=logged-in&step=github&devices=" + status, hash: ""});
   await page.settle();
   assert.equal($("gh-devices-pill").textContent, words, status);
+  assert.equal($("gh-devices-join-btn").textContent, "Reconnect", status);
+  page.fire($("gh-devices-join-btn"), "click");
+  await page.settle();
+  page.fire($("setup-dialog-confirm"), "click");
+  await page.settle();
+  assert.equal($("gh-devices-code").textContent, "7K3M Q9TX", status);
 }
 """)
 
@@ -1193,8 +1199,8 @@ for (const [lang, [says, wrong]] of Object.entries(WORDS)) {
     client_handshake: () => ({ok: true, language: lang}), client_chat_target: () => ({ok: true, group: null}),
     drawer_data: () => ({ok: true, language: lang, groups: [{group: "o/a"}], pending: [], starred: [], status: {}}),
     client_devices_status: () => ({ok: true, status: "active", key: "o/d", me: "a", devices: [{id: "a", name: "Here", local: true}, {id: "b", name: "Desk"}],
-      requests: [{id: "r", name: "Laptop", code: "123456", request_hash: "q"}]}),
-    client_devices_preview: action => ({ok: true, preview_hash: "h", warning: "backend advice on the codes", target: {id: "b", name: "Desk"}})}});
+      requests: [{id: "r", name: "Laptop", proof: "p", request_hash: "q"}]}),
+    client_devices_preview: action => ({ok: true, preview_hash: "h", target: {id: "b", name: "Desk"}})}});
   await page.ready;
   const dialog = () => document.querySelector(".device-modal");
   page.fire(document.querySelector(".devices-menu-btn"), "click");
@@ -1208,7 +1214,6 @@ for (const [lang, [says, wrong]] of Object.entries(WORDS)) {
   page.fire(document.querySelector(".device-btn-reject"), "click");
   await page.settle();
   assert.ok(dialog().querySelector(".device-modal-title").textContent.includes("Laptop"));
-  assert.ok(!dialog().textContent.includes("backend advice"));       // it says when to allow, not what rejecting does
   page.fire(dialog().querySelector(".icon-close"), "click");
 }
 """)

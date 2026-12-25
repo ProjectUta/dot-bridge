@@ -14,6 +14,8 @@ from . import device_files, hooks, locations
 
 STALE = "设备预览已过期或内容已变化，请重新预览"
 START = ("enable", "join", "reset")
+OLD_REQUEST = "那台电脑的 Dot Bridge 版本太旧，请先更新，再在那边重新连接"
+OTHER_LIST = "配对码是对的，但那台电脑看到的设备名单和这台的不一样，仓库可能被人改过。请拒绝，并检查 GitHub 账号的安全"
 LOGIN_NEEDED = "请先登录 GitHub"
 RESYNC = "请重新同步设备"
 
@@ -74,7 +76,7 @@ def sidebar(state, data):
             include(item, item.get("files"))
     for task in state["outbox"].values():
         if (task["kind"] == "device" and task["group"] == repo.get("key")
-                and task["identity"] == outbox._identity(repo) and "message" not in task["envelope"]):
+                and task["identity"] == outbox._identity(repo) and not {"message", "group"} & task["envelope"].keys()):
             include(task["envelope"], task.get("sources"))
     ordered = sorted(rows.values(), key=lambda r: r["name"].casefold())
     return sorted(ordered, key=lambda r: latest.get(r["id"], ("", 0)), reverse=True)
@@ -91,7 +93,8 @@ def status(store, config=None, root=None):
     result = dict(ok=True, status=data.get("status", "disabled"), key=data.get("repo", {}).get("key"),
                   me=data.get("repo", {}).get("me"), warning=data.get("warning", ""),
                   notice_ids=[ids[text] for text in visible], devices=sidebar(state, data),
-                  tail=data.get("tail"), code=data.get("code"), synced_at=data.get("synced_at"),
+                  tail=data.get("tail"), synced_at=data.get("synced_at"),
+                  code=p.shown_code(data["pair"]["code"]) if data.get("pair") else None,
                   default_name=data.get("local_name") or platform.node()[:40].strip(),
                   default_repository=remote.DEFAULT)
     result["requests"] = [r for r in data.get("requests", []) if 0 <= time.time() - p.timestamp(r["at"]) < 86400]
@@ -122,11 +125,18 @@ def _keep_sequence(state, data):
 
 def remember(store, data, snap, messages=None, delivered=(), *, config=None):
     active = snap.status == "active"
+    unproved = snap.warning in (remote.UNPROVED, remote.BEFORE)
+    if "pair" in data and active:
+        # The list as it is now is the one it is held to, though it was reset while this computer waited.
+        data = {key: value for key, value in data.items() if key != "pair"} | dict(epoch=snap.roster.reset)
+    elif "pair" in data and unproved:
+        data = dict(data, pair={})   # for good: that request is not believed any more, whatever comes
     roster_only = active and messages is None
     if messages is None:
         messages = data.get("messages", {}) if data.get("pin") == snap.pin else {}
+    groups = snap.remote if snap.remote is not None else data.get("remote", {}) if data.get("pin") == snap.pin else {}
     if not active:
-        messages = {}
+        messages, groups = {}, {}
     # Before local_name was stored, the last active roster held the nickname.
     # Keep it even if the first sync after an upgrade discovers a removal.
     if not active and not data.get("local_name"):
@@ -134,7 +144,7 @@ def remember(store, data, snap, messages=None, delivered=(), *, config=None):
         if saved:
             data = dict(data, local_name=saved)
     members = []
-    for row in snap.roster.members.values():
+    for row in () if unproved else snap.roster.members.values():
         unread = sum(1 for m in messages.values() if m["from"] == row["id"]
                      and m["to"] == data["repo"]["me"] and not m["read"])
         local = row["id"] == data["repo"]["me"]
@@ -169,7 +179,8 @@ def remember(store, data, snap, messages=None, delivered=(), *, config=None):
         state["devices"] = dict(data, pin=snap.pin, tail=snap.roster.tail, members=members,
                                 status=snap.status, warning=snap.warning, synced_at=p.now(),
                                 requests=list(snap.requests.values()) if active else [],
-                                notices=sorted(ids), notice_ids=ids, dismissed_notices=dismissed, messages=messages)
+                                notices=sorted(ids), notice_ids=ids, dismissed_notices=dismissed, messages=messages,
+                                remote=groups)
     if changed:
         hooks.reconcile(locations.root_of_data(store.data), config or {}, store.data)   # the sections name the devices
 
@@ -245,10 +256,20 @@ def _base_plan(action, repo, tail):
                 branch=repo["branch"], tail=tail, me=repo.get("me"))
 
 
-def _decision(plan, values, request):
+def _decision(plan, values, request, requests=()):
     p.require(request and request["request_hash"] == values.get("request_hash")
               and 0 <= time.time() - p.timestamp(request["at"]) < 86400, STALE)
-    return dict(plan, request=request, warning="两台电脑上的码一致再点允许")
+    if plan["action"] == "reject":
+        return dict(plan, request=request)
+    p.require("proof" in request, OLD_REQUEST)
+    code = p.typed_code(values.get("code"))
+    if not p.knows(request, code):   # a computer that had to ask twice shows the code of the last only
+        others = [r for r in requests if r["name"] == request["name"] and r["id"] != request["id"] and "proof" in r
+                  and 0 <= time.time() - p.timestamp(r["at"]) < 86400]
+        request = next((r for r in others[:4] if p.knows(r, code)), None)
+        p.require(request, p.WRONG_CODE)
+    p.require(request["listed"], OTHER_LIST)
+    return dict(plan, request=request, code=code)
 
 
 def _plan(action, values, repo, snap):
@@ -268,7 +289,7 @@ def _plan(action, values, repo, snap):
     target = values.get("id")
     p.require(isinstance(target, str) and p.ID.fullmatch(target))
     if action in ("approve", "reject"):
-        return _decision(plan, values, snap.requests.get(target))
+        return _decision(plan, values, snap.requests.get(target), snap.requests.values())
     p.require(action in ("remove", "rename") and target in roster.members)
     if action == "rename":
         p.name_check(values.get("name"), roster.members.values(), target)
@@ -294,14 +315,20 @@ def _write(store, data, repo, snap, plan, config):
         kind = "genesis"
         changes[remote.MARK] = (*remote.ADD, p.canonical(remote.MARKER))
     elif action == "join":
-        request = p.sign(seed, "request", dict(member, nonce=secrets.token_hex(16), at=p.now()))
+        request = dict(member, nonce=secrets.token_hex(16), at=p.now(), v=2, seen=roster.tail)
+        code = p.new_code()
+        key = p.pairing_key(code, request["nonce"])
+        request = p.sign(seed, "request", dict(request, proof=p.prove(key, "pair-new", request)))
         raw = p.canonical(request)
         changes[remote.REQUESTS + "/" + member["id"] + ".json"] = (*remote.ADD, raw)
-        data.update(request_hash=p.digest(raw), code=p.pairing_code(request), request_at=request["at"])
+        data.update(request_hash=p.digest(raw), pair=dict(code=code, key=key.hex()), request_at=request["at"])
     elif action in ("approve", "reject"):
         request = plan["request"]
         p.require(0 <= time.time() - p.timestamp(request["at"]) < 86400, STALE)
-        changes[remote.REQUESTS + "/" + request["id"] + ".json"] = remote.DELETE
+        # With one let in, the others of its name cannot be any more: the name is taken.
+        done = [r["id"] for r in snap.requests.values() if action == "approve" and
+                r["name"].casefold() == request["name"].casefold()]
+        changes |= {remote.REQUESTS + "/" + id + ".json": remote.DELETE for id in (request["id"], *done)}
         fields = dict(p.profile(request), request=request["request_hash"])
         kind = "add"
     elif action in ("remove", "rename"):
@@ -314,6 +341,11 @@ def _write(store, data, repo, snap, plan, config):
         p.require(len(raw) <= 4 * 1024 * 1024, "设备名单过长")
         roster.append(p.canonical(record))
         changes[remote.LOG] = (b"100644" if snap.raw else b"000000", b"100644", raw)
+        if action == "approve":   # in the same commit: the new computer believes in the list by this alone
+            proof = p.prove(p.pairing_key(plan["code"], request["nonce"]), "pair-old", roster.tail)
+            name = request["id"] + ".json"
+            before = snap.objects(remote.PAIR).get(name, remote.ADD)[0]   # whatever somebody has put there
+            changes[remote.PAIR + "/" + name] = (before, b"100644", p.canonical(dict(proof=proof)))
         if action == "reset":
             data["epoch"] = roster.reset
     git = snap.git
@@ -327,7 +359,7 @@ def _write(store, data, repo, snap, plan, config):
     data = dict(data, tail=roster.tail)
     with store.edit() as state:
         state["devices"] = dict(_keep_sequence(state, data), status="alarm", warning=RESYNC,
-                                messages={}, requests=[])
+                                messages={}, remote={}, requests=[])
     current = remote.snapshot(git, repo, data)
     messages = device_mail.collect(config, data, current)
     device_mail.review(config, store, data, messages, None, 0, None)
@@ -349,7 +381,11 @@ def drain(config, store, state=None):
 
 def poll(config, store, data, runner=None):
     """A ref probe holds no device locks. Only a change warrants a verified fetch."""
-    if data.get("status") not in ("active", "waiting") or not remote.changed(config, data, runner):
+    if data.get("status") not in ("active", "waiting"):
+        return False
+    if not remote.changed(config, data, runner):
+        from .remote_live import note_checked
+        note_checked(store, data["pin"])
         return False
     live = store.read().get("devices", {})
     if (live.get("repo") != data["repo"] or live.get("pin") != data["pin"]
@@ -372,7 +408,7 @@ def _exchange(config, store, data, runner):
         # Include messages queued during the fetch. Only receipts need the original
         # mail before publishing. A normal burst reads history once after the push.
         pending = _due(store.read())
-        receipts = any("message" in task["envelope"] for task in pending)
+        receipts = any("message" in task["envelope"] and "group" not in task["envelope"] for task in pending)
         messages = device_mail.collect(config, data, snap) if receipts else None
         try:
             delivered = device_mail.deliver(config, store, data, snap, pending, messages) if pending else []
@@ -436,7 +472,7 @@ def sync(config, store, runner=None, *, analyzer=None, budget=0, refresh=lambda:
 def change(config, store, action, values, token=None, runner=None):
     p.require(isinstance(values, dict) and isinstance(action, str))
     allowed = {"enable": {"name", "repository"}, "join": {"key", "name", "tail"},
-               "reset": {"key", "name", "tail"}, "approve": {"id", "request_hash"},
+               "reset": {"key", "name", "tail"}, "approve": {"id", "request_hash", "code"},
                "reject": {"id", "request_hash"}, "rename": {"id", "name"}, "remove": {"id"},
                "send": {"to", "body"}, "handoff": {"id", "target"},
                "continue": {"id", "target", "workspace"}}
@@ -448,7 +484,7 @@ def change(config, store, action, values, token=None, runner=None):
         p.require(data.get("status") == "active", STALE)
         request = next((r for r in data["requests"] if r["id"] == values.get("id")), None)
         plan = _base_plan(action, data["repo"], data["tail"])
-        return _preview(store, _decision(plan, values, request), None)
+        return _preview(store, _decision(plan, values, request, data["requests"]), None)
     with FileLock(store.data / "devices.lock", stale_after=None, wait=3):
         data = store.read().get("devices", {})
         if action == "enable":
@@ -463,8 +499,11 @@ def change(config, store, action, values, token=None, runner=None):
         with delivery_guard(repo, store), (nullcontext() if data else remote.checkout(store, repo)) as git:
             snap = remote.current(config, store, data, runner) if data else remote.snapshot(git, repo, {})
             if data and (snap.status != "active" or snap.roster.tail != data["tail"]):
-                # Persist every verified advance, including a removal seen during a preview.
-                remember(store, data, snap, config=config)
+                # Persist every verified advance, including a removal seen during a preview; and what was sent by then,
+                # as this commit counts as read from here on (poll).
+                messages = device_mail.collect(config, data, snap)
+                device_mail.review(config, store, data, messages, None, 0, None)
+                remember(store, data, snap, messages, config=config)
                 data = store.read()["devices"]
             if action in ("send", "handoff", "continue"):
                 p.require(data.get("status") == "active", STALE)

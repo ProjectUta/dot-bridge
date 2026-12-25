@@ -166,6 +166,14 @@ def cli():
     mode.add_argument("--body-stdin", action="store_true")
     mode.add_argument("--confirm", metavar="HASH")
     send.add_argument("--json", action="store_true")
+    answer = sub.add_parser("remote-answer", allow_abbrev=False, help="把远程会话的结果发回")
+    answer.add_argument("message", metavar="ID")
+    answer.add_argument("--file", required=True, metavar="PATH")
+    give = sub.add_parser("remote-send", allow_abbrev=False, help="在远程群组里给别处的 AI 会话派活")
+    give.add_argument("--group", metavar="NAME")
+    give.add_argument("--to", action="append", metavar="NAME[/SESSION]")
+    give.add_argument("--file", metavar="PATH")
+    give.add_argument("--list", action="store_true")
     status = sub.add_parser("send-status", allow_abbrev=False, help="查询发件箱任务的投递状态")
     status.add_argument("task_id", metavar="ID")
     status.add_argument("--json", action="store_true")
@@ -361,6 +369,15 @@ def _report_project(path, config):
     return None, "该仓库路径未在 config.json 中配置"
 
 
+def _only_remote(path, data):
+    """这个文件夹只绑了远程群组（swall.remote_groups）、没关联群聊：它的会话只收消息，开头没有要报告的。"""
+    try:
+        from swall import hooks
+        return path is not None and any(Path(row["workdir"]).resolve() == Path(path).resolve() for row in hooks.remote(data))
+    except REPORT_ERRORS:
+        return False
+
+
 def _setup_hint(data, config=None):
     # A broken installation must never suppress the independent health verdict.
     try:
@@ -475,6 +492,8 @@ def session_report_command(args, *, data, config=None, store=None, gh_runner=Non
         except REPORT_ERRORS as e:
             config_error = _report_error(e)
     project = _report_project(_repo_arg(args), config)
+    if project[0] is None and _only_remote(_repo_arg(args), data):
+        return 0
     repos = project[0] or []
     scope = []
     if repos:
@@ -571,7 +590,7 @@ def _unasked_scan():
     return sys.platform == "win32" and sys.stdin is None and sys.stdout is None and sys.stderr is None
 
 
-SESSION_HOOKS = ("session-start", "handoff-inbox", "session-end", "handoff-wake")
+SESSION_HOOKS = ("session-start", "handoff-inbox", "session-end", "handoff-wake", "handoff-permit")
 
 
 def _session_hook(args, data):
@@ -598,7 +617,8 @@ def entry(argv=None, *, data=None, config=None, store=None, gh_runner=None):
         data = store.data if store is not None else ROOT / "data"
     if args[:1] and args[0] in SESSION_HOOKS:
         return _session_hook(args, data)
-    if args[:1] in (["verify-handoff"], ["ff-reviewed"], ["set-backend"], ["send"], ["handoff"], ["send-status"]):
+    if args[:1] in (["verify-handoff"], ["ff-reviewed"], ["set-backend"], ["send"], ["handoff"], ["send-status"],
+                    ["remote-answer"], ["remote-send"]):
         from swall.state import Store
         return main(args, config=config, store=store or Store(data), gh_runner=gh_runner)
     if args[:1] == ["health"]:
@@ -744,6 +764,15 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
                 here, _ = _report_project(Path.cwd(), config)
                 cwd_repo = here[0] if here and len(here) == 1 else None   # 挂着几个群时由 --group 选
             return sendcli.run(args, config, store, config_path, cwd_repo, gh_runner)
+        if args.command in ("remote-answer", "remote-send"):
+            from swall import i18n, remote_brief, remote_groups
+            try:
+                _say(remote_brief.command(config, store, args, gh_runner) if args.command == "remote-send" else
+                     remote_groups.answer_command(config, store, args.message, args.file, gh_runner))
+            except ValueError as error:
+                _say(i18n.diagnostic(str(error), i18n.current(store.data)))
+                return 1
+            return 0
         if args.command == "set-backend":
             from swall import backends, i18n
             lang = i18n.current(store.data)

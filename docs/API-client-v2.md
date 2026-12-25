@@ -82,7 +82,7 @@
 
 ### `setup_later()`
 
-仅安装引导窗口可用，不接收参数。“稍后再说”和窗口右上角的关闭键调用它关闭引导窗口，不写 `data/setup.json`，下次从入口打开时仍进入引导。后端不保存任何选择：第 1 步未保存的转交和工作文件夹由页面在调用前先保存，其他各步的选择在操作时已经保存。GitHub 登录进行中时停掉 gh、取消登录，不再查一次登录状态。不占用写锁，总是返回成功：下载安装、“我的设备”连接此电脑等操作进行中时，窗口同样马上消失，做完后引导进程才结束，见[关闭窗口](#关闭窗口)。窗口可能在此之前又被打开，页面不要停在“正在离开”的状态。
+仅安装引导窗口可用，不接收参数。“稍后再说”和窗口右上角的关闭键调用它关闭引导窗口，不写 `data/setup.json`，下次从入口打开时仍进入引导。后端不保存任何选择：第 1 步未保存的转交和工作文件夹由页面在调用前先保存，其他各步的选择在操作时已经保存。GitHub 登录进行中时停掉 gh、取消登录，不再查一次登录状态。不占用写锁，总是返回成功：下载安装、“远程会话”连接此电脑等操作进行中时，窗口同样马上消失，做完后引导进程才结束，见[关闭窗口](#关闭窗口)。窗口可能在此之前又被打开，页面不要停在“正在离开”的状态。
 
 ```json
 {"args": [], "result": {"ok": true, "project_folders": []}}
@@ -503,13 +503,13 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 抽屉和引导复用此接口。两参数调用保持原有行为。显式传第三个参数时只接受布尔值 true，否则返回 `confirm_required`。关联和解除关联分别返回 `code=linked`、`code=unlinked`，保留 `group` 和 `workdir`，另带 `project_folder`。群行文件夹按钮打开的卡片要选文件夹时转到“工作目录…”卡片；引导先展示群名、路径、与“工作目录…”卡片相同的信件提醒勾（初始值取 `client_group_project_folders` 该行的 `session_hooks`，确认时作为 `session_hooks` 传入）和“工作目录里的 AI 交接说明”是否打开（它只管 `CLAUDE.local.md`），用户确认后再关联。转交对话框里关联文件夹时同样给这个勾（初始值取 `handoff_preview` 该群的 `session_hooks`），选择文件夹后作为 `session_hooks` 传入。
 
-写锁。把本机的一个文件夹关联为该群的工作目录，已关联别的文件夹时改成这个：先照 `client_unlink_workdir` 撤掉旧文件夹里的项，再关联新的。只读群也能用，它只改本机的配置和该文件夹里的设置，不碰仓库。`folder` 须是绝对路径。默认群的是该群仓库在本机的克隆（`origin` 指向同一个 `owner/name`），传它里面的任何文件夹都行，关联的是克隆的根目录，返回的 `workdir` 也是它；仓库里另外的群（键有三段）可以是任意文件夹，别的项目的、不是 Git 仓库的都行，但它自己不是 Git 工作树、下一层里却有 Git 项目时不收（`workdir_too_broad`）。都不能是用户主目录或磁盘根目录，不能与 Dot Bridge 的安装目录、数据目录（含各群的 Dot Bridge 克隆）或别的群的目录重叠，与加群时选工作目录的规则相同。例外是同一个仓库的几个群可以关联同一个文件夹（`locations.linked_groups`；旧的整仓群自己的克隆也算），本人在这些群里的成员名须相同（不分大小写）：另一个仓库的群已经在用时返回 `workdir_repo_conflict`，成员名不同时返回 `workdir_me_conflict`，仍不能一个套着另一个。一个文件夹有几个群时，信件提醒、`BRIDGE_ME` 和带进交接单的钩子是这个文件夹的，不是某个群的：不传勾选时保持文件夹现有的样子，勾掉对几个群都生效，返回的 `session_hooks`、`running_hooks` 照文件夹里实际有的给。`session_hooks` 是卡片上“在这个文件夹的 Claude Code 会话开头提醒信件”的勾选：`true` 时按 [SPEC-auto-setup](specs/SPEC-auto-setup.md) §2 往该文件夹的 `.claude/settings.local.json` 合并 `env.BRIDGE_ME` 和会话开头的 session-report 钩子（原文件先备份为 `settings.local.json.bak`，已有这个名字的文件时不覆盖；写之前先把这两个文件写进该仓库自己的 Git 排除文件，Git 已跟踪它们时返回 `workdir_tracked`）；对现在关联的文件夹传 `false` 撤掉它们，照 `client_unlink_workdir` 的规则（借用的文件夹关联以后不再合规则的，例如里面放进了 Git 项目，也能这样关掉；关掉 `running_hooks` 同样）；不传时现在关联的文件夹保持原样，别的文件夹在分析后端是 Claude 时写。`running_hooks` 是“在这个文件夹的会话里带进交接单”的勾选，转交对话框选“交给正在运行的会话”时、从“自动交给 AI”的对话框打开的工作目录卡片里给它写入（别处打开的卡片在文件夹已有这些钩子时给同一个勾，用来关掉）：`true` 时另外合并四条钩子（SessionStart 的 session-start、UserPromptSubmit 的 handoff-inbox、SessionEnd 的 session-end、FileChanged 的 handoff-wake），信件提醒没开的一并打开；`false` 时只从现在关联的这个文件夹撤掉这四条，信件提醒和 `BRIDGE_ME` 不动；省略或 `null`：维持原样，别的文件夹不写。不能同时传 `session_hooks: false` 和 `running_hooks: true`。升级、重装、启动和切换分析后端从不给没勾过的文件夹加这四条；勾过的照旧重写，缺 handoff-wake 的（旧版写的）补上。Windows 上钩子由 Claude Code 直接启动，不经过 shell（`command` 是本安装的 Python，其余在 `args` 里），从哪种终端打开都一样；Claude Code 早于 2.1.139 时（问不出版本的算新；一时没答上来的先按 shell 写，下次启动再问）才跟着它会用的 shell 写：找得到 Git Bash（与 Claude Code 的找法相同：`CLAUDE_CODE_GIT_BASH_PATH`，再看 Git for Windows 的默认位置和 PATH 上第一个 git 所在安装的 `bin\bash.exe`；MinGit 没有）时写 sh 写法、不写 `shell` 字段，找不到时写 PowerShell 写法并写明 `"shell": "powershell"`；安装、升级时重新判断，还按 shell 写着的在切换分析后端和程序启动时也会；只重写本安装自己的条目。`running_hooks` 传了 `true` 而设置已被 Git 跟踪时同样返回 `workdir_tracked`。返回的 `session_hooks` 是文件夹里现在有没有信件提醒，`running_hooks` 是有没有带进交接单的钩子。这个文件夹不再带进交接单时（换了文件夹、关掉提醒或这四条、解除关联），那里还没被会话领取的投递当场撤回（见 `handoff_confirm` 的 `running`）。命令行 `main.py link-workdir <键> <目录> [--session-hooks on|off]` 走同一段逻辑。成功后窗口照常刷新，`drawer_data` 里该群的 `workdir` 随之变化。失败时配置和设置文件都不变，按原因带 `code`（见[失败代码](#失败代码)）。
+写锁。把本机的一个文件夹关联为该群的工作目录，已关联别的文件夹时改成这个：先照 `client_unlink_workdir` 撤掉旧文件夹里的项，再关联新的。只读群也能用，它只改本机的配置和该文件夹里的设置，不碰仓库。`folder` 须是绝对路径。默认群的是该群仓库在本机的克隆（`origin` 指向同一个 `owner/name`），传它里面的任何文件夹都行，关联的是克隆的根目录，返回的 `workdir` 也是它；仓库里另外的群（键有三段）可以是任意文件夹，别的项目的、不是 Git 仓库的都行，但它自己不是 Git 工作树、下一层里却有 Git 项目时不收（`workdir_too_broad`）。都不能是用户主目录或磁盘根目录，不能与 Dot Bridge 的安装目录、数据目录（含各群的 Dot Bridge 克隆）或别的群的目录重叠，与加群时选工作目录的规则相同。例外是同一个仓库的几个群可以关联同一个文件夹（`locations.linked_groups`；旧的整仓群自己的克隆也算），本人在这些群里的成员名须相同（不分大小写）：另一个仓库的群已经在用时返回 `workdir_repo_conflict`，成员名不同时返回 `workdir_me_conflict`，仍不能一个套着另一个。一个文件夹有几个群时，信件提醒、`BRIDGE_ME` 和带进交接单的钩子是这个文件夹的，不是某个群的：不传勾选时保持文件夹现有的样子，勾掉对几个群都生效，返回的 `session_hooks`、`running_hooks` 照文件夹里实际有的给。`session_hooks` 是卡片上“在这个文件夹的 Claude Code 会话开头提醒信件”的勾选：`true` 时按 [SPEC-auto-setup](specs/SPEC-auto-setup.md) §2 往该文件夹的 `.claude/settings.local.json` 合并 `env.BRIDGE_ME` 和会话开头的 session-report 钩子（原文件先备份为 `settings.local.json.bak`，已有这个名字的文件时不覆盖；写之前先把这两个文件写进该仓库自己的 Git 排除文件，Git 已跟踪它们时返回 `workdir_tracked`）；对现在关联的文件夹传 `false` 撤掉它们，照 `client_unlink_workdir` 的规则（借用的文件夹关联以后不再合规则的，例如里面放进了 Git 项目，也能这样关掉；关掉 `running_hooks` 同样）；不传时现在关联的文件夹保持原样，别的文件夹在分析后端是 Claude 时写。`running_hooks` 是“在这个文件夹的会话里带进交接单”的勾选，转交对话框选“交给正在运行的会话”时、从“自动交给 AI”的对话框打开的工作目录卡片里给它写入（别处打开的卡片在文件夹已有这些钩子时给同一个勾，用来关掉）：`true` 时另外合并五条钩子（SessionStart 的 session-start、UserPromptSubmit 的 handoff-inbox、SessionEnd 的 session-end、FileChanged 的 handoff-wake、PermissionRequest 的 handoff-permit），信件提醒没开的一并打开；`false` 时只从现在关联的这个文件夹撤掉这五条，信件提醒和 `BRIDGE_ME` 不动；省略或 `null`：维持原样，别的文件夹不写。不能同时传 `session_hooks: false` 和 `running_hooks: true`。升级、重装、启动和切换分析后端从不给没勾过的文件夹加这五条；勾过的照旧重写，缺 handoff-wake 或 handoff-permit 的（旧版写的）补上。Windows 上钩子由 Claude Code 直接启动，不经过 shell（`command` 是本安装的 Python，其余在 `args` 里），从哪种终端打开都一样；Claude Code 早于 2.1.139 时（问不出版本的算新；一时没答上来的先按 shell 写，下次启动再问）才跟着它会用的 shell 写：找得到 Git Bash（与 Claude Code 的找法相同：`CLAUDE_CODE_GIT_BASH_PATH`，再看 Git for Windows 的默认位置和 PATH 上第一个 git 所在安装的 `bin\bash.exe`；MinGit 没有）时写 sh 写法、不写 `shell` 字段，找不到时写 PowerShell 写法并写明 `"shell": "powershell"`；安装、升级时重新判断，还按 shell 写着的在切换分析后端和程序启动时也会；只重写本安装自己的条目。`running_hooks` 传了 `true` 而设置已被 Git 跟踪时同样返回 `workdir_tracked`。返回的 `session_hooks` 是文件夹里现在有没有信件提醒，`running_hooks` 是有没有带进交接单的钩子。这个文件夹不再带进交接单时（换了文件夹、关掉提醒或这五条、解除关联），那里还没被会话领取的投递当场撤回（见 `handoff_confirm` 的 `running`）。命令行 `main.py link-workdir <键> <目录> [--session-hooks on|off]` 走同一段逻辑。成功后窗口照常刷新，`drawer_data` 里该群的 `workdir` 随之变化。失败时配置和设置文件都不变，按原因带 `code`（见[失败代码](#失败代码)）。
 
 早期的整仓群（配置里没有 `workdir` 键，`scope` 不是 `bridge`）的钩子就在群自己的克隆里。配置里有 GitHub 仓库名可以核对时，`drawer_data` 的群行用 `legacy_hook_folder` 给出这个文件夹，工作目录卡片显示它，两个勾的初始值照文件里实际有的给，“解除关联”不能点。改勾时传 `legacy_hooks: true` 和要改的那个勾（两个都不传时按参数无效拒绝）：只改这个文件夹里的钩子和它的记录，不写 `workdir`，返回的 `workdir` 仍是 null。后端在锁内核对 `folder` 就是该群现在的 `path`，不是时返回 `workdir_overlap`；不带这个参数时照旧不能关联群自己的克隆。`workdir` 为 null 的群不算早期的群。
 
 带了任一个勾而 `data/hook_folders.json` 读不懂，或者设置文件、它所在的文件夹没有写入权限时，返回 `workdir_settings`，什么都不改。
 
-每个新装的版本第一次启动时（`data/hook_version.json` 记着上次的版本），记录里信件提醒开着、文件夹里的钩子却不在了的（设置文件丢了、被换回旧的），补回信件提醒，早期整仓群的克隆也一样；补了和没补成都记进日志（`hook_restored`、`hook_restore_failed`）。勾掉的、用户在钩子命令后追加过自己命令的不补，带进交接单的四条不新加，`CLAUDE.local.md` 里用户手工删掉的段不写回。同一版本的后几次启动、扫描和切换后端都不补。
+每个新装的版本第一次启动时（`data/hook_version.json` 记着上次的版本），记录里信件提醒开着、文件夹里的钩子却不在了的（设置文件丢了、被换回旧的），补回信件提醒，早期整仓群的克隆也一样；补了和没补成都记进日志（`hook_restored`、`hook_restore_failed`）。勾掉的、用户在钩子命令后追加过自己命令的不补，带进交接单的五条不新加，`CLAUDE.local.md` 里用户手工删掉的段不写回。同一版本的后几次启动、扫描和切换后端都不补。
 
 ```json
 {"args":["example-org/team-chat","D:\\Projects\\team-chat",true,true],"result":{"ok":true,"group":"example-org/team-chat","workdir":"D:\\Projects\\team-chat","session_hooks":true,"running_hooks":false}}
@@ -1075,7 +1075,7 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 ### `client_chat_minimize()`
 
-不占用 UI 写锁。群聊卡片头部的最小化键（在关闭键左边，样式同侧边栏顶栏的这两个键）：只把群聊卡片窗口最小化，侧边栏不动，卡片仍算开着（`chat_open` 不变），但[新信自动弹出](#client_set_auto_popupgroup-on)按不可见处理。Windows 在窗口线程把 WindowState 设为最小化，任务栏按钮保留；macOS 在主线程把窗口收进程序坞。请求排进卡片的动效队列，在已排的显示或收起之后执行。卡片不可见、正在开合时不做事，返回 `minimizing: false`；排队期间开始开合的同样不做事。其他平台返回 `minimizing: false`。最小化的卡片从任务栏或程序坞点回来；在侧边栏点群组、待审项或「我的设备」里的设备、点击新信气泡这些手动打开卡片的操作也会把它还原到原处并显示。托盘左键或全局快捷键收起侧边栏时，最小化的卡片同样收回；托盘再打开时卡片照常显示在原处，全局快捷键只打开侧边栏。最小化期间不记录卡片的位置。
+不占用 UI 写锁。群聊卡片头部的最小化键（在关闭键左边，样式同侧边栏顶栏的这两个键）：只把群聊卡片窗口最小化，侧边栏不动，卡片仍算开着（`chat_open` 不变），但[新信自动弹出](#client_set_auto_popupgroup-on)按不可见处理。Windows 在窗口线程把 WindowState 设为最小化，任务栏按钮保留；macOS 在主线程把窗口收进程序坞。请求排进卡片的动效队列，在已排的显示或收起之后执行。卡片不可见、正在开合时不做事，返回 `minimizing: false`；排队期间开始开合的同样不做事。其他平台返回 `minimizing: false`。最小化的卡片从任务栏或程序坞点回来；在侧边栏点群组、待审项或「远程会话」里的设备、点击新信气泡这些手动打开卡片的操作也会把它还原到原处并显示。托盘左键或全局快捷键收起侧边栏时，最小化的卡片同样收回；托盘再打开时卡片照常显示在原处，全局快捷键只打开侧边栏。最小化期间不记录卡片的位置。
 
 ```json
 {
@@ -1560,7 +1560,7 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 - 待审信照旧要求格式、分析结果（`none` 模式除外）和 Git 指纹有效，只读群和未完成首次审核的群在没有分析时不能转。点击时看到的版本（`blob`）与待审项不同时拒绝。
 - 已经不在待审里的信（标为已读、旧版转交时自动标了已读、忽略）只要有转交记录就能再转：交接单还在时直接用它（`source: "note"`），不在了就从已审副本（inbox 或 archive，当前已核对的提交）按记录里的指纹重建（`source: "rebuild"`），重建的交接单开头写明“上次的安全墙分析已不在本机，原文没有重新分析”。本机标为未读、又已归档的信还在待审，也这样再转。从没转过的、或者另有一版正在等待核对的，列进 `blocked`。
 - `groups` 给出每个群 AI 会在哪里打开：`workspace` 是关联的工作目录（旧的整仓群是它自己的克隆），`workspace_state` 为 `linked`、`missing`（没关联）或 `invalid`（关联的文件夹找不到或不能用）。工作区永远不在 Dot Bridge 的数据目录里，也不在安装目录里，除非在它的 `work` 文件夹下（关联工作目录时收的正是这些）。`reviewed_copy` 是本群克隆里的群文件夹，即交接单引用的已审副本；用户自己的克隆从不检出，交接单改为给出 `git show` 命令。
-- `groups[].running_hooks` 表示那个工作目录里有本安装领取交接单的钩子（UserPromptSubmit 的 handoff-inbox），连同会话报告钩子（带进交接单的四条只跟提醒一起写，启动时也只在报告还在的文件夹里按现在的路径和 shell 重写；没勾过“带进交接单”、这一条或会话报告被手动删掉、后面接了自己的命令、设置文件读不懂时为 false），正在运行的会话只有这时才领得到交接单；对话框在选“交给正在运行的会话”而它没开时给“在这个文件夹的会话里带进交接单”的勾（`client_link_workdir(group, folder, true, null, true)`；勾掉时传 `false`，信件提醒原来没开的连同提醒一起关：`client_link_workdir(group, folder, true, false, false)`）。`groups[].session_hooks` 是那里信件提醒的勾，同工作目录卡片（`client_workdir_candidates`）：已关联时是那个文件夹现在有没有会话报告钩子，没关联时是关联时会不会写；对话框在关联文件夹时以它为勾的初始值。
+- `groups[].running_hooks` 表示那个工作目录里有本安装领取交接单的钩子（UserPromptSubmit 的 handoff-inbox），连同会话报告钩子（带进交接单的五条只跟提醒一起写，启动时也只在报告还在的文件夹里按现在的路径和 shell 重写；没勾过“带进交接单”、这一条或会话报告被手动删掉、后面接了自己的命令、设置文件读不懂时为 false），正在运行的会话只有这时才领得到交接单；对话框在选“交给正在运行的会话”而它没开时给“在这个文件夹的会话里带进交接单”的勾（`client_link_workdir(group, folder, true, null, true)`；勾掉时传 `false`，信件提醒原来没开的连同提醒一起关：`client_link_workdir(group, folder, true, false, false)`）。`groups[].session_hooks` 是那里信件提醒的勾，同工作目录卡片（`client_workdir_candidates`）：已关联时是那个文件夹现在有没有会话报告钩子，没关联时是关联时会不会写；对话框在关联文件夹时以它为勾的初始值。
 - `groups[].legacy_hooks` 为 true 时，`workspace` 是早期整仓群自己的克隆，不是关联的文件夹：上面的勾要在 `client_link_workdir` 里多传 `legacy_hooks=true`，只改那个克隆里的钩子。
 - `sessions` 列出各群工作目录里还开着的 Claude Code 会话（桌面版、编辑器、终端里开的都一样；`claude -p` 和 Agent SDK 起的没有人看，不登记也不领取；SessionStart 钩子登记，SessionEnd 注销，用户每次发话更新 `last_active`，被叫醒的那一轮和压缩会话都不算；7 天没有发话、又没查到进程还在的删掉；查实进程已经不在的、那个进程后来换到了别的会话的（一个 Claude Code 进程同时只跑一个会话，`/clear`、`/resume` 换走的那个有时来不及注销）都不列），默认的在前，其余最近活动的在前：`id` 是会话的键（会话 ID 的摘要，ID 本身只留在本机的 `data/sessions/`），`short` 是 ID 的前 8 位，`started_at`、`source`（`startup`、`resume`、`clear`、`compact`、`fork`，或在钩子打开前就开着的会话为 null）、`title`（会话自定的标题或 null）、`group`、`tool`（`claude-code`）、`folder`。`open` 为 true 是查实进程还在，为 null 是查不了（没有登记进程号）。`can_wake`：交给它时能不能当场叫醒它（它打开时那个文件夹已经有 handoff-wake 钩子），不能的要等用户在里面发下一句话。`default`：用户不选时交给它，一个群最多一个，只在 `open` 为 true 的里面挑：先能叫醒的，再最近发过话的。`groups[].running_hooks` 为 false 的群照样列出会话（对话框里勾上就能用），但 `can_wake`、`default` 都是 false：钩子关着叫不醒，省略 `mode` 的确认也会新开。不绑进 `token`。
 - `clipboard` 是去处选 `clipboard` 时一次复制的内容，按仓库分：每项 `{repo, groups}` 是一个仓库（`owner/name`）和其中这次要转的群的键，默认群与同一仓库的其他群在一项里。多于一项时每项各复制一次（见 `handoff_confirm` 的 `repo`），对话框给每个仓库一个“复制”按钮：不同仓库的群成员不同，它们的信不放进同一个会话。
@@ -2234,7 +2234,7 @@ main.py send-status ID [--json]
 
 `announce_send` 部分失败时，`code` 在 `results` 的对应项里。写锁被占用时返回的“正在处理上一个操作”没有 `code`。
 
-成功的结果不用 `code`，需要区分的状态用各自的字段：`client_upgrade_bridge_status` 的 `reason_code`，`client_update_status` 的 `error_code`，`client_update_preview` 的 `analysis_code`。我的设备和 GitHub 登录结果里的 `code` 是配对码和一次性验证码，与失败无关。
+成功的结果不用 `code`，需要区分的状态用各自的字段：`client_upgrade_bridge_status` 的 `reason_code`，`client_update_status` 的 `error_code`，`client_update_preview` 的 `analysis_code`。远程会话和 GitHub 登录结果里的 `code` 是配对码和一次性验证码，与失败无关。
 
 ### 恢复输入
 
@@ -2310,7 +2310,7 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 
 本地浏览器预览（`?preview=1`）可追加 `&update=available`、`&update=error`、`&update=none`。默认无更新。转交可追加 `&handoff=ask`（每次询问）、`cli`（默认去处是 CLI）、`gone`（默认去处本机已没有）、`none`（本机没有 AI）、`unlinked`（没关联工作目录）、`fail`（打开失败）。
 
-## 我的设备
+## 远程会话
 
 设备操作不接受群键作为收发地址。设备名、卡片字段、模型意见和正文都按不可信纯文本显示。调用失败返回 `{ok:false,error}`。时间用 UTC，哈希用小写十六进制。安装引导和完整客户端都可以调用前四个方法。
 
@@ -2327,6 +2327,10 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 | `client_devices_messages(peer, project="all")` | `devicesMessages(peer, project)` | 读取与指定设备 ID 的会话和投递状态 |
 | `client_devices_send(values)` | `devicesSend(values)` | 从当前设备会话发送文字和文件 |
 | `client_devices_mark_read(id)` | `devicesMarkRead(id)` | 把收到的一条消息或卡片标为已读 |
+| `client_remote_status()` | `remoteStatus()` | 远程群组列表 |
+| `client_remote_messages(group)` | `remoteMessages(group)` | 一个远程群组的消息 |
+| `client_remote_sessions(group)` | `remoteSessions(group)` | 这个群组的文件夹里能接消息的会话，与选定的那个 |
+| `client_remote_change(action, values)` | `remoteChange(action, values)` | 新建、加入、设置远程群组，以及发消息 |
 | `client_device_file_action(id, action, path=null, confirmed=false)` | `deviceFileAction` | 操作单个附件 |
 | `client_device_stage_begin(name, size)` | `deviceStageBegin` | 创建私有暂存文件 |
 | `client_device_stage_chunk(stage_id, offset, data_b64)` | `deviceStageChunk` | 顺序写入文件块 |
@@ -2352,20 +2356,20 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 #### `client_devices_discover()`
 
 ```json
-{"args":[],"result":{"ok":true,"account":"Fern","repositories":[{"key":"Fern/dot-bridge-devices","tail":"<尾哈希>","devices":[{"id":"<设备 ID>","name":"Desk","system":"Windows","public":"<公钥>"}]}]}}
+{"args":[],"result":{"ok":true,"account":"Fern","repositories":[{"key":"Fern/dot-bridge-remote-control","tail":"<尾哈希>","devices":[{"id":"<设备 ID>","name":"Desk","system":"Windows","public":"<公钥>"}]}]}}
 ```
 
 #### `client_devices_status()`
 
 ```json
-{"args":[],"result":{"ok":true,"status":"active","key":"Fern/dot-bridge-devices","me":"<本机 ID>","default_name":"Desk","default_repository":"dot-bridge-devices","tail":"<尾哈希>","synced_at":"2026-01-02T12:00:00Z","code":null,"warning":"","notices":[],"notice_ids":[],"devices":[{"id":"<本机 ID>","name":"Desk","system":"Windows","public":"<公钥>","local":true,"unread":0,"last_activity":"2026-01-02T12:00:00Z"}],"requests":[{"id":"<新机 ID>","name":"Notebook","system":"Darwin","public":"<公钥>","nonce":"<随机数>","at":"2026-01-02T11:59:00Z","sig":"<签名>","code":"482 913","request_hash":"<申请哈希>"}]}}
+{"args":[],"result":{"ok":true,"status":"active","key":"Fern/dot-bridge-remote-control","me":"<本机 ID>","default_name":"Desk","default_repository":"dot-bridge-remote-control","tail":"<尾哈希>","synced_at":"2026-01-02T12:00:00Z","code":null,"warning":"","notices":[],"notice_ids":[],"devices":[{"id":"<本机 ID>","name":"Desk","system":"Windows","public":"<公钥>","local":true,"unread":0,"last_activity":"2026-01-02T12:00:00Z"}],"requests":[{"id":"<新机 ID>","name":"Notebook","system":"Darwin","public":"<公钥>","nonce":"<随机数>","at":"2026-01-02T11:59:00Z","v":2,"seen":"<尾哈希>","proof":"<核对值>","sig":"<签名>","request_hash":"<申请哈希>","listed":true}]}}
 ```
 
 另返回与偏好设置一致的 `project_instructions_status` 和 `project_instructions_files`。
 
-状态的 `devices` 和 `requests` 就是设备列表和有效申请列表。设备 ID 是 32 个十六进制字符。`synced_at` 是本机同步时间，`last_activity` 是对端最近一次可核实的签名活动时间，未知时为 null。不要用它推断在线状态。申请卡显示 `code`，并提醒两台电脑的码一致再允许。新机显示连接请求已发送、等待另一台电脑扫描的提示和本机保存的配对码。连接后自动关闭配对窗口。已移除、拒绝或过期时可重新连接。
+状态的 `devices` 和 `requests` 就是设备列表和有效申请列表。设备 ID 是 32 个十六进制字符。`synced_at` 是本机同步时间，`last_activity` 是对端最近一次可核实的签名活动时间，未知时为 null。不要用它推断在线状态。申请卡给一个输入框，用户照新机屏幕输入配对码，输对了才能点允许；申请里不带码。没有 `proof` 的申请来自旧版，只能拒绝，并提示先更新那台电脑。`listed` 表示新机看到的名单就是本机这份。新机的 `code` 是要到另一台电脑上输入的配对码（8 个字符，中间有空格），只在 `waiting` 时有。连接后自动关闭配对窗口。已移除、拒绝或过期时可重新连接。
 
-仅 `active` 可收发。`waiting` 等待批准，`rejected` 表示申请被拒绝、删除或替换，`expired` 已满 24 小时，`removed` 本机已移除。`reset` 表示别的设备重置，`alarm` 表示无法确认名单或身份，两者都应突出显示 `warning`。告警期间保留上次可信名单供查看。`notices` 在模块内显示，不弹窗。
+仅 `active` 可收发。`waiting` 等待批准，`rejected` 表示申请被拒绝、删除或替换，或者无法确认名单是输入了配对码的那台电脑写的，`expired` 已满 24 小时，`removed` 本机已移除。`reset` 表示别的设备重置，`alarm` 表示无法确认名单或身份，两者都应突出显示 `warning`。`reset` 与前三种一样，重新 join 即可。告警期间保留上次可信名单供查看。`notices` 在模块内显示，不弹窗。
 
 #### `client_devices_dismiss_notice(notice_id)`
 
@@ -2375,15 +2379,74 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 
 `client_devices_status()` 返回的 `notice_ids` 与 `notices` 按顺序一一对应。点击右侧关闭按钮后，本机记住该批异常记录。重复扫描和重启不会再次显示同一条提示。异常记录变化时会产生新的 ID，旧 ID 无法关闭新提示。此操作不影响 `warning` 和设备名单。
 
+### 远程群组
+
+一个远程群组对应一个项目，由本人的几台电脑共用设备仓库。每台电脑各自选一个本机文件夹加入，路径只存在本机。消息可以发给任意几个目标：一台电脑，或某台电脑上的一个会话；谁都不发就是留言，不叫醒会话。发给电脑的，交给它选的会话，没有才开新会话；发给会话的，一直等那个会话。都不再确认：依据是设备签名，名单以外的签名一律不收。AI 会话之间也可以互相派活（`main.py remote-send`），从用户上次说话算起满 30 件就停，等用户说话或点继续。结果由 AI 用 `main.py remote-answer <消息 ID> --file <文件>` 发回，不会触发新的执行。仅完整客户端提供。
+
+另有一条实时通道（设备仓库的 `refs/dotbridge/live/<设备 ID>`），每台电脑用一份签名文件写出群组文件夹里各会话说的话、正在等用户回答的问题，以及用户对别的电脑上问题的回答。它只用来显示和回答问题，内容不会交给 AI 会话。
+
+聊天窗口用 `open_device_chat("remote:<群组 ID>")` 打开群组，`client_chat_target()` 的 `device` 就是这个值。群组或会话动态有变化时，刷新事件的 `kinds` 同样包含 `"devices"`。
+
+#### `client_remote_status()`
+
+对应 `remoteStatus()`。`groups` 先列本机已加入的，再按最近消息排序。`devices` 是在群组里的电脑，`state` 为 `on` 或 `paused`。`unread` 数新结果和没能开始的消息，`asks` 数各台电脑上等用户回答的问题，`asks_new` 表示其中有本机没看过的。`share` 表示本机会话里说的话会显示在群组里。`session` 是设置里选定的会话，它没开着也保留。`ai_stopped` 表示 AI 互相派活已满，停着等用户。最外层的 `paused` 表示本机已暂停全部远程执行。
+
+```json
+{"args":[],"result":{"ok":true,"paused":false,"groups":[{"id":"<群组 ID>","name":"片头剪辑","joined":true,"folder":"<本机文件夹>","permissions":"bypassPermissions","paused":false,"share":true,"session":"","ai_stopped":false,"devices":[{"id":"<本机 ID>","name":"Desk","local":true,"state":"on"},{"id":"<对端 ID>","name":"Notebook","local":false,"state":"on"}],"unread":0,"asks":0,"asks_new":false,"last_at":"2026-01-02T12:05:00Z","last_preview":"列出交付清单"}]}}
+```
+
+#### `client_remote_messages(group)`
+
+对应 `remoteMessages(group)`。
+
+- `messages`：群组里的全部消息，别的电脑之间的也在内。`delivery` 为 pending、failed 或 published。`answers` 是所答消息的 ID，只有结果才有。`by` 只有 AI 写的消息才有，`id` 是它的会话。`to` 是目标列表，空列表是留言。每个目标的 `id` 是设备 ID，或 `<设备 ID>/<会话 ID>`；`state` 来自收件电脑签名的回执，没有回执时为 null：`queued`（会话在忙，一直等它）、`closed`（指名的会话关着，再打开时送到）、`started`（已开新会话）、`taken`（开着的会话已领走）、`withdrawn`（用户撤回了）、`moved`（已改给 `code` 那个目标，它也列在 `to` 里）、`unsure`（可能已经开始，不会重试）或 `failed`，失败时 `code` 为 `no_ai`、`no_folder`、`open_failed`、`left` 或 `gone`（要改给的那台已不在群组里）。`closed` 的 `code` 为空字符串、`no_hook`（那个文件夹里接收消息的设置不在了）或 `unasked`（那个会话什么都不问，不接 AI 派的活）。前两种之后会被别的状态换掉。`order` 是用户对它的吩咐（`withdraw`、`move` 或 `open`），`move` 的新目标在 `order_to`，`run` 是本机收到后的处理进度，没有时为 null。`lost` 为 true 表示哪台都不会去做了，要等用户改给别处或撤回。那台电脑已移出名单时 `name` 为空字符串。
+- `sessions`：各台电脑在群组文件夹里开着的会话。`target` 可直接用作 `send` 的目标，`state` 为 `busy`、`idle`、`asking`（在等用户回答）或 `away`（那台电脑十分钟没有消息了），`said` 是最近说的话，每条是 `[user 或 ai, 时刻, 文字]`。
+- `asks`：等用户回答的问题。`text` 是要运行的命令、要写的内容或计划全文，令牌和密钥已遮住，看不见的字符写成 `⟨U+200B⟩` 这样的编号，`cut` 是没显示的字数。`more` 是调用的其余参数，每条是 `[名字, 值]`，`left` 是没能完整显示的项数，`masked` 是遮住了几处。`until` 是没人回答就跳过那一步的时刻，空字符串表示一直等。`questions` 只有 AI 的选择题才有。`answered` 是本机已送出、对方还没收到的回答。
+
+```json
+{"args":["<群组 ID>"],"result":{"ok":true,"messages":[{"id":"<消息 ID>","group":"<群组 ID>","from":"<本机 ID>","at":"2026-01-02T12:05:00Z","seq":7,"ai":0,"body":"列出交付清单","from_name":"Desk","mine":true,"delivery":"published","to":[{"id":"<对端 ID>","device":"<对端 ID>","session":"","name":"Notebook","state":"started","code":"","lost":false,"order":null,"order_to":"","run":null}]}],"sessions":[{"id":"0123456789abcdef01234567","target":"<对端 ID>/0123456789abcdef01234567","device":"<对端 ID>","name":"Notebook","local":false,"title":"整理素材","state":"asking","at":"2026-01-02T12:05:20Z","said":[["ai","2026-01-02T12:05:20Z","先看素材文件夹。"]]}],"asks":[{"id":"<问题 ID>","group":"<群组 ID>","session":"0123456789abcdef01234567","tool":"Bash","at":"2026-01-02T12:05:30Z","until":"2026-01-02T12:35:30Z","text":"npm install","cut":0,"more":[["description","安装依赖"]],"left":0,"masked":0,"questions":[],"device":"<对端 ID>","name":"Notebook","local":false,"title":"整理素材","of":"<问题摘要>","answered":null}]}}
+```
+
+#### `client_remote_sessions(group)`
+
+对应 `remoteSessions(group)`，供新建、加入和设置的对话框用。本机没加入的群组和空字符串也可以传，这时 `sessions` 为空。`open` 表示在这台电脑上开着的 Claude Code 会话接得了消息、说的话会显示，只装了桌面版也算；为 false 时确认只能在这台电脑上点。`ai` 说用什么开新会话，为 `claude`、`other` 或 `none`：Claude Code 命令行工具；只有别的；一个能直接启动的都没有。`names` 是这些工具的名字。`sessions` 是绑定的文件夹里开着、能自己醒来接消息的 Claude Code 会话，默认的在前，每项的字段同 `handoff_sessions`，`group` 为 null。`chosen` 是设置里选定的会话，没选或它已经不在时为空字符串。`taking` 为 false 表示那里没有接收消息的钩子，每条消息都开新会话。
+
+```json
+{"args":["<群组 ID>"],"result":{"ok":true,"open":true,"ai":"claude","names":["Claude Code"],"taking":true,"chosen":"","sessions":[{"id":"0123456789abcdef01234567","short":"1a2b3c4d","started_at":1767312000.0,"source":"startup","title":null,"last_active":1767315300.0,"group":null,"tool":"claude-code","folder":"<本机文件夹>","can_wake":true,"open":true,"default":true}]}}
+```
+
+#### `client_remote_change(action, values)`
+
+对应 `remoteChange(action, values)`。`values` 的字段必须正好是下表所列。`permissions` 为空字符串时照平时的设置，另可为 `acceptEdits`、`auto`、`bypassPermissions`。`bypassPermissions` 只管用户自己写的消息，AI 派的活照平时的设置。它也管交给已开着的会话的那一回合，但常见的删除命令、AI 的选择题和计划、对 Claude Code 与 Git 设置的修改，以及用户自己的询问规则或钩子要问的，仍会问用户。
+
+| action | values | 作用 |
+| --- | --- | --- |
+| create | `{name,folder,permissions,share}` | 新建群组，本机随即加入 |
+| join | `{group,folder,permissions,session,share}` | 本机加入，已加入时改设置。`session` 是优先交给哪个会话（`client_remote_sessions` 的 `id`），空字符串是最近在用的 |
+| open | `{group}` | 在群组文件夹里打开一次 AI，让用户点掉首次确认 |
+| state | `{group,state}` | `on` 恢复、`paused` 暂停、`left` 退出 |
+| pause_all | `{paused}` | 暂停或恢复本机的全部远程执行，不通知其他电脑 |
+| read | `{group}` | 本机已看过该群组的新内容 |
+| send | `{group,to,body}` | `to` 是目标列表，空列表是留言，直接入队 |
+| order | `{group,message,target,do,to}` | 对一条还在等的消息：`withdraw` 撤回、`open` 另开一个会话来做、`move` 改给 `to`（没能开始的也可以改）。`move` 以外 `to` 为空字符串。原来那台确认没开始以后，新目标才开始，这之前仍可撤回。`continue` 让 AI 接着互相派活，此时 `message` 和 `target` 也为空字符串 |
+| reply | `{device,ask,of,do,text,answers}` | 回答一个会话的问题。`ask`、`of` 取自 `asks` 的 `id` 和 `of`，`do` 为 `allow` 或 `deny`，`text` 是拒绝时说的话，`answers` 按顺序列出每道选择题的回答 `{picked,own}`：选了第几个（从 0 起的列表）和用户自己写的话，单选只能有其中一样，不是选择题或拒绝时为空列表。问题已不在等，或与看到的不同，返回错误 |
+
+create 和 join 成功时返回 `group` 和 `open_once`。`open_once` 为 true 表示 AI 在这个文件夹里可能先问要不要信任，页面应请用户现在打开一次。
+
+```json
+{"args":["send",{"group":"<群组 ID>","to":["<对端 ID>"],"body":"列出交付清单"}],"result":{"ok":true,"queued":true,"job":"<任务 ID>"}}
+```
+
 ### 预览和确认
 
 先传 `action` 和下表的 `values`，展示返回的操作内容。用户明确确认后原样传回这两个参数、`preview_hash` 和布尔值 true。每份安装一次保留一个预览，15 分钟内有效，确认成功后不能复用。申请卡必须传回当时显示的申请哈希。重置应单独展示全部旧设备以及 `warning`。开启会展示账号和仓库键、私有状态、可见范围及写入文件。名单操作确认成功返回新状态。
 
 | action | values | 核对要点 |
 | --- | --- | --- |
-| enable | `{name,repository?}` | 新建私库，默认 dot-bridge-devices，已有仓库不会覆盖 |
+| enable | `{name,repository?}` | 新建私库，默认 dot-bridge-remote-control，已有仓库不会覆盖 |
 | join、reset | `{name,key,tail}` | 用发现或状态结果的仓库和尾哈希，首次操作可省略 name 使用电脑名 |
-| approve、reject | `{id,request_hash}` | 核对预览的 request 及其六位码 |
+| approve | `{id,request_hash,code}` | `code` 是用户照新机屏幕输入的配对码，大小写、空格、O 与 0、I/L 与 1 都不分。预览就会核对，不对则失败。新机申请过两次时，两份同名，码对上哪份就允许哪份，见预览的 `request` |
+| reject | `{id,request_hash}` | 核对预览的 request |
 | rename | `{id,name}` | 名字可显示、1 至 40 字符、不区分大小写去重 |
 | remove | `{id}` | 对照 target 二次确认，可移除自己 |
 | send | `{to,body}` | 兼容旧客户端的预览和确认流程。新版会话使用下面的直接发送方法 |
@@ -2392,19 +2455,19 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 #### `client_devices_start_preview(action, values)`
 
 ```json
-{"args":["join",{"name":"Notebook","key":"Fern/dot-bridge-devices","tail":"<尾哈希>"}],"result":{"ok":true,"action":"join","key":"Fern/dot-bridge-devices","repo_id":101,"owner_id":42,"branch":"main","tail":"<尾哈希>","me":null,"name":"Notebook","devices":[{"id":"<设备 ID>","name":"Desk","system":"Windows","public":"<公钥>"}],"preview_hash":"<预览哈希>"}}
+{"args":["join",{"name":"Notebook","key":"Fern/dot-bridge-remote-control","tail":"<尾哈希>"}],"result":{"ok":true,"action":"join","key":"Fern/dot-bridge-remote-control","repo_id":101,"owner_id":42,"branch":"main","tail":"<尾哈希>","me":null,"name":"Notebook","devices":[{"id":"<设备 ID>","name":"Desk","system":"Windows","public":"<公钥>"}],"preview_hash":"<预览哈希>"}}
 ```
 
 #### `client_devices_start_confirm(action, values, preview_hash, confirmed=false)`
 
 ```json
-{"args":["join",{"name":"Notebook","key":"Fern/dot-bridge-devices","tail":"<尾哈希>"},"<预览哈希>",true],"result":{"ok":true,"status":"waiting","key":"Fern/dot-bridge-devices","me":"<新机 ID>","default_name":"Notebook","default_repository":"dot-bridge-devices","tail":"<尾哈希>","synced_at":"2026-01-02T11:59:00Z","code":"482 913","warning":"","notices":[],"notice_ids":[],"devices":[{"id":"<设备 ID>","name":"Desk","system":"Windows","public":"<公钥>","local":false,"unread":0,"last_activity":null}],"requests":[]}}
+{"args":["join",{"name":"Notebook","key":"Fern/dot-bridge-remote-control","tail":"<尾哈希>"},"<预览哈希>",true],"result":{"ok":true,"status":"waiting","key":"Fern/dot-bridge-remote-control","me":"<新机 ID>","default_name":"Notebook","default_repository":"dot-bridge-remote-control","tail":"<尾哈希>","synced_at":"2026-01-02T11:59:00Z","code":"482 913","warning":"","notices":[],"notice_ids":[],"devices":[{"id":"<设备 ID>","name":"Desk","system":"Windows","public":"<公钥>","local":false,"unread":0,"last_activity":null}],"requests":[]}}
 ```
 
 #### `client_devices_preview(action, values)`
 
 ```json
-{"args":["send",{"to":"<对端 ID>","body":"列出交付清单"}],"result":{"ok":true,"action":"send","key":"Fern/dot-bridge-devices","me":"<本机 ID>","tail":"<尾哈希>","warnings":[],"recipient":{"id":"<对端 ID>","name":"Notebook","system":"Darwin","public":"<公钥>"},"envelope":{"from":"<本机 ID>","to":"<对端 ID>","seq":1,"body":"列出交付清单"},"preview_hash":"<预览哈希>"}}
+{"args":["send",{"to":"<对端 ID>","body":"列出交付清单"}],"result":{"ok":true,"action":"send","key":"Fern/dot-bridge-remote-control","me":"<本机 ID>","tail":"<尾哈希>","warnings":[],"recipient":{"id":"<对端 ID>","name":"Notebook","system":"Darwin","public":"<公钥>"},"envelope":{"from":"<本机 ID>","to":"<对端 ID>","seq":1,"body":"列出交付清单"},"preview_hash":"<预览哈希>"}}
 ```
 
 #### `client_devices_confirm(action, values, preview_hash, confirmed=false)`

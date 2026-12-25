@@ -102,6 +102,8 @@ ALLOWED = {
     ("swall/hooks.py", "settings",
      'claude.update(Path(g["path"]).with_name("settings.json") for g in document["globals"]'):
         "not ours: Claude Code's own settings.json beside a CLAUDE.md the user agreed to",
+    ("swall/remote_groups.py", "settings", 'theirs = hooks.targets()["Claude Code"].with_name("settings.json")'):
+        "not ours: Claude Code's own settings.json, read only",
     ("swall/project_archive.py", "handoff",
      'base = ("projects/" if mode == "shared" else "dotbridge/") + slug if orphan else "handoff/" + stamp[:10]'):
         "not a path: the name of a Git branch in a project's repository",
@@ -129,6 +131,12 @@ ALLOWED = {
         "tests.test_install_portable runs it for real",
     ("swall/scan.py", "root", "folder = settings_file.parent.parent.resolve()"):
         "not ours: the working folder a group's .claude/settings.json is in (hooks.settings_path)",
+    ("swall/session_ask.py", "settings",
+     'paths, places = [os.path.join(home, "settings.json"), os.path.join(home, "remote-settings.json")], []'):
+        "not ours: Claude Code's own settings.json, the user's, read only",
+    ("swall/session_ask.py", "settings",
+     'paths += [os.path.join(place, ".claude", name) for place in places for name in ("settings.json", "settings.local.json")]'):
+        "as above, the folder's",
     ("swall/session_inbox.py", "handoff", 'return os.path.join(os.fspath(data), "handoff", "inbox")'):
         "the session hooks' smallest installation is main.py and this module, which keeps to the standard library "
         "and os.path (the UserPromptSubmit hook); tests.test_locations checks it is in locations.handoff_dir",
