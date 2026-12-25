@@ -88,6 +88,10 @@ class RemoteLiveTests(RemoteGroupsFixture):
         settings.start()
         self.addCleanup(settings.stop)
         self.post, self.now = Post(), time.time()
+        # They read the list of computers when the class began, and an answer counts for ten minutes after that.
+        for api in (self.a, self.b):
+            with api._store.edit() as state:
+                state["devices"]["synced_at"] = groups._iso(self.now)
         key = self.a._store.read()["devices"]["repo"]["key"]
         self.lives = {api: remote_live.Live(self.config, api._store, self.post.wire(key)) for api in (self.a, self.b)}
         self.hooked()
