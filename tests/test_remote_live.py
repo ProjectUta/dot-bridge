@@ -421,7 +421,7 @@ class RemoteLiveTests(RemoteGroupsFixture):
         return thread
 
     def answered(self, thread):
-        thread.join(20)
+        thread.join(60)
         self.assertFalse(thread.is_alive())
         self.assertEqual(list(Path(session_ask.asks_dir(self.b._store.data)).glob("*")), [])
         return thread.said

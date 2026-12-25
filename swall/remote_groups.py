@@ -20,6 +20,7 @@ goes on exchanging device messages (inside .bridge/ it would stop, device_repo.s
 The folder of a group is only ever kept on this computer (state["remote"]["bindings"]).
 """
 import contextlib
+import heapq
 import json
 import os
 import re
@@ -70,6 +71,9 @@ STARTING = 120   # seconds a start may take before it counts as one that was int
 # Seconds until a session that was opened and has not been heard of counts as silent (one took 27 on a computer at its
 # limit), and for how long it does.
 SILENT, SILENT_FOR = 180, 86400
+# How far ahead of this computer's clock another's may be, in seconds, for what is written here still to be dated after
+# what came from there (after). An hour, by a clock set by hand to the wrong season, still is.
+AHEAD = 7200
 # A message left for an open session, in seconds: taken back from one that did not hear the bell, unless it is for that
 # very session; the sender is told that it waits. One that is at work is waited for as long as it takes.
 UNHEARD, BUSY = 60, 15
@@ -398,9 +402,9 @@ def _seed(store, data):
     return p.load_seed(store, member)
 
 
-def _queue(state, data, seed, purpose, name, row):
-    """One signed file into the outbox, to go out with the next sync (device_mail.deliver)."""
-    envelope = p.sign(seed, purpose, dict(row, **{"from": data["repo"]["me"], "at": p.now()}))
+def _queue(state, data, seed, purpose, name, row, at=None):
+    """One signed file into the outbox, to go out with the next sync (device_mail.deliver). at: its date, now."""
+    envelope = p.sign(seed, purpose, dict(row, **{"from": data["repo"]["me"], "at": at or p.now()}))
     task = outbox._task(data["repo"], "device", name, data["pin"], envelope=envelope)
     # A device's own state of a group is one file it writes again: only the last one counts.
     for key, other in list(state["outbox"].items()):
@@ -456,8 +460,10 @@ def _join(state, store, seed, gid, folder, permissions, share, session=""):
 
 def _member(state, seed, gid, said, joined):
     data = state["devices"]
-    _queue(state, data, seed, "remote-member", path(gid, "members", data["repo"]["me"]),
-           dict(group=gid, state=said, joined=joined))
+    me = data["repo"]["me"]
+    # Not before what it has written there itself, or that would count as written after it left (collect).
+    at = max([p.now(), *(m["at"] for m in _view(state)["messages"].values() if (m["group"], m["from"]) == (gid, me))])
+    _queue(state, data, seed, "remote-member", path(gid, "members", me), dict(group=gid, state=said, joined=joined), at)
 
 
 def _iso(at):
@@ -721,6 +727,44 @@ def _view(state):
     return result
 
 
+def in_order(messages):
+    """Messages, the first one first, the same on every computer that has them: by their dates (after); but what a
+    computer wrote itself goes as it numbered it, and an answer after what it answers, whatever their dates say. An
+    older version dates by its clock alone, and a clock may be set back."""
+    rows = {}
+    for m in messages:
+        rows.setdefault(m["id"], m)
+    key = {id: (m["at"], m["from"], m["seq"], id) for id, m in rows.items()}
+    last, before, after = {}, {}, {}
+    for id, m in sorted(rows.items(), key=lambda row: row[1]["seq"]):
+        before[id] = {last.get(m["from"]), m.get("answers")} & rows.keys()
+        last[m["from"]] = id
+        for first in before[id]:
+            after.setdefault(first, []).append(id)
+    result, ready = [], [key[id] for id in rows if not before[id]]
+    heapq.heapify(ready)
+    while ready:
+        id = heapq.heappop(ready)[-1]
+        result.append(rows.pop(id))
+        for later in after.get(id, ()):
+            before[later].discard(id)
+            if not before[later]:
+                heapq.heappush(ready, key[later])
+    return result + sorted(rows.values(), key=lambda m: key[m["id"]])   # nothing, unless one answers what came later
+
+
+def after(messages, me):
+    """The date of a message written here now, after these: a second after the last that others wrote, as far as this
+    computer knows, so that it comes after them everywhere, though they wrote in the same second or their clocks are
+    ahead. A clock that is ahead by more than AHEAD is wrong, and not followed: until that time comes, what is from
+    there stays below what is written here, but for the answers to it (in_order)."""
+    now = p.now()
+    far = _iso(p.timestamp(now) + AHEAD)
+    seen = [m for m in messages if m["at"] <= far]
+    mine, others = (max((m["at"] for m in seen if (m["from"] == me) is here), default="") for here in (True, False))
+    return max(now, mine, others and _iso(p.timestamp(others) + 1))
+
+
 def _given(messages, gid):
     """How many pieces of work AI sessions have given each other in the group, ever."""
     return sum(len(m["to"]) for m in messages.values() if m["group"] == gid and "by" in m and "answers" not in m)
@@ -786,8 +830,8 @@ def status(store):
         inside = [id for id, member in group["members"].items() if id in names and member["state"] != "left"]
         if binding is None and not inside:
             continue
-        mine = [m for m in view["messages"].values() if m["group"] == gid]
-        last = max(mine, key=lambda m: (m["at"], m["seq"]), default=None)
+        mine = in_order(m for m in view["messages"].values() if m["group"] == gid)
+        last = mine[-1] if mine else None
         rows.append(dict(
             id=gid, name=group["name"], joined=binding is not None, folder=binding and binding["folder"],
             permissions=binding["permissions"] if binding else "", paused=bool(binding and binding.get("paused")),
@@ -823,8 +867,8 @@ def messages(store, gid):
                  mine=m["from"] == data["repo"]["me"], delivery=m.get("delivery", "published"),
                  from_name=names[m["from"]], to=[there(m, target, row) for target, row in _course(view, m).items()
                                                  if not (row["gone"] and row["went"])])
-            for m in view["messages"].values() if m["group"] == gid and m["from"] in names]
-    return dict(ok=True, messages=sorted(rows, key=lambda m: (m["at"], m["seq"])))
+            for m in in_order(m for m in view["messages"].values() if m["group"] == gid) if m["from"] in names]
+    return dict(ok=True, messages=rows)
 
 
 def send(config, store, gid, to, body, *, answers=None, by=None):
@@ -852,9 +896,11 @@ def send(config, store, gid, to, body, *, answers=None, by=None):
             if answers is None and to:
                 p.require(me + "/" + by["id"] not in to, "不能给自己派活")
                 p.require(not _stopped(view, gid), AI_STOP)
-        example = dict(row, **{"from": me, "at": p.now()}, sig="0" * 128)
+        at = after([m for m in view["messages"].values() if m["group"] == gid], me)
+        example = dict(row, **{"from": me, "at": at}, sig="0" * 128)
         p.require(len(p.canonical(example)) <= config["max_letter_bytes"], "信件超过大小上限")
-        job = _queue(state, data, _seed(store, data), "remote-letter", path(gid, "letters", f'{me}-{row["seq"]}'), row)
+        name = path(gid, "letters", f'{me}-{row["seq"]}')
+        job = _queue(state, data, _seed(store, data), "remote-letter", name, row, at)
         data["seq"] = row["seq"]
     return dict(ok=True, queued=True, job=job)
 
@@ -1040,7 +1086,7 @@ def _follows(said, before):
 # ---- What was sent to this computer
 
 def due(state):
-    """[(message, target, whether a new session is to take it)] to begin now, oldest first: at this computer, in a group
+    """[(message, target, whether a new session is to take it)] to begin now, in_order: at this computer, in a group
     it is in, not begun before. By what the repository has, not by what still waits to go there."""
     data = state.get("devices", {})
     local = state.get("remote", {})
@@ -1055,7 +1101,8 @@ def due(state):
         course = _course(view, item)
         rows += [(item, target, course[target]["open"]) for target in mine if target in course
                  and _wish(course[target]) is None and _meant(state, item, course[target]["joined"])]
-    return sorted(rows, key=lambda row: (row[0]["at"], row[0]["from"], row[0]["seq"], row[1]))
+    place = {item["id"]: number for number, item in enumerate(in_order(view["messages"].values()))} if rows else {}
+    return sorted(rows, key=lambda row: (place[row[0]["id"]], row[1]))
 
 
 def _said(run):

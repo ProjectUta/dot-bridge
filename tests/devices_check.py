@@ -1250,18 +1250,31 @@ class DevicesJourney(unittest.TestCase):
         self.assertTrue(self.a.api.client_remote_change("send", dict(group=gid, to=[peer], body="整理素材"))["ok"])
         self.fast_sync(self.a, outgoing=True)
         self.fast_sync(self.b)
-        remote_groups.run_due(self.b.api._config, self.b.store, opener=lambda *_: dict(state="started", heard=False))
+        remote_groups.run_due(self.b.api._config, self.b.store, now=now[0],
+                              opener=lambda *_: dict(state="started", heard=False))
         self.assertTrue(devices.drain(self.b.api._config, self.b.store))
         self.fast_sync(self.a)
         pass_time()
         last = chat.locator(".msg-card.is-mine").last
         expect(last.locator(".remote-target")).to_contain_text("AI 已开始做")
-        now[0] = max(now[0], time.time()) + remote_groups.SILENT
+        now[0] += remote_groups.SILENT
         pass_time()
         expect(last.locator(".remote-target")).to_contain_text("还没有动静")
         expect(last.locator(".remote-silent")).to_have_text("AI 打开了，还没有动静，可能在等你到那台电脑上点确认")
         expect(rows).to_have_count(3)
         self.shot(chat, "s07-silent")
+
+        # Written by a clock three hours ahead that was then set right: shown in the order they were written in, and
+        # what waits can be decided about at once.
+        for body, ahead in (("先写的", 3 * 3600), ("后写的", 0)):
+            with patch.object(protocol, "now", return_value=remote_groups._iso(time.time() + ahead)):
+                self.assertTrue(self.a.api.client_remote_change("send", dict(group=gid, to=[peer], body=body))["ok"])
+        self.fast_sync(self.a, outgoing=True)
+        chat.evaluate("() => window.DotBridgeV2.refresh({kinds:['devices'],groups:[]})")
+        mine = chat.locator(".msg-card.is-mine")
+        expect(mine.last).to_contain_text("后写的")
+        expect(mine.nth(-2)).to_contain_text("先写的")
+        expect(mine.nth(-2).locator(".remote-wait button")).to_have_text(["改给别处…", "撤回"])
         chat.set_viewport_size({"width": 560, "height": 760})
         self.shot(chat, "s08-narrow")
         for target in (peer, "remote:" + gid):   # narrow from the start, whatever was there before

@@ -684,7 +684,8 @@
     // Milliseconds until a message nobody has taken yet counts as one that waits, or 0: it does. Before that it is on
     // its way, and there is nothing to decide.
     function soon(msg) {
-      return Math.max(0, new Date(msg.at).getTime() + UNHEARD - Date.now());
+      var left = new Date(msg.at).getTime() + UNHEARD - Date.now();
+      return left > 2 * UNHEARD ? 0 : Math.max(0, left);   // dated by a clock that is ahead: how long, nobody can tell
     }
 
     // What the user can still decide about a message at one place, in the order of the buttons; nothing about one that
@@ -1140,10 +1141,11 @@
     }
 
     function feedRows(lang) {
-      var rows = [];
-      st.messages.filter(about).forEach(function (msg) {
-        rows.push({ at: msg.at, key: msg.id, sig: JSON.stringify([lang, msg, st.group && st.group.devices, msg.to.map(targetName),
-          msg.to.map(function (to) { return choices(msg, to); })]),
+      var rows = [], at = "";
+      st.messages.filter(about).forEach(function (msg) {   // they are in order, whatever their dates say
+        if (msg.at > at) at = msg.at;
+        rows.push({ at: at, key: msg.id, sig: JSON.stringify([lang, msg, st.group && st.group.devices,
+          msg.to.map(targetName), msg.to.map(function (to) { return choices(msg, to); })]),
           build: function () { return buildMessage(msg); } });
       });
       st.sessions.forEach(function (one) {

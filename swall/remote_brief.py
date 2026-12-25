@@ -38,6 +38,7 @@ def _brief(store, state, gids, lang, now):
     data = state["devices"]
     me, names = data["repo"]["me"], {m["id"]: m["name"] for m in data["members"]}
     seen = groups._view(state)
+    written = groups.in_order(seen["messages"].values())
     start, notes, elsewhere = [], [], []
     for gid in gids:
         group = seen["groups"][gid]
@@ -47,10 +48,10 @@ def _brief(store, state, gids, lang, now):
             continue
         start.append(i18n.t("remote_brief_group", lang, group=groups.quoted(group["name"]),
                             names=", ".join(map(groups.quoted, sorted(others)))))
-        for item in seen["messages"].values():
+        for number, item in enumerate(written):
             if (item["group"] == gid and not item["to"] and "by" not in item and "answers" not in item
                     and item["from"] in names and now - p.timestamp(item["at"]) < NOTE_DAYS * 86400):
-                notes.append((item["at"], dict(id=item["id"], text=i18n.t(
+                notes.append((number, dict(id=item["id"], text=i18n.t(
                     "remote_brief_note", lang, group=groups.quoted(group["name"]), device=groups.quoted(names[item["from"]]),
                     text=item["body"][:NOTE_TEXT]))))
         for one in remote_live.view(store, gid, now)["sessions"]:

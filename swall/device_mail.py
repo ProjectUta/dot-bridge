@@ -301,7 +301,7 @@ def messages(store, peer, project="all"):
                 return tag["repo"].casefold() == selected["repo"].casefold()
             return tag.get("name") == (selected["name"] if selected else project)
         rows = [r for r in rows if matches(r.get("project", {}))]
-    return dict(ok=True, messages=sorted(rows, key=lambda r: (r["at"], r["seq"])))
+    return dict(ok=True, messages=remote_groups.in_order(rows))
 
 
 def chain(messages, names, row):
@@ -343,7 +343,8 @@ def _queue_letter(config, store, state, members, envelope, pin, sources=None):
     p.require(data["status"] == "active" and me == envelope["from"] and me in members
               and data["public"] == members[me]["public"] and envelope["seq"] == data["seq"] + 1, STALE)
     seed = p.load_seed(store, members[me])
-    row = dict(envelope, at=p.now())
+    row = dict(envelope, at=remote_groups.after(
+        [m for m in data.get("messages", {}).values() if {m["from"], m["to"]} == {me, envelope["to"]}], me))
     if not sources:
         row = p.sign(seed, "letter", row)
     p.require(len(p.canonical(row)) <= config["max_letter_bytes"], "信件超过大小上限")

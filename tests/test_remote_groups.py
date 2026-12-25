@@ -1,6 +1,7 @@
 """Remote groups between two computers of one user, over a real Git repository; only GitHub and the AI are replaced."""
 import contextlib
 import io
+import itertools
 import json
 import os
 import shutil
@@ -882,6 +883,98 @@ class RemoteGroupTests(RemoteGroupsFixture):
         for later in (groups.SILENT + 5, groups.BUSY + 5):    # it is at something else, for as long as that takes
             self.begin(later)
             self.assertEqual(groups.silent(self.b._store.read(), self.gid, time.time() + later), [])
+
+    # ---- Which came first
+
+    @contextlib.contextmanager
+    def clock(self):
+        """Time stands still; .ahead: by how many seconds the clock of the computer that acts now is ahead."""
+        self.ahead, start = 0, int(time.time())
+        with patch.object(groups.p, "now", side_effect=lambda: groups._iso(start + self.ahead)):
+            yield
+
+    def writes(self, api, body, to=None, ahead=0):
+        """It reaches the other computer. Returns the message."""
+        self.ahead = ahead
+        self.act(api, "send", group=self.gid, to=[self.peer] if to is None else to, body=body)
+        self.ahead = 0
+        for one in (api, self.b if api is self.a else self.a):
+            self.sync(one)
+        return next(m for m in self.rows(api) if m["body"] == body)
+
+    def bodies(self):
+        """The messages as each computer shows them, which is the same."""
+        one, two = ([m["body"] for m in self.rows(api)] for api in (self.a, self.b))
+        self.assertEqual(one, two)
+        return one
+
+    def test_what_is_written_after_another_was_seen_comes_after_it(self):
+        """All in one second, whichever of the two has the lower ID; the last word is from the one that wrote less."""
+        for order in ("aabab", "bbaba"):
+            with self.subTest(order):
+                self.setUp()
+                with self.clock():
+                    for number, name in enumerate(order, 1):
+                        self.writes(getattr(self, name), str(number))
+                    self.assertEqual(self.bodies(), list("12345"))
+                    self.assertEqual([self.group(api)["last_preview"] for api in (self.a, self.b)], ["5", "5"])
+                    self.assertEqual([item["body"] for item, *_ in groups.due(self.b._store.read())], list("12345"))
+
+    def test_a_clock_that_is_ahead_is_followed_a_little_way(self):
+        with self.clock():
+            first = self.writes(self.a, "First", [], ahead=groups.AHEAD - 5)
+            again = self.writes(self.a, "Again", [])                  # its clock has been set right
+            self.assertEqual(again["at"], first["at"])
+            second = self.writes(self.b, "Second", [])
+            self.assertEqual(self.bodies(), ["First", "Again", "Second"])
+            self.assertEqual(p.timestamp(second["at"]), p.timestamp(first["at"]) + 1)
+            # It leaves by its own clock, before what it has written by the other's: that stays what it wrote.
+            self.act(self.b, "state", group=self.gid, state="left")
+            self.sync(self.b)
+            self.sync(self.a)
+            self.assertEqual([d["name"] for d in self.group(self.a)["devices"]], ["Desk"])
+            self.assertEqual([m["body"] for m in self.rows(self.a)], ["First", "Again", "Second"])
+            self.assertFalse(self.a.client_devices_status()["notices"])
+
+    def test_a_clock_that_is_wrong_takes_nobody_with_it(self):
+        with self.clock():
+            wrong = self.writes(self.a, "From next year", ahead=365 * 86400)
+            honest = self.writes(self.b, "By the right clock", [])
+            self.assertEqual(p.timestamp(honest["at"]), p.timestamp(wrong["at"]) - 365 * 86400)
+            self.assertEqual(self.bodies(), ["By the right clock", "From next year"])
+            # An answer to it comes after it, and so does what that computer writes once its clock is right.
+            self.ai(self.b, "New", wrong["id"], "The answer")
+            self.sync(self.b)
+            self.sync(self.a)
+            self.writes(self.a, "Set right", [], ahead=10)
+            self.assertEqual(self.bodies(), ["By the right clock", "From next year", "The answer", "Set right"])
+
+    def test_the_date_of_a_message(self):
+        noon = p.timestamp("2026-01-02T12:00:00Z")
+        for seen, expected in (([], 0), ([("b", -9)], 0), ([("b", -1)], 0), ([("b", 0)], 1), ([("b", 5), ("c", 3)], 6),
+                               ([("a", 0)], 0), ([("a", 7), ("b", 2)], 7), ([("a", 2), ("b", 7)], 8),
+                               ([("b", groups.AHEAD)], groups.AHEAD + 1), ([("b", groups.AHEAD + 1)], 0),
+                               ([("b", groups.AHEAD + 1), ("c", 4)], 5), ([("a", groups.AHEAD + 1)], 0)):
+            with self.subTest(seen), patch.object(groups.p, "now", return_value=groups._iso(noon)):
+                rows = [{"from": by, "at": groups._iso(noon + ahead)} for by, ahead in seen]
+                self.assertEqual(p.timestamp(groups.after(rows, "a")) - noon, expected)
+
+    def test_the_order_is_the_same_whichever_came_first(self):
+        """What older versions wrote, which date by their clocks alone."""
+        def item(id, by, seq, second, **more):
+            return dict(id=id, **{"from": by * 32}, seq=seq, at=f"2026-01-02T12:00:{second:02}Z", **more)
+
+        for low, high in ("ab", "ba"):
+            for expected in (
+                    [item("asked", high, 5, 7), item("answer", low, 1, 7, answers="asked"), item("on", low, 2, 7)],
+                    # A clock that is behind, one that was set back, a message that is not there, what cannot be.
+                    [item("asked", high, 1, 9), item("answer", low, 5, 3, answers="asked")],
+                    [item("one", low, 3, 9), item("two", low, 4, 1), item("other", high, 9, 9, answers="two")],
+                    [item("early", high, 8, 1), item("lost", low, 2, 5, answers="not here"), item("late", high, 9, 6)],
+                    [item("x", low, 1, 1, answers="y"), item("y", low, 2, 1)]):
+                for given in itertools.permutations(expected):
+                    self.assertEqual([m["id"] for m in groups.in_order(given)], [m["id"] for m in expected])
+        self.assertEqual(groups.in_order([]), [])
 
     def test_a_group_every_computer_has_left_is_no_longer_shown(self):
         def shown(api):

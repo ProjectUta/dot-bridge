@@ -408,6 +408,25 @@ class DevicesTests(DevicesFixture):
         self.assertEqual(self.b._store.read()["devices"]["seq"], 1)
         self.assertFalse(self.b._store.read()["outbox"])
 
+    def test_what_is_written_after_another_was_seen_comes_after_it(self):
+        """All in one second, whichever of the two has the lower ID; the last word is from the one that wrote less."""
+        for order in ("aabab", "bbaba"):
+            with self.subTest(order):
+                self.setUp()
+                a, b = self.pair()
+                with patch.object(p, "now", return_value=p.now()):
+                    for number, name in enumerate(order, 1):
+                        api, me, peer = (self.a, a, b) if name == "a" else (self.b, b, a)
+                        draft = dict(me=me, to=peer, tail=api._store.read()["devices"]["tail"], body=str(number))
+                        self.assertTrue(api.client_devices_send(draft)["ok"])
+                        self.assertTrue(devices.drain(self.config, api._store))
+                        self.sync(self.a)
+                        self.sync(self.b)
+                for api, peer in ((self.a, b), (self.b, a)):
+                    self.assertEqual([m["body"] for m in api.client_devices_messages(peer)["messages"]], list("12345"))
+                    self.assertEqual([d["last_preview"] for d in api.client_devices_status()["devices"]
+                                      if d["id"] == peer], ["5"])
+
     def test_conversations(self):
         a, b = self.pair()
         for source, target, sender, peer in [(self.a, self.b, a, b), (self.b, self.a, b, a)]:
