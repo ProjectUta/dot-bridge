@@ -5685,6 +5685,7 @@
       isActive: function () { return Boolean(st.activePeerId); },
       activePeerId: function () { return st.activePeerId; },
       refresh: refresh,
+      syncSidebarLayout: syncSidebarLayout,
       sendMessage: sendMessage,
       onLanguageChange: onLanguageChange,
       modalFooter: function () { return modalHost.footer(); },

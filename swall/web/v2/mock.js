@@ -2769,7 +2769,7 @@
     },
     remoteSessions: function (group) {
       return isPywebviewPresent() ? callApi("client_remote_sessions", [group])
-        : Promise.resolve({ok: true, taking: false, sessions: [], chosen: ""});
+        : Promise.resolve({ok: true, taking: false, sessions: [], chosen: "", ai: "claude", names: ["Claude Code"]});
     },
     remoteChange: function (action, values) {
       return isPywebviewPresent() ? callApi("client_remote_change", [action, values])

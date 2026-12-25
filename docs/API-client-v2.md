@@ -2358,35 +2358,35 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 
 #### `client_remote_status()`
 
-对应 `remoteStatus()`。`groups` 先列本机已加入的，再按最近消息排序。`devices` 是在群组里的电脑，`state` 为 `on` 或 `paused`。`unread` 数新结果和没能开始的消息，`asks` 数各台电脑上等用户回答的问题，`asks_new` 表示其中有本机没看过的。`share` 表示本机会话里说的话会显示在群组里。`ai_stopped` 表示 AI 互相派活已满，停着等用户。最外层的 `paused` 表示本机已暂停全部远程执行。
+对应 `remoteStatus()`。`groups` 先列本机已加入的，再按最近消息排序。`devices` 是在群组里的电脑，`state` 为 `on` 或 `paused`。`unread` 数新结果和没能开始的消息，`asks` 数各台电脑上等用户回答的问题，`asks_new` 表示其中有本机没看过的。`share` 表示本机会话里说的话会显示在群组里。`session` 是设置里选定的会话，它没开着也保留。`ai_stopped` 表示 AI 互相派活已满，停着等用户。最外层的 `paused` 表示本机已暂停全部远程执行。
 
 ```json
-{"args":[],"result":{"ok":true,"paused":false,"groups":[{"id":"<群组 ID>","name":"片头剪辑","joined":true,"folder":"<本机文件夹>","permissions":"bypassPermissions","paused":false,"share":true,"ai_stopped":false,"devices":[{"id":"<本机 ID>","name":"Desk","local":true,"state":"on"},{"id":"<对端 ID>","name":"Notebook","local":false,"state":"on"}],"unread":0,"asks":0,"asks_new":false,"last_at":"2026-01-02T12:05:00Z","last_preview":"列出交付清单"}]}}
+{"args":[],"result":{"ok":true,"paused":false,"groups":[{"id":"<群组 ID>","name":"片头剪辑","joined":true,"folder":"<本机文件夹>","permissions":"bypassPermissions","paused":false,"share":true,"session":"","ai_stopped":false,"devices":[{"id":"<本机 ID>","name":"Desk","local":true,"state":"on"},{"id":"<对端 ID>","name":"Notebook","local":false,"state":"on"}],"unread":0,"asks":0,"asks_new":false,"last_at":"2026-01-02T12:05:00Z","last_preview":"列出交付清单"}]}}
 ```
 
 #### `client_remote_messages(group)`
 
 对应 `remoteMessages(group)`。
 
-- `messages`：群组里的全部消息，别的电脑之间的也在内。`delivery` 为 pending、failed 或 published。`answers` 是所答消息的 ID，只有结果才有。`by` 只有 AI 写的消息才有，`id` 是它的会话。`to` 是目标列表，空列表是留言。每个目标的 `id` 是设备 ID，或 `<设备 ID>/<会话 ID>`；`state` 来自收件电脑签名的回执，没有回执时为 null：`queued`（会话在忙，一直等它）、`closed`（指名的会话关着，再打开时送到）、`started`（已开新会话）、`taken`（开着的会话已领走）、`withdrawn`（用户撤回了）、`unsure`（可能已经开始，不会重试）或 `failed`，失败时 `code` 为 `no_ai`、`no_folder`、`open_failed` 或 `left`。前两种之后会被别的状态换掉。`order` 是用户对它的吩咐（`withdraw` 或 `open`），`run` 是本机收到后的处理进度，没有时为 null。
+- `messages`：群组里的全部消息，别的电脑之间的也在内。`delivery` 为 pending、failed 或 published。`answers` 是所答消息的 ID，只有结果才有。`by` 只有 AI 写的消息才有，`id` 是它的会话。`to` 是目标列表，空列表是留言。每个目标的 `id` 是设备 ID，或 `<设备 ID>/<会话 ID>`；`state` 来自收件电脑签名的回执，没有回执时为 null：`queued`（会话在忙，一直等它）、`closed`（指名的会话关着，再打开时送到）、`started`（已开新会话）、`taken`（开着的会话已领走）、`withdrawn`（用户撤回了）、`moved`（已改给 `code` 那个目标，它也列在 `to` 里）、`unsure`（可能已经开始，不会重试）或 `failed`，失败时 `code` 为 `no_ai`、`no_folder`、`open_failed` 或 `left`。`closed` 的 `code` 为空字符串、`no_hook`（那个文件夹里接收消息的设置不在了）或 `unasked`（那个会话什么都不问，不接 AI 派的活）。前两种之后会被别的状态换掉。`order` 是用户对它的吩咐（`withdraw`、`move` 或 `open`），`move` 的新目标在 `order_to`，`run` 是本机收到后的处理进度，没有时为 null。
 - `sessions`：各台电脑在群组文件夹里开着的会话。`target` 可直接用作 `send` 的目标，`state` 为 `busy`、`idle`、`asking`（在等用户回答）或 `away`（那台电脑十分钟没有消息了），`said` 是最近说的话，每条是 `[user 或 ai, 时刻, 文字]`。
-- `asks`：等用户回答的问题。`text` 是要运行的命令、要写的内容或计划全文，令牌和密钥已遮住，`cut` 是没显示的字数。`until` 是没人回答就跳过那一步的时刻，空字符串表示一直等。`questions` 只有 AI 的选择题才有。`answered` 是本机已送出、对方还没收到的回答。
+- `asks`：等用户回答的问题。`text` 是要运行的命令、要写的内容或计划全文，令牌和密钥已遮住，`cut` 是没显示的字数。`more` 是调用的其余参数，每条是 `[名字, 值]`，`left` 是没能完整显示的项数。`until` 是没人回答就跳过那一步的时刻，空字符串表示一直等。`questions` 只有 AI 的选择题才有。`answered` 是本机已送出、对方还没收到的回答。
 
 ```json
-{"args":["<群组 ID>"],"result":{"ok":true,"messages":[{"id":"<消息 ID>","group":"<群组 ID>","from":"<本机 ID>","at":"2026-01-02T12:05:00Z","seq":7,"ai":0,"body":"列出交付清单","from_name":"Desk","mine":true,"delivery":"published","to":[{"id":"<对端 ID>","device":"<对端 ID>","session":"","name":"Notebook","state":"started","code":"","order":null,"run":null}]}],"sessions":[{"id":"0123456789abcdef01234567","target":"<对端 ID>/0123456789abcdef01234567","device":"<对端 ID>","name":"Notebook","local":false,"title":"整理素材","state":"asking","at":"2026-01-02T12:05:20Z","said":[["ai","2026-01-02T12:05:20Z","先看素材文件夹。"]]}],"asks":[{"id":"<问题 ID>","group":"<群组 ID>","session":"0123456789abcdef01234567","tool":"Bash","at":"2026-01-02T12:05:30Z","until":"2026-01-02T12:35:30Z","text":"npm install","cut":0,"questions":[],"device":"<对端 ID>","name":"Notebook","local":false,"title":"整理素材","of":"<问题摘要>","answered":null}]}}
+{"args":["<群组 ID>"],"result":{"ok":true,"messages":[{"id":"<消息 ID>","group":"<群组 ID>","from":"<本机 ID>","at":"2026-01-02T12:05:00Z","seq":7,"ai":0,"body":"列出交付清单","from_name":"Desk","mine":true,"delivery":"published","to":[{"id":"<对端 ID>","device":"<对端 ID>","session":"","name":"Notebook","state":"started","code":"","order":null,"order_to":"","run":null}]}],"sessions":[{"id":"0123456789abcdef01234567","target":"<对端 ID>/0123456789abcdef01234567","device":"<对端 ID>","name":"Notebook","local":false,"title":"整理素材","state":"asking","at":"2026-01-02T12:05:20Z","said":[["ai","2026-01-02T12:05:20Z","先看素材文件夹。"]]}],"asks":[{"id":"<问题 ID>","group":"<群组 ID>","session":"0123456789abcdef01234567","tool":"Bash","at":"2026-01-02T12:05:30Z","until":"2026-01-02T12:35:30Z","text":"npm install","cut":0,"more":[["description","安装依赖"]],"left":0,"questions":[],"device":"<对端 ID>","name":"Notebook","local":false,"title":"整理素材","of":"<问题摘要>","answered":null}]}}
 ```
 
 #### `client_remote_sessions(group)`
 
-对应 `remoteSessions(group)`，只对本机已加入的群组有效。`sessions` 是绑定的文件夹里开着、能自己醒来接消息的 Claude Code 会话，默认的在前，每项的字段同 `handoff_sessions`，`group` 为 null。`chosen` 是设置里选定的会话，没选或它已经不在时为空字符串。`taking` 为 false 表示那里没有接收消息的钩子，每条消息都开新会话。
+对应 `remoteSessions(group)`，供新建、加入和设置的对话框用。本机没加入的群组和空字符串也可以传，这时 `sessions` 为空。`ai` 为 `claude`、`other` 或 `none`：装有 Claude Code 命令行工具；只有别的，每件事都开新会话，开着的会话接不了消息，确认也只能在这台电脑上点；一个能直接启动的都没有。`names` 是这些工具的名字。`sessions` 是绑定的文件夹里开着、能自己醒来接消息的 Claude Code 会话，默认的在前，每项的字段同 `handoff_sessions`，`group` 为 null。`chosen` 是设置里选定的会话，没选或它已经不在时为空字符串。`taking` 为 false 表示那里没有接收消息的钩子，每条消息都开新会话。
 
 ```json
-{"args":["<群组 ID>"],"result":{"ok":true,"taking":true,"chosen":"","sessions":[{"id":"0123456789abcdef01234567","short":"1a2b3c4d","started_at":1767312000.0,"source":"startup","title":null,"last_active":1767315300.0,"group":null,"tool":"claude-code","folder":"<本机文件夹>","can_wake":true,"open":true,"default":true}]}}
+{"args":["<群组 ID>"],"result":{"ok":true,"ai":"claude","names":["Claude Code"],"taking":true,"chosen":"","sessions":[{"id":"0123456789abcdef01234567","short":"1a2b3c4d","started_at":1767312000.0,"source":"startup","title":null,"last_active":1767315300.0,"group":null,"tool":"claude-code","folder":"<本机文件夹>","can_wake":true,"open":true,"default":true}]}}
 ```
 
 #### `client_remote_change(action, values)`
 
-对应 `remoteChange(action, values)`。`values` 的字段必须正好是下表所列。`permissions` 为空字符串时照平时的设置，另可为 `acceptEdits`、`auto`、`bypassPermissions`。`bypassPermissions` 也管交给已开着的会话的那一回合，但常见的删除命令、AI 的选择题和计划，以及用户自己的询问规则或钩子要问的，仍会问用户。
+对应 `remoteChange(action, values)`。`values` 的字段必须正好是下表所列。`permissions` 为空字符串时照平时的设置，另可为 `acceptEdits`、`auto`、`bypassPermissions`。`bypassPermissions` 只管用户自己写的消息，AI 派的活照平时的设置。它也管交给已开着的会话的那一回合，但常见的删除命令、AI 的选择题和计划、对 Claude Code 与 Git 设置的修改，以及用户自己的询问规则或钩子要问的，仍会问用户。
 
 | action | values | 作用 |
 | --- | --- | --- |
@@ -2397,7 +2397,7 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 | pause_all | `{paused}` | 暂停或恢复本机的全部远程执行，不通知其他电脑 |
 | read | `{group}` | 本机已看过该群组的新内容 |
 | send | `{group,to,body}` | `to` 是目标列表，空列表是留言，直接入队 |
-| order | `{group,message,target,do}` | 对一条还在等的消息：`withdraw` 撤回、`open` 另开一个会话来做。`continue` 让 AI 接着互相派活，此时 `message` 和 `target` 为空字符串 |
+| order | `{group,message,target,do,to}` | 对一条还在等的消息：`withdraw` 撤回、`open` 另开一个会话来做、`move` 改给 `to`（没能开始的也可以改）。`move` 以外 `to` 为空字符串。原来那台确认没开始以后，新目标才开始。`continue` 让 AI 接着互相派活，此时 `message` 和 `target` 也为空字符串 |
 | reply | `{device,ask,of,do,text,answers}` | 回答一个会话的问题。`ask`、`of` 取自 `asks` 的 `id` 和 `of`，`do` 为 `allow` 或 `deny`，`text` 是拒绝时说的话，`answers` 是选择题的 `{问题: 回答}`。问题已不在等，或与看到的不同，返回错误 |
 
 create 和 join 成功时返回 `group` 和 `open_once`。`open_once` 为 true 表示 AI 在这个文件夹里可能先问要不要信任，页面应请用户现在打开一次。

@@ -8520,6 +8520,11 @@ html[data-theme="dark"] .device-nav-item.is-active .device-sys-icon {
   padding-right: var(--df-size-24);
 }
 
+/* The line the @ is on, though nothing was said yet */
+.remote-session .device-sidebar-preview:empty::before {
+  content: "\200b";
+}
+
 .remote-at {
   position: absolute;
   right: var(--df-sp-3);
@@ -8677,6 +8682,28 @@ html[data-theme="dark"] .device-nav-item.is-active .device-sys-icon {
 
 .remote-ask-until {
   color: var(--ink-muted);
+}
+
+.remote-ask-more {
+  display: grid;
+  grid-template-columns: fit-content(40%) 1fr;
+  gap: var(--df-sp-1) var(--df-sp-4);
+  max-height: var(--df-size-240);
+  overflow: auto;
+  margin: var(--df-sp-4) 0 0;
+  font-size: var(--df-fs-md);
+  user-select: text;
+}
+
+.remote-ask-more dt {
+  overflow-wrap: anywhere;
+  color: var(--ink-muted);
+}
+
+.remote-ask-more dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .remote-question {

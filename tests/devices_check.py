@@ -674,6 +674,8 @@ class DevicesJourney(unittest.TestCase):
         expect(page.locator(".device-dialog-error")).to_have_text("请选择项目文件夹")
         page.locator("#remote-folder").fill(str(folders[0]))
         expect(page.locator(".device-dialog-error")).to_be_hidden()
+        expect(page.locator(".device-modal-body")).to_contain_text("命令、文件路径和要写的内容会显示在你的每台电脑上")
+        expect(page.locator("#remote-limits")).to_have_count(0)
         self.shot(page, "r01-new")
         self.confirm(page, "新建")
         expect(page.locator(".device-modal-title")).to_have_text("先在这台电脑上打开一次")
@@ -811,6 +813,16 @@ class DevicesJourney(unittest.TestCase):
         expect(pill).to_have_count(0)
         expect(chat.locator(".remote-wait button")).to_have_text(["另开一个会话", "改给别处…", "撤回"])
         self.shot(chat, "r09-busy")
+        # The keys choose nobody in that menu before the user has gone to one: it would be given away at once.
+        menu, move = chat.locator("#remote-menu"), chat.get_by_text("改给别处…", exact=True)
+        for key in ("Tab", "Enter"):
+            move.click()
+            expect(menu.locator(".remote-place")).to_have_text(["Desk这台"])
+            expect(menu.locator(".is-focused")).to_have_count(0)
+            chat.keyboard.press(key)
+            chat.keyboard.press("Escape")
+            expect(menu).to_be_hidden()
+        self.assertFalse(self.a.store.read()["outbox"])
         self.assertEqual(len(session_inbox.claim(store.data, folders[1], "整理素材")), 1)
         remote_groups.run_due(self.b.api._config, store)
         self.assertTrue(devices.drain(self.b.api._config, store))
@@ -828,19 +840,67 @@ class DevicesJourney(unittest.TestCase):
         expect(chat.locator(".device-msg-card").last.locator(".device-delivery-pill")).to_have_text(
             "那台电脑已暂停接收，恢复后再做")
         self.shot(chat, "r10-paused-there")
+        # Given to another computer: this one begins only once that one has let go of it.
+        chat.evaluate("() => { const now = Date.now; Date.now = () => now() + 61000; DotBridgeV2.refresh(); }")
+        expect(chat.locator(".remote-wait button")).to_have_text(["改给别处…", "撤回"])
+        move.click()
+        menu.get_by_text("Desk", exact=True).click()
+        moved = chat.locator(".device-msg-card").last.locator(".device-delivery-pill")
+        expect(moved).to_have_text("等那台电脑确认还没开始，就改给「Desk」")
+        self.shot(chat, "r10-moving")
+        self.assertFalse(remote_groups.run_due(self.a.api._config, self.a.store))
+        self.fast_sync(self.a, outgoing=True)
+        self.fast_sync(self.b)
+        self.assertTrue(remote_groups.run_due(self.b.api._config, store))
+        self.assertTrue(devices.drain(self.b.api._config, store))
+        self.launch.assert_not_called()
+        self.fast_sync(self.a)
+        expect(moved).to_have_text(["已改给「Desk」"])
+        expect(chat.locator(".device-msg-card").last.locator(".remote-wait-text")).to_have_text("Desk、已收到，还没开始")
+        self.assertTrue(remote_groups.run_due(self.a.api._config, self.a.store))
+        self.assertEqual(Path(self.launch.call_args.kwargs["workspace"]), folders[0])
+        self.launch.assert_called_once()
+        self.shot(chat, "r10-moved")
+        self.assertTrue(devices.drain(self.a.api._config, self.a.store))
+        field.fill("那就周一再做")
+        chat.locator("#composer-send").click()
+        self.fast_sync(self.a, outgoing=True)
+        self.fast_sync(self.b)
+        chat.evaluate("() => { document.hasFocus = () => false; }")   # the user is in another window
 
         # And leaving.
         there.locator("#remote-settings-btn").click()
         there.get_by_text("退出群组", exact=True).click()
         self.confirm(there, "退出群组")
         expect(there.locator("#device-composer-locked")).to_have_text("这台电脑还没加入这个群组。")
+        self.assertTrue(remote_groups.run_due(self.b.api._config, store))   # it says so of what it had not begun
         self.fast_sync(self.b, outgoing=True)
         self.fast_sync(self.a)
         expect(chat.locator("#device-composer-locked")).to_contain_text("还没有别的电脑加入")
         last = chat.locator(".device-msg-card").last
         expect(last).to_contain_text("@Notebook")
-        expect(last.locator(".device-delivery-pill")).to_have_text("没开始：那台电脑退出了群组")
+        expect(last.locator(".remote-wait-text")).to_have_text("没开始：那台电脑退出了群组")
         self.shot(chat, "r11-alone")
+        page.evaluate("() => window.DotBridgeV2.refresh()")
+        expect(row.locator(".device-unread-pill")).to_have_text("1")   # it shows, and nobody has seen it
+        chat.evaluate("() => { document.hasFocus = () => true; window.dispatchEvent(new Event('focus')); }")
+        for _ in range(50):
+            if not self.a.api.client_remote_status()["groups"][0]["unread"]:
+                break
+            chat.wait_for_timeout(100)
+        page.evaluate("() => window.DotBridgeV2.refresh()")
+        expect(row.locator(".device-unread-pill")).to_have_count(0)
+
+        # What the AI on a computer cannot do in a group is said before it joins.
+        for able, said in ((["codex-cli"], "这台电脑上用的是 Codex"), ([], "没有能直接启动的 AI 命令行工具")):
+            handoff.available_targets.return_value = able
+            other.evaluate("() => window.DotBridgeV2.refresh()")
+            joined.click()
+            expect(other.locator("#remote-limits")).to_contain_text(said)
+            expect(other.locator("#remote-permissions")).to_be_hidden()
+            expect(other.locator("#remote-share")).to_be_hidden()
+            self.shot(other, "r12-limits-" + str(len(able)))
+            other.locator(".device-modal-controls").get_by_text("取消", exact=True).click()
 
     def test_remote_sessions(self):
         """Two computers' sessions in one group: what they say, what one asks, and whom a message is for."""
@@ -909,7 +969,7 @@ class DevicesJourney(unittest.TestCase):
         rows.filter(has_text="跑测试").locator(".remote-session-main").click()
 
         # Claude Code asks on the other computer; the answer is given here, and its hook gets it.
-        def asks(title, tool, given):
+        def asks(title, tool, given, count=1):
             event = dict(session_id=title, hook_event_name="PermissionRequest", tool_name=tool, tool_input=given,
                          transcript_path=str(logs[title]), permission_mode="default")
             got = []
@@ -917,7 +977,7 @@ class DevicesJourney(unittest.TestCase):
             thread.start()
             self.stack.callback(thread.join, 30)
             limit = monotonic() + 20
-            while not session_ask.waiting(self.b.store.data) and monotonic() < limit:
+            while len(session_ask.waiting(self.b.store.data)) < count and monotonic() < limit:
                 time.sleep(0.05)
             wrote(title, used("t1", tool, **given))
             pass_time()
@@ -936,22 +996,25 @@ class DevicesJourney(unittest.TestCase):
         ask = chat.locator(".remote-ask")
         expect(ask).to_contain_text("「Notebook · 跑测试」想用 Bash，等你点头")
         expect(ask.locator(".remote-ask-text")).to_have_text("npm install")
+        expect(ask.locator(".remote-ask-more")).to_have_text("descriptionInstall what the tests need")
         expect(ask).not_to_contain_text("没人回答")   # the user started this turn there: it waits for them
         expect(rows.filter(has_text="跑测试").locator(".remote-session-state")).to_have_text("等你回答")
         expect(self.a.drawer.locator(".remote-nav-item")).to_contain_text("有 1 个问题等你回答")
         self.shot(chat, "s02-asks")
         self.shot(self.a.drawer, "s02-asks-drawer")
+        chat.wait_for_timeout(900)   # what has just come up takes no click yet
         ask.get_by_text("允许", exact=True).click()
         expect(ask.locator(".remote-ask-sent")).to_contain_text("已回答")
         self.shot(chat, "s03-answered")
         self.assertEqual(answered(*waits)["behavior"], "allow")
 
         # In a turn a message to the group started, nobody may be there: it does not wait for ever, and says so.
-        session_inbox.write(session_ask._turn(self.b.store.data, "跑测试"), dict(prompt_id="p", passes=False))
+        session_inbox.write(session_ask._turn(self.b.store.data, "跑测试"), dict(prompts=["p"], away=True, passes=False))
         waits = asks("跑测试", "Bash", dict(command="rm -r build"))
         expect(ask).to_contain_text(re.compile(r"\d\d:\d\d 前没人回答，就先跳过这一步"))
         self.shot(chat, "s03-until")
         ask.locator(".remote-ask-words").fill("先别删，看看里面有什么")
+        chat.wait_for_timeout(900)
         ask.get_by_text("拒绝", exact=True).click()
         decision = answered(*waits)
         self.assertEqual(decision["behavior"], "deny")
@@ -963,8 +1026,54 @@ class DevicesJourney(unittest.TestCase):
         expect(ask.get_by_text("回答", exact=True)).to_be_disabled()
         ask.get_by_text("换到第二行", exact=True).click()
         self.shot(chat, "s04-choice")
+        chat.wait_for_timeout(900)
         ask.get_by_text("回答", exact=True).click()
         self.assertEqual(answered(*waits)["updatedInput"]["answers"], {question: "换到第二行"})
+
+        # Several at once: a new one moves none that the user may be about to answer, in a feed with room and in one
+        # that is full. When one goes, a click that was meant for it does not answer the one in its place.
+        first = asks("跑测试", "Bash", dict(command="make one"))
+        expect(ask).to_have_count(1)
+        allow = ask.get_by_text("允许", exact=True)
+        place = allow.bounding_box()
+        second = asks("跑测试", "Bash", dict(command="make two"), count=2)
+        expect(ask.locator(".remote-ask-text")).to_have_text(["make one", "make two"])
+        self.assertEqual(allow.first.bounding_box(), place)
+        size = chat.viewport_size
+        chat.set_viewport_size({"width": size["width"], "height": 520})
+        chat.evaluate("() => { const feed = document.getElementById('chat-feed'); feed.scrollTop = feed.scrollHeight; }")
+        place = allow.last.bounding_box()
+        third = asks("跑测试", "Bash", dict(command="make three"), count=3)
+        expect(ask.locator(".remote-ask-text")).to_have_text(["make three", "make one", "make two"])
+        self.assertEqual(allow.last.bounding_box(), place)
+        self.shot(chat, "s04-several")
+        chat.set_viewport_size(size)
+        chat.wait_for_timeout(900)
+        allow.first.click()
+        for _ in range(3):
+            pass_time()
+            third[0].join(5)
+        self.assertEqual(third[1][0]["behavior"], "allow")
+        expect(ask).to_have_count(2)
+        chat.wait_for_timeout(900)
+        allow.first.click()
+        expect(ask.locator(".remote-ask-sent")).to_have_count(1)
+        chat.evaluate("""() => { const feed = document.getElementById("chat-feed"); window.clicked = 0;
+            new MutationObserver((_, watch) => { const rows = feed.querySelectorAll(".remote-ask");
+              if (rows.length !== 1) return;
+              watch.disconnect();
+              rows[0].querySelector(".remote-allow").dispatchEvent(new MouseEvent("click", {bubbles: true, detail: 1}));
+              window.clicked = 1; }).observe(feed, {childList: true}); }""")
+        for _ in range(3):
+            pass_time()
+            first[0].join(5)
+        self.assertEqual(first[1][0]["behavior"], "allow")
+        chat.wait_for_function("() => window.clicked === 1")
+        chat.wait_for_timeout(900)
+        expect(ask.locator(".remote-ask-sent")).to_have_count(0)
+        self.assertTrue(second[0].is_alive())
+        allow.click()
+        self.assertEqual(answered(*second)["behavior"], "allow")
 
         # Whom a message is for: chosen by @ in the text, on the session itself, or by the button; nobody is a note.
         field = chat.locator("#composer-input")
@@ -1010,6 +1119,11 @@ class DevicesJourney(unittest.TestCase):
         self.shot(chat, "s07-sent")
         chat.set_viewport_size({"width": 560, "height": 760})
         self.shot(chat, "s08-narrow")
+        peer = next(d["id"] for d in self.status(self.a)["devices"] if not d["local"])
+        for target in (peer, "remote:" + gid):   # narrow from the start, whatever was there before
+            self.assertTrue(chat.evaluate("t => DotBridgeV2.prepare(t)", {"device": target}))
+        expect(chat.locator("#remote-to")).to_be_visible()
+        expect(chat.locator("#remote-sidebar")).to_be_hidden()
         self.assertEqual(self.errors, [])
 
     def test_my_devices(self):
