@@ -493,6 +493,7 @@ class WinDockTests(unittest.TestCase):
             self.assertEqual(self.dock.sample()[2], False)
         user.monitors[55] = 8                                    # full screen on another display
         self.assertEqual(self.dock.sample()[2], True)
+        self.assertTrue(self.dock._full_screen(any_display=True))  # still suppress a new-mail popup
 
     def test_a_tab_that_cannot_be_made_is_said(self):
         with unittest.mock.patch.object(self.dock, "_make"):          # its thread could not make the window
@@ -536,7 +537,8 @@ class WinDockTests(unittest.TestCase):
         self.module.show_quietly(77, user)
         user.topmost.add(78)
         self.module.show_quietly(78, user)
-        self.assertEqual(user.calls, [("show", 77, 4), ("pos", 77, 0, 0, 0, 0, 0, 0x13),
+        self.assertEqual(user.calls, [("show", 77, 4), ("pos", 77, -1, 0, 0, 0, 0, 0x13),
+                                      ("pos", 77, -2, 0, 0, 0, 0, 0x13),
                                       ("show", 78, 4), ("pos", 78, -1, 0, 0, 0, 0, 0x13)])
 
 

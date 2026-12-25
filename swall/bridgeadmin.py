@@ -9,7 +9,7 @@ import subprocess
 import time
 
 from . import groupadmin as admin, groupinfo, i18n, locations, repoinfo, send
-from .bridgeroot import DEFAULT_ROOT, bridge_root, group_roots, paths, tree_alarms
+from .bridgeroot import DEFAULT_ROOT, bridge_root, group_roots, paths, subgroup_name, tree_alarms
 from .bridgetemplate import render_template
 from .gitio import Git, checked_sha
 from .groups import delivery_guard, group_github, group_key, group_label, normalize, require_writable
@@ -57,6 +57,8 @@ def _check_history(git, start, base, path, *, creating=False, changed="远端成
     if not git.is_ancestor(start, base):
         raise ValueError("远端历史已回退或替换，请重新预览")
     if git.text("rev-list", "--full-history", "-1", f"{start}..{base}", "--", path):
+        if creating and subgroup_name(path):
+            raise ValueError("远端的小群文件夹已变更，请返回编辑并重新预览。若小群已存在，请在侧边栏的“添加”里选择该小群加入。")
         if creating:
             raise ValueError("远端已有桥变更，请改用 add-group 加入")
         raise ValueError(changed)
@@ -213,6 +215,8 @@ def create_subgroup(path, store, link, group, *, platform=None, branch=None, wor
     if clone_dir is None:
         clone_dir = saved.get("clone_dir")
     dest, reuse = admin.clone_destination(store, key, clone_dir, github=github)
+    if reuse:
+        raise admin.subgroup_clone_error()
     if workdir is None:
         workdir = saved.get("workdir")
     folder = admin.check_folders(store, config["repos"], dict(entry, me=me), dest, workdir)
@@ -220,7 +224,7 @@ def create_subgroup(path, store, link, group, *, platform=None, branch=None, wor
         install = locations.root_of_config(path)
         admin._link_hooks(install, folder, me, key, admin.hooks.wanted_in(install, config, store.data, folder), None,
                           preview=True)
-    with admin.clone_stage(store, key, dest, not saved or reuse) as tmp:
+    with admin.clone_stage(store, key, dest, not saved) as tmp:
         git = admin._clone_group(tmp, github, branch, root)
         _check_origin(git, github)
         start = saved.get("base", git.pin(branch))

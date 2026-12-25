@@ -1,4 +1,5 @@
 """本机 AI 后端选择、启动参数与只读分析协议。"""
+from collections import Counter
 import json
 import os
 from pathlib import Path
@@ -288,10 +289,13 @@ def analysis_options(config, data, *, status=None, apps=None):
                                 detail=(why if available or desktop_only else _why_not(cli)) or cli["version"]))
     if apibackends.is_entry_id(backend) and not any(row["id"] == backend for row in providers):
         providers = [*providers, apibackends.status(config, backend)]
+    labels = Counter(entry_label(row["id"], row["label"], lang) for row in providers)
     for row in providers:
         if row["configured"] or row["id"] == backend:
             entry = _api_option(row)
             entry["label"] = entry_label(row["id"], row["label"], lang)
+            if labels[entry["label"]] > 1 and row.get("model"):
+                entry["label"] += " · " + row["model"]
             options.append(entry if row["configured"] else dict(entry, detail=_why_not(row) or entry["detail"]))
     options.append(option(config, "none", lang=lang))
     return dict(backend=backend, providers=providers, options=options)

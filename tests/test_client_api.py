@@ -798,7 +798,7 @@ class ClientApiTests(unittest.TestCase):
                                                     scanned_at=None, not_scanned=False, scope="repo",
                                                     awaiting_write=False, auto_handoff=False,
                                                     last_activity="2026-12-02T09:30:00", reminder_mode="dnd",
-                                                    reminder_follow=True, alarm=False, band="active", shown_name="chat",
+                                                    reminder_follow=True, auto_popup=False, alarm=False, band="active", shown_name="chat",
                                                     exposure="unknown", group_name="chat",
                                                     # The listing here has no member_info: not on the roster.
                                                     muted=False, can_mute=False, mute_reason="not_member",

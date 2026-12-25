@@ -1289,6 +1289,7 @@
     return {
       open: openModal,
       isOpen: function () { return Boolean(activeModal && activeModal.isOpen()); },
+      isBusy: function () { return Boolean(activeModal && activeModal.isBusy()); },
       footer: function () { return activeModal ? activeModal.footer : null; },
       dismiss: function () {
         if (activeModal) activeModal.close();
@@ -5642,6 +5643,7 @@
       refresh: refresh,
       sendMessage: sendMessage,
       onLanguageChange: onLanguageChange,
+      isBusy: function () { return isSending() || modalHost.isBusy(); },
       modalFooter: function () { return modalHost.footer(); },
       isModalOpen: function () { return modalHost.isOpen(); },
       closeModal: function () { return modalHost.closeIfAllowed(); },

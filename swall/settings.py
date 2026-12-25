@@ -76,6 +76,7 @@ SCHEMA = {
     "hotkey": Key(str, "Alt+Z"),
     "reminder_mode": Key(str, "normal", REMINDER_MODES.__contains__),
     "group_reminder_modes": Key(dict, {}),
+    "auto_popup": Key(dict, {}),
     "remarks": Key(dict, {}),
     "starred": Key(dict, {}),
     "last_chat_group": Key(str, None),
@@ -98,7 +99,7 @@ SCHEMA = {
     "chat_bounds": Key(list, None),
     "chat_size": Key(list, None, legacy=True),
 }
-PER_GROUP = ("remarks", "starred", "group_reminder_modes")
+PER_GROUP = ("remarks", "starred", "group_reminder_modes", "auto_popup")
 
 
 def default(key):
@@ -247,7 +248,8 @@ def update_group(data, field, group, update):
             settings = read(data)
         except FileNotFoundError:
             settings = {}
-        groups = settings.setdefault(field, {})
+        groups = value(settings, field)
+        settings[field] = groups
         item = update(groups.get(group))
         if item is None:
             groups.pop(group, None)

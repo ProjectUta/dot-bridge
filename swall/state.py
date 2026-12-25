@@ -665,7 +665,7 @@ class Store:
         waits (review_count); a write meanwhile rings it again (save)."""
         return [item for item in map(read, self.queue.glob("*.json")) if isinstance(item, dict)]
 
-    def snapshot(self, *, tray_repos=None):
+    def snapshot(self, *, tray_repos=None, previous_letters=None):
         guarded = tray_repos is not None or self.guard.exists()
         with _mutex(self.guard) if guarded else contextlib.nullcontext():
             state = self._read_state() if tray_repos is None else self._load()
@@ -676,6 +676,9 @@ class Store:
             pending = sorted((i for i in items if self.item_key(i) not in state["handled"]),
                              key=lambda i: (i["filename"], i["repo"]))
             if tray_repos is not None:
+                if previous_letters is not None:
+                    # Capture before publishing, including letters suppressed by mute or do not disturb.
+                    previous_letters.update(state.get("tray_letters") or ())
                 letters = [self.item_key(i) for i in pending]
                 known = state.get("known") or {}
                 gone = known.keys() - set(letters)   # put back, and another version came or it was read elsewhere

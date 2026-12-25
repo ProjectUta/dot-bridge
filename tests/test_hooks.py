@@ -34,6 +34,10 @@ class HookFixture(WorkdirFixture):
     def setUp(self):
         super().setUp()
         self.root = self.config.parent.resolve()
+        # The temporary workspace can be inside the source tree, alongside the fixture's installation.
+        self.enterContext(patch("swall.groupadmin.ROOT", self.root))
+        # Uninstall checks for a legacy startup shortcut under the test user's profile.
+        self.enterContext(patch.dict(os.environ, APPDATA=str(self.folder / "home/AppData/Roaming")))
 
     def status(self, folder):
         """What `git status` shows of folder, with no global or system configuration (Dot Bridge's own Git
@@ -87,7 +91,6 @@ class LegacySwitchTests(HookFixture):
         return self.client.client_link_workdir(KEY, group["legacy_hook_folder"], True, on, None, True)
 
     def test_legacy_clone_rebind_takes_back_hooks_and_delivery(self):
-        self.enterContext(patch("swall.groupadmin.ROOT", self.folder / "installation"))
         self.assertTrue(self.switch(True)["session_hooks"])
         other = self.clone("second")
         with patch("swall.handoff.withdraw_folder") as withdraw:
@@ -1500,6 +1503,9 @@ class InstalledVersionTests(unittest.TestCase):
         self.groups = []
         self.globals = {name: base / "home" / name for name in hooks.GLOBAL_NAMES}
         (base / "home").mkdir()
+        # Global instructions must stay untracked even when TEMP is inside a Git checkout.
+        Git(base / "home", create_hooks=False).run("init", "-q")
+        (base / "home/.gitignore").write_text("*\n", "ascii")
         self.enterContext(patch.object(hooks, "targets", return_value=self.globals))
 
     def link(self, name, *, legacy=False):

@@ -1,5 +1,6 @@
 ﻿"""群管理的离线端到端测试。仅在测试替身中将 HTTPS 克隆映射到本地裸仓库。"""
 from contextlib import redirect_stdout
+from functools import partial
 from io import StringIO
 import json
 import os
@@ -11,7 +12,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import main
-from swall import changes, groupadmin as admin, history, hooks, send
+from swall import changes, groupadmin as admin, history, hooks, send, workdirs
 from swall.gitio import Git
 from swall.scan import ack, scan
 from swall.state import LockBusy, Store, pending_keys, read_json, write_json
@@ -31,6 +32,9 @@ class CloneLocationTests(unittest.TestCase):
         self.root = Path(tmp.name).resolve()
         self.store = Store(self.root / "install/data")
         self.config = self.store.data.parent / "config.json"
+        # TEMP may be inside the source tree. Use the fixture installation for both folder checks.
+        self.enterContext(patch.object(admin, "ROOT", self.config.parent))
+        self.enterContext(patch.object(workdirs, "candidates", partial(workdirs.candidates, root=self.config.parent)))
         write_json(self.config, dict(repos=[]))
         lookup = patch.object(admin, "_lookup", return_value=(
             KEY, {"permissions": {"push": True}}, "gh", Mock(return_value="alice")))
@@ -144,6 +148,13 @@ class CloneLocationTests(unittest.TestCase):
                 self.add(clone_dir=dest)
             self.clone.assert_not_called()
             git.return_value.run.return_value.stdout = b"https://github.com/Acme/chat.git"
+            with patch.object(admin, "check_origin"):
+                for dry_run in (True, False):
+                    with self.assertRaises(ValueError) as refused:
+                        self.add(clone_dir=dest, group="docs", dry_run=dry_run)
+                    self.assertEqual(refused.exception.ui_code, "subgroup_own_clone")
+                git.return_value.fetch.assert_not_called()
+                self.clone.assert_not_called()
             with patch.object(admin, "check_origin") as check:
                 self.add(clone_dir=dest)
             self.assertEqual(check.call_count, 2)
@@ -204,6 +215,9 @@ class GroupAdminFixture(RepositoryFixture):
         self.settings = self.work.repo / ".claude/settings.local.json"
         self.store = Store(self.folder / "install/data")
         self.config = self.store.data.parent / "config.json"
+        # TEMP may be inside the source tree. Use the fixture installation for both folder checks.
+        self.enterContext(patch.object(admin, "ROOT", self.config.parent))
+        self.enterContext(patch.object(workdirs, "candidates", partial(workdirs.candidates, root=self.config.parent)))
         write_json(self.config, dict(repos=[], gh_path=sys.executable, claude_path=sys.executable,
                                      max_letter_bytes=65536, max_analyses_per_scan=5,
                                      analysis_timeout_sec=3, custom={"keep": True}))
@@ -794,6 +808,9 @@ class GroupAdminTests(GroupAdminFixture):
         # tick, not these settings'.
         global_file = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "CLAUDE.md"
         global_file.parent.mkdir()
+        # Keep the test profile separate from a checkout containing TEMP.
+        Git(global_file.parent, create_hooks=False).run("init", "-q")
+        (global_file.parent / ".gitignore").write_text("*\n", "ascii")
         global_file.write_bytes(b"# mine\r\nkeep me")
         write_json(self.store.data / "settings.json", dict(ai_backend="claude", ai_config_backend=None,
                                                            project_instructions=False, global_instructions=False))

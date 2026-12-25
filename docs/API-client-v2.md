@@ -157,6 +157,8 @@
 
 在 `none` 模式下，`get_state` 的信件、`drawer_data` 的待审信、`client_letters` 和 `chat_data` 中对应的待审信都提供 `analysis_state: "none"`、本地化的 `analysis_notice` 和布尔值 `handoff_ready`。展示通知和原文，按 `handoff_ready` 启用转交。保留本地检查和告警，不显示 AI 结果或等待提示。切回分析后，后续扫描按预算继续处理待审信。
 
+待审信的分析已失败且没有分析报告时，`chat_data` 的对应消息带 `analysis_failed: true`，聊天卡片提示直接查看原文。仍在等待分析时不显示失败提示。
+
 ### `client_setup_status()`
 
 仅当 Python、Git、gh 均可用、GitHub 已登录、未发现明文回退，且 Git 提交身份完整时，`ready` 为真。AI 可跳过。Git 需要 2.32 以上。gh 不看版本号，要求 `gh auth` 的 status、login、logout 支持 Dot Bridge 用到的选项。私有包按上游发布日期计算 `age_days`，满 90 天时 `update_recommended=true`，显示“建议更新 Dot Bridge”。外部程序的发布日期、无法快速确认的 CLI 版本和登录状态可能为 null。
@@ -433,9 +435,9 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 预检接受本人尚未列入名单的群，返回 `awaiting_write`，不发送加入请求。
 
-克隆目录 `clone_dir` 与工作目录 `workdir` 独立，不能重叠。前者留空使用安装数据目录内的默认克隆。也可传绝对路径，选择新目录、空目录或同一 GitHub 仓库的克隆根目录。预检返回目标 `path` 和是否复用已有克隆的 `reuse`，不创建目标目录。复用时核对拉取和推送地址，只更新 Git 引用，不检出文件。退出群组保留自选目录。命令行 `add-group` 和 `create-bridge` 均接受 `--clone-dir`。
+克隆目录 `clone_dir` 与工作目录 `workdir` 独立，不能重叠。前者留空使用安装数据目录内的默认克隆。也可传绝对路径，选择新目录、空目录或（仅默认群）同一 GitHub 仓库的克隆根目录。预检返回目标 `path` 和是否复用已有克隆的 `reuse`，不创建目标目录。复用时核对拉取和推送地址，只更新 Git 引用，不检出文件。退出群组保留自选目录。命令行 `add-group` 和 `create-bridge` 均接受 `--clone-dir`。
 
-页面依据 `code` 判断结果。预检可加入、只读、已添加分别为 `ready`、`readonly`、`already_added`。`group` 是同一仓库里另一个群的文件夹名（`.bridge/groups/<group>/`），结果另带 `group`，键为 `owner/name/<group>`，分支默认用本机默认群的分支；仓库里没有这个群时返回 `no_group`。不带 `group` 而仓库里除了默认群还有别的群时，预检不加入任何群，返回 `code: "groups"`、`status: "多个群"`、`key`（仓库）、`branch`、`exposure`、`can_create`（有默认群且有推送权限，可以在这个仓库里新建群）和 `groups`：默认群在前，每项为 `{group, key, label, status, reason, info}`，`group` 为 null 表示默认群，`status` 是对这个群预检的结果（“将加入”“只读加入”或“已添加”），`info` 是远端 `GROUP.md` 的`{name, purpose, project}`（还没人审过，页面只当文字画、标“未审”），没有或不合规时为 null。页面列出这些群，每行用自己的按钮调 `client_add_group(..., group=…)` 分别加入（带上预检时的分支和克隆目录；一个克隆目录只能给一个群用，第二个群加入时会被拒），那一行原地变成已加入。只有默认群的仓库，结果和以前一样。加入和建桥的目录错误包括 `clone_invalid`、`clone_exists`（默认目标已存在）、`workdir_overlap`，未分类失败为 `join_failed`。保留原有状态和错误说明。
+页面依据 `code` 判断结果。预检可加入、只读、已添加分别为 `ready`、`readonly`、`already_added`。`group` 是同一仓库里另一个群的文件夹名（`.bridge/groups/<group>/`），结果另带 `group`，键为 `owner/name/<group>`，分支默认用本机默认群的分支；仓库里没有这个群时返回 `no_group`。不带 `group` 而仓库里除了默认群还有别的群时，预检不加入任何群，返回 `code: "groups"`、`status: "多个群"`、`key`（仓库）、`branch`、`exposure`、`can_create`（有默认群且有推送权限，可以在这个仓库里新建群）和 `groups`：默认群在前，每项为 `{group, key, label, status, reason, info}`，`group` 为 null 表示默认群，`status` 是对这个群预检的结果（“将加入”“只读加入”或“已添加”），`info` 是远端 `GROUP.md` 的`{name, purpose, project}`（还没人审过，页面只当文字画、标“未审”），没有或不合规时为 null。页面列出这些群，每行用自己的按钮调 `client_add_group(..., group=…)` 分别加入（带上预检时的分支，小群不传已有工作树；一个克隆目录只能给一个群用，第二个群加入时会被拒），那一行原地变成已加入。只有默认群的仓库，结果和以前一样。加入和建桥的目录错误包括 `clone_invalid`、`clone_exists`（默认目标已存在）、`workdir_overlap`，未分类失败为 `join_failed`。保留原有状态和错误说明。
 
 预检不替用户选工作目录：结果不带 `workdir`，带了也是 null。状态不是“已添加”时（含下面的 `no_bridge`），结果另带 `workdir_candidates`：在本机找到的该仓库的克隆，最多 5 个，按找到的先后排列，每项为 `{"path": 绝对路径, "source": 来源}`。`source` 是 `default`（默认工作文件夹本身、它下一层的文件夹和它的 `owner/name` 子目录）、`claude`（用户主目录下 `.claude.json` 里 `projects` 的键名，即 Claude Code 打开过的文件夹；只取键名，文件的其他内容不读、不存、不记日志；开的是克隆里面的文件夹时往上找到克隆的根，列的是根）或 `sibling`（别的群工作目录的同级文件夹）。只看这三处，不往更深找。认定方法：直接读文件夹里 `.git`（目录，或写着 `gitdir:` 的文件；链接工作树按 `commondir` 找共用目录）所指的 Git 配置文件，取 `[remote "origin"]` 的 `url`（不跟 `include`），像加群时解析链接那样得出 `owner/name`，与群的键比较（不分大小写）。找的时候不起 Git 进程，也不联网：跳过链接和连接点（默认工作文件夹本身除外；云盘的文件夹不算链接，照常看）；读之前先看属性，内容不在本机、一读就要从云端取回的文件夹和文件（Windows 的脱机、打开时取回、读取时取回属性，macOS 的 dataless）跳过；Windows 上共享文件夹和网络驱动器里 Claude Code 打开过的文件夹不看；macOS 上桌面、文稿、下载、资源库等受系统保护的文件夹和其他卷，只在默认工作文件夹或某个群的工作目录也在里面时才看，Claude Code 打开过的文件夹路径上有链接时不看。关联时一定被拒的不列：用户主目录、磁盘根目录、与 Dot Bridge 的安装目录（其中的 `work` 文件夹除外）或数据目录重叠的、与这次加入要用的克隆目录 `path` 重叠的、与别的群的目录重叠的。检查的条目（目录项、项目名、文件夹；项目名与它的文件夹只记一次，从最后一个往前看）约 4000 个、耗时约 1 秒封顶，到了就只列已找到的。页面把它们列在工作目录栏下，点“用这个”只把路径填进栏，不加群。确认时将用户最终选择传给 `client_add_group`，传 null 表示不关联。根据 GitHub 返回的仓库键、推送权限、桥版本和成员名单做只读预检。成功时 `status` 为“将加入”“只读加入”或“已添加”，另带 `github`（仓库的 `owner/name`）、`branch`、`me`（本人在名单里的写法）、`scope` 和 `can_request`（没有推送权限、可以请求写权限时为 true）；“已添加”时没有 `path`、`branch`、`me`、`scope`。只读时 `reason` 说明原因。缺少 `.bridge/PROTOCOL.md` 时返回下例，`code` 与 `status` 都是 `no_bridge`，仅当 `can_create == true` 时显示建桥入口。
 
@@ -696,6 +698,7 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
         "scope": "bridge",
         "reminder_mode": "focus",
         "reminder_follow": false,
+        "auto_popup": false,
         "me": "Me",
         "exposure": "private",
         "muted": false,
@@ -773,7 +776,7 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 不占用写锁。省略 `focus` 或传 null 时打开群聊。传文件名时定位该群已扫描的信件。待审信件同时成为当前审核项，格式错误或链接的原文可从 `get_state().letter.body` 读取。告警使用字符串 `"warning:<sha>"`，前缀后的值必须是该群当前已检查且仍待确认的 40 位小写十六进制提交号。参数无效、提交过期或告警已确认时返回 `{"ok":false,"error":"..."}` 并保留原卡片目标。
 
-扫描自动打开群聊卡片也使用此格式。抽屉保留当前开关状态，扫描冷启动时仅显示目标卡片。同一次扫描同时发现新信和新告警时沿用新信定位。只有告警新增时，即使有旧信待审，也定位新告警。确认上一条告警会重新开始提醒计时，已提示过的旧信保持原有身份。窗口收到请求时会再次检查目标。
+扫描触发的安全提醒沿用原有路径。新信自动弹出由 [client_set_auto_popup](#client_set_auto_popupgroup-on) 控制，窗口收到请求时会再次核对目标。
 
 ```json
 {
@@ -1072,7 +1075,7 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 ### `client_chat_minimize()`
 
-不占用 UI 写锁。群聊卡片头部的最小化键（在关闭键左边，样式同侧边栏顶栏的这两个键）：只把群聊卡片窗口最小化，侧边栏不动，卡片仍算开着（`chat_open` 不变）。Windows 在窗口线程把 WindowState 设为最小化，任务栏按钮保留；macOS 在主线程把窗口收进程序坞。请求排进卡片的动效队列，在已排的显示或收起之后执行。卡片不可见、正在开合时不做事，返回 `minimizing: false`；排队期间开始开合的同样不做事。其他平台返回 `minimizing: false`。最小化的卡片从任务栏或程序坞点回来；在侧边栏点群组、待审项或「我的设备」里的设备、扫描定位新信这些打开卡片的操作也会把它还原到原处并显示。托盘左键或全局快捷键收起侧边栏时，最小化的卡片同样收回；托盘再打开时卡片照常显示在原处，全局快捷键只打开侧边栏。最小化期间不记录卡片的位置。
+不占用 UI 写锁。群聊卡片头部的最小化键（在关闭键左边，样式同侧边栏顶栏的这两个键）：只把群聊卡片窗口最小化，侧边栏不动，卡片仍算开着（`chat_open` 不变），但[新信自动弹出](#client_set_auto_popupgroup-on)按不可见处理。Windows 在窗口线程把 WindowState 设为最小化，任务栏按钮保留；macOS 在主线程把窗口收进程序坞。请求排进卡片的动效队列，在已排的显示或收起之后执行。卡片不可见、正在开合时不做事，返回 `minimizing: false`；排队期间开始开合的同样不做事。其他平台返回 `minimizing: false`。最小化的卡片从任务栏或程序坞点回来；在侧边栏点群组、待审项或「我的设备」里的设备、点击新信气泡这些手动打开卡片的操作也会把它还原到原处并显示。托盘左键或全局快捷键收起侧边栏时，最小化的卡片同样收回；托盘再打开时卡片照常显示在原处，全局快捷键只打开侧边栏。最小化期间不记录卡片的位置。
 
 ```json
 {
@@ -1133,6 +1136,7 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
       "scope": "bridge",
       "reminder_mode": "normal",
       "reminder_follow": true,
+      "auto_popup": false,
       "exposure": "private",
       "muted": false,
       "can_mute": false,
@@ -1842,6 +1846,21 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 }
 ```
 
+### `client_set_auto_popup(group, on)`
+
+写锁。前端方法 `setAutoPopup(group, on)`。按完整群键保存到本机 `settings.json` 的 `auto_popup`，`on` 只接受布尔值。默认关闭。`drawer_data` 和 `client_groups` 的每个群都返回 `auto_popup`。群「⋯」菜单在「提醒模式」标题上方显示独立开关，保存失败时还原并提示。
+
+每次扫描只考虑新到且允许提醒的普通信，按信件文件名的时间取已开启群中最新的一封，最多弹一次，重启不补弹。带告警的群及格式错误的信不触发自动弹出。全局或单群免打扰、静音、前台全屏时不弹。聊天窗口关闭、最小化或隐藏时，在前面显示来信所在群，键盘焦点保持不变，侧边栏不动。切群前按群保存草稿。正在信件内填写回复，或发送、转交等操作已提交但尚未完成时，只恢复显示并刷新，不切群。窗口已显示时刷新并前移，不切群、不抢焦点，不重播开窗动画。Windows 用 `SW_SHOWNOACTIVATE` 还原窗口，前移时用 `SWP_NOACTIVATE` 临时置顶，原本未置顶的窗口随即取消置顶。macOS 用 `order_front`，收进程序坞或无法保证不激活时仅刷新。
+
+Windows 新信气泡独立于开关，显示最新来信群的单行群名（小群带仓库群名）（最多 40 字符），多群时附加群总数。气泡不含信件标题和正文。点击时打开对应群，即使正在看别的群。
+
+```json
+{
+  "args": ["example-org/team-chat", true],
+  "result": {"ok": true, "group": "example-org/team-chat", "auto_popup": true}
+}
+```
+
 ### `set_reminder_mode(mode, group=null)`
 
 写锁。省略群或传 null 时设置全局模式，取 focus（集中）、normal（日常）或 dnd（免打扰），返回如 `{"ok":true,"reminder_mode":"normal"}`。指定群时，同样的三档值写入本机 settings.json 的 `group_reminder_modes`，按群键保存。传 `"follow"` 删除该群覆盖，返回当时生效的全局模式及 `follow: true`。扫描逐条按信件或告警所属群判断是否自动打开窗口，免打扰群照常扫描并保留待审项。
@@ -2201,6 +2220,7 @@ main.py send-status ID [--json]
 | `sha_mismatch` | 同上 | 安装包的 SHA-256 与更新清单不符 |
 | `launch_failed` | 同上 | 安装程序没有启动 |
 | `busy` | 同上 | 另一次安装正在进行。更新本身没有问题，稍后再试 |
+| `subgroup_own_clone` | 小群的加入、新建（含预检和确认） | 不能复用已有工作树，请使用独立的稀疏克隆。已有配置和关联工作目录不受影响 |
 | `workdir_invalid` | `client_link_workdir`，以及选了工作目录的 `client_add_group`、`client_create_bridge_*`、`client_create_subgroup_*` | 文件夹不存在、不在任何 Git 工作树里（只对默认群），或是用户主目录、磁盘根目录。`client_set_preferences` 的 `default_workdir` 与 `client_set_device_handoff_folder` 不收某个文件夹时也用它，规则见各自一节 |
 | `workdir_mismatch` | 同上 | 默认群：文件夹的 `origin` 不是这个群的仓库，或不是一个仓库的地址（例如多一段路径）；地址末尾的一个斜杠或 `.git` 不算不同，`https://github.com/`、`git@github.com:`、`ssh://git@github.com/` 三种写法与主机名的大小写也不算 |
 | `workdir_overlap` | 同上 | 文件夹与 Dot Bridge 的安装目录、数据目录或别的群的目录重叠（同一仓库的几个群关联同一个文件夹除外） |

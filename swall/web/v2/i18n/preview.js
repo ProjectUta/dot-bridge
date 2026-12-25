@@ -133,7 +133,8 @@ DotBridgeI18n.add("preview", {
     "update_analysis_unavailable": "暂时无法分析",
     "update_sha_mismatch": "安装包的 SHA-256 不符",
     "update_confirm_required": "需要确认后才能更新",
-    "update_preview_changed": "更新不可用或预览已变化"
+    "update_preview_changed": "更新不可用或预览已变化",
+    "subgroup_own_clone": "小群只能使用 Dot Bridge 管理的专用克隆目录，不能复用工作树"
   },
   "en": {
     "setup_git_missing": "No usable git found (2.32 or later required).",
@@ -269,7 +270,8 @@ DotBridgeI18n.add("preview", {
     "update_analysis_unavailable": "Analysis unavailable",
     "update_sha_mismatch": "Asset SHA-256 mismatch",
     "update_confirm_required": "Confirmation required",
-    "update_preview_changed": "Update unavailable or preview changed"
+    "update_preview_changed": "Update unavailable or preview changed",
+    "subgroup_own_clone": "Subgroups must use Dot Bridge's own managed clone folder and cannot reuse a working tree"
   },
   "ja": {
     "setup_git_missing": "git が見つかりません（2.32 以降が必要です）。",
@@ -405,6 +407,7 @@ DotBridgeI18n.add("preview", {
     "update_analysis_unavailable": "分析を利用できません",
     "update_sha_mismatch": "インストーラーの SHA-256 が一致しません",
     "update_confirm_required": "更新には確認が必要です",
-    "update_preview_changed": "更新を利用できないか、プレビューが変わりました"
+    "update_preview_changed": "更新を利用できないか、プレビューが変わりました",
+    "subgroup_own_clone": "サブグループには Dot Bridge が管理する専用クローンを使用する必要があり、作業ツリーは再利用できません"
   }
 });

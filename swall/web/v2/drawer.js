@@ -2959,6 +2959,88 @@
     return btn;
   }
 
+  function createMenuSwitchItem(opts) {
+    var btn = document.createElement("button");
+    btn.className = "group-menu-item group-menu-toggle";
+    btn.type = "button";
+    btn.setAttribute("role", "menuitemcheckbox");
+    btn.setAttribute("aria-checked", opts.checked ? "true" : "false");
+    btn.setAttribute("aria-busy", opts.busy ? "true" : "false");
+    if (opts.title) {
+      btn.title = opts.title;
+    }
+    if (opts.dataAttr) {
+      btn.setAttribute(opts.dataAttr, "1");
+    }
+
+    var textSpan = document.createElement("span");
+    textSpan.className = "group-menu-text";
+    textSpan.textContent = opts.label;
+    btn.appendChild(textSpan);
+
+    var sw = document.createElement("span");
+    sw.className = "switch-btn group-menu-switch" + (opts.checked ? " is-on" : "");
+    sw.setAttribute("aria-hidden", "true");
+    var knob = document.createElement("span");
+    knob.className = "switch-knob";
+    sw.appendChild(knob);
+    btn.appendChild(sw);
+
+    btn.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      opts.onClick();
+    });
+    return btn;
+  }
+
+  var autoPopupSaving = {};
+
+  function syncGroupAutoPopupControl(gid, on, busy) {
+    if (!groupContextMenuEl || state.menuGroup !== gid) return;
+    var btn = groupContextMenuEl.querySelector("[data-group-auto-popup]");
+    if (!btn) return;
+    btn.setAttribute("aria-checked", on ? "true" : "false");
+    btn.setAttribute("aria-busy", busy ? "true" : "false");
+    var sw = btn.querySelector(".switch-btn");
+    if (sw) sw.classList.toggle("is-on", Boolean(on));
+  }
+
+  function applyGroupAutoPopupValue(groupObj, gid, value) {
+    if (groupObj) groupObj.auto_popup = value;
+    var live = findGroupByKey(gid);
+    if (live) live.auto_popup = value;
+  }
+
+  function toggleGroupAutoPopup(groupObj) {
+    if (!groupObj || !groupObj.group) return;
+    var gid = groupObj.group;
+    if (autoPopupSaving[gid]) return;
+    var current = findGroupByKey(gid) || groupObj;
+    var prev = current.auto_popup === true;
+    var next = !prev;
+    autoPopupSaving[gid] = { pending: next };
+    applyGroupAutoPopupValue(groupObj, gid, next);
+    syncGroupAutoPopupControl(gid, next, true);
+    Promise.resolve().then(function () {
+      return window.DotBridgeData.setAutoPopup(gid, next);
+    }).catch(function (err) {
+      return { ok: false, error: (err && err.message) ? String(err.message) : "" };
+    }).then(function (res) {
+      delete autoPopupSaving[gid];
+      if (!res || res.ok === false) {
+        applyGroupAutoPopupValue(groupObj, gid, prev);
+        syncGroupAutoPopupControl(gid, prev, false);
+        showToast((res && typeof res.error === "string" && res.error.trim()) || T("shell.auto_popup_failed"));
+        return;
+      }
+      var finalOn = typeof res.auto_popup === "boolean" ? res.auto_popup : next;
+      applyGroupAutoPopupValue(groupObj, gid, finalOn);
+      syncGroupAutoPopupControl(gid, finalOn, false);
+      state.lastRenderSig = "";
+      refresh();
+    });
+  }
+
   function selectGroupReminderMode(groupObj, mode) {
     var gid = groupObj.group;
     var label = groupObj.label || gid;
@@ -3035,6 +3117,21 @@
       onClick: function () {
         closeGroupMenu();
         openSubgroupSheet(subgroupRepo);
+      }
+    }));
+
+    addMenuDivider(groupContextMenuEl);
+
+    var autoPopupPending = autoPopupSaving[groupObj.group];
+    var autoPopupOn = autoPopupPending ? autoPopupPending.pending : (groupObj.auto_popup === true);
+    groupContextMenuEl.appendChild(createMenuSwitchItem({
+      label: T("shell.menu_auto_popup"),
+      title: T("shell.menu_auto_popup_tip"),
+      checked: autoPopupOn,
+      busy: Boolean(autoPopupPending),
+      dataAttr: "data-group-auto-popup",
+      onClick: function () {
+        toggleGroupAutoPopup(groupObj);
       }
     }));
 
@@ -4024,6 +4121,7 @@
         scope: g.scope || "",
         reminder_mode: g.reminder_mode || "",
         reminder_follow: g.reminder_follow !== false,
+        auto_popup: g.auto_popup === true,
         readonly: Boolean(g.readonly),
         readonly_reason: g.readonly_reason || "",
         awaiting_write: Boolean(g.awaiting_write),
@@ -5100,14 +5198,17 @@
       if (!apiLoading) aiButton(status, T("common.retry"), fetchApiList);
       return;
     }
+    var selected = chosenBackend(state.settings);
     apiData.api.forEach(function (entry) {
-      var row = aiListRow(list, entry.label, entry.model + " · " + DF(entry.configured ? "ai_key_saved" : "ai_unavailable"));
+      var name = entry.id === selected ? entry.label + " · " + DF("ai_current") : entry.label;
+      var row = aiListRow(list, name, entry.model + " · " + DF(entry.configured ? "ai_key_saved" : "ai_unavailable"));
       aiButton(row, DF("ai_edit"), function () { openApiEditor(entry); }).disabled = apiDeleting;
       aiButton(row, DF("ai_delete_btn"), function () { confirmApiDelete(row, entry); }, true).disabled = apiDeleting;
     });
     apiData.tools.forEach(function (tool) {
       if (!tool.installed) return;
       var name = DF(tool.kind === "app" ? "ai_tool_app" : "ai_tool_cli", { name: tool.label });
+      if (tool.kind === "cli" && tool.id === selected) name += " · " + DF("ai_current");
       var detail = DF("ai_installed");
       if (typeof tool.logged_in === "boolean") {
         detail += " · " + DF(tool.logged_in ? "ai_signed_in" : "ai_signed_out");
@@ -6108,9 +6209,9 @@
       sayText(button, "groupadmin.groups_joining_btn");
       setBoxMessage(addJoinErrorEl, "");
       renderAddGroupSheet();
-      // The branch and the clone folder the repository was checked with, as the join below a single group takes them.
-      window.DotBridgeData.addGroup(flow.link, null, true, res.branch, row.status, cloneEl.value.trim() || null,
-        row.group).then(function (done) {
+      // Subgroups always use Dot Bridge's own sparse clone, never a user worktree.
+      window.DotBridgeData.addGroup(flow.link, null, true, res.branch, row.status,
+        row.group ? null : (cloneEl.value.trim() || null), row.group).then(function (done) {
         flow.busy = false;
         buttons.forEach(function (b) { b.disabled = false; });
         if (!done || done.ok === false || done.code === "already_added") {
@@ -6352,8 +6453,9 @@
     sayBox(addJoinProgressEl, "groupadmin.cloning_progress");
     renderAddGroupSheet();
 
+    var isSubgroupJoin = Boolean(flow.checkResult && flow.checkResult.group);
     window.DotBridgeData.addGroup(link, workdir, true, flow.checkResult.branch, flow.checkResult.status,
-      flow.checkResult.path || cloneEl.value.trim() || null, flow.checkResult.group || null).then(function (res) {
+      isSubgroupJoin ? null : (flow.checkResult.path || cloneEl.value.trim() || null), flow.checkResult.group || null).then(function (res) {
       flow.busy = false;
       setBoxMessage(addJoinProgressEl, "");
       if (!res || res.ok === false) {
@@ -6589,7 +6691,7 @@
 
     var asked = subgroup
       ? window.DotBridgeData.createSubgroupPreview(link, subgroup, platform, branchEl.value.trim() || null,
-          bridgeWorkdirEl.value.trim() || null, cloneEl.value.trim() || null, groupInfo)
+          bridgeWorkdirEl.value.trim() || null, null, groupInfo)
       : window.DotBridgeData.createBridgePreview(link, platform, agentsLine, branchEl.value.trim() || null,
           bridgeWorkdirEl.value.trim() || null, (flow.checkResult && flow.checkResult.path) || cloneEl.value.trim() || null,
           groupInfo);
@@ -12006,6 +12108,8 @@
       openHotkeyModal(true);
     } else if (openParam === "settings") {
       openSettingsModal(true);
+      var openPage = window.DotBridgeData.getQueryParam("page");
+      if (openPage === "signin" || openPage === "general" || openPage === "about") showSettingsPage(openPage);
     } else if (openParam === "remarks") {
       openRemarksModal(true);
     } else if (openParam === "add-group" || (!groups.length && window.DotBridgeData.hasBackend())) {
@@ -13207,6 +13311,29 @@
           resetSheetBodyScroll(noticeSheetEl);
         }
       }
+    });
+  }
+
+  if (groupContextMenuEl) {
+    groupContextMenuEl.addEventListener("keydown", function (ev) {
+      if (groupContextMenuEl.classList.contains("is-hidden-el")) return;
+      var key = ev.key;
+      if (key !== "ArrowDown" && key !== "ArrowUp" && key !== "Home" && key !== "End") return;
+      var items = Array.prototype.slice.call(
+        groupContextMenuEl.querySelectorAll(".group-menu-item:not(:disabled)")
+      );
+      if (!items.length) return;
+      ev.preventDefault();
+      var idx = items.indexOf(document.activeElement);
+      var nextIdx = 0;
+      if (key === "ArrowDown") {
+        nextIdx = idx >= 0 ? (idx + 1) % items.length : 0;
+      } else if (key === "ArrowUp") {
+        nextIdx = idx >= 0 ? (idx - 1 + items.length) % items.length : items.length - 1;
+      } else if (key === "End") {
+        nextIdx = items.length - 1;
+      }
+      focusWithoutScroll(items[nextIdx]);
     });
   }
 

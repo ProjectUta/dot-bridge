@@ -1153,7 +1153,8 @@ class ReviewTests(unittest.TestCase):
                     "client_invite_preview", "client_invite_confirm",
                     "admin_groups", "announce_preview", "announce_send",
                     "client_groups", "client_letters", "client_body", "client_search_messages", "client_status", "client_theme",
-                    "set_theme", "set_tray_enabled", "client_uninstall", "set_close_action", "set_hotkey", "set_remarks", "set_reminder_mode", "set_group_label",
+                    "set_theme", "set_tray_enabled", "client_uninstall", "set_close_action", "set_hotkey", "set_remarks", "set_reminder_mode",
+                    "client_set_auto_popup", "set_group_label",
                     "client_auto_handoff", "client_set_auto_handoff",
                     "client_link_workdir", "client_unlink_workdir", "client_choose_workdir", "client_workdir_candidates",
                     "client_scan_now", "client_open_group", "client_chat_target", "client_chat_focus", "client_open_review",
@@ -5829,23 +5830,33 @@ require("./handoff_dialog.js"); require("./chat.js");
         self.assertRegex(css, r"\n\.sheet-field \{[^}]*\bdisplay: flex;")
         self.assertRegex(css, r"\n\.sheet-field\.is-hidden-el \{\s*display: none;\s*\}")
 
+    @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
     def test_v2_sent_reply_returns_the_composer_to_a_new_message(self):
-        # 底部输入框的回复发出或进了发送队列就退出回复（同回复条的 ✕），光标回到输入框；发送失败时回复和草稿都留着。
-        script = (WEB / "v2/chat.js").read_text("utf-8")
-        helper = script[script.index("function endReplyAfterSend(draft) {"):script.index("function confirmSend() {")]
-        # 只管底部输入框的回复；发送途中已换了回复对象就不动（卡片里的追加回复、普通消息都不受影响）。
-        self.assertIn('if (draft.kind !== "message" || !draft.replyTo) return;', helper)
-        self.assertIn("if (!state.replyTarget || state.replyTarget.filename !== draft.replyTo) return;", helper)
-        self.assertIn("clearReplyTarget(true);", helper)
-        self.assertIn("composerInputEl.focus();", helper)
-        send = script[script.index("function confirmSend() {"):script.index("function applyInitialOpenParam() {")]
-        failed = send[send.index("if (res && res.ok === false) {"):]
-        failed = failed[:failed.index("}")]
-        queued = send[send.index("if (res && res.queued) {"):]
-        queued = queued[:queued.index("return;")]
-        self.assertNotIn("endReplyAfterSend", failed)
-        self.assertIn("endReplyAfterSend(draft);", queued)
-        self.assertEqual(send.count("endReplyAfterSend(draft);"), 2)
+        from tests.test_ui_in_place import PageTest, CHAT
+        PageTest().node(CHAT + r"""
+for (const m of chat.messages) m.reply_default = m.reply_all_default = ["ann"];
+const page = card();
+run(async () => {
+  await page.ready;
+  const input = $("composer-input"), D = window.DotBridgeData;
+  D.composePreview = async () => ({ok: true, filename: "out.md"});
+  for (const queued of [true, false]) {
+    assert.ok($("reply-bar").classList.contains("is-hidden-el"));
+    await open(page, queued ? "Title 1.md" : "Title 3.md");
+    input.value = "reply";
+    for (const ok of [false, true]) {
+      D.composeSend = async () => ({ok, queued});
+      for (const id of ["composer-send", "send-confirm-btn"]) {
+        page.fire($(id), "click");
+        await page.settle();
+      }
+      assert.equal(input.value, ok ? "" : "reply");
+      assert.equal($("reply-bar").classList.contains("is-hidden-el"), ok);
+      if (ok) assert.ok(document.activeElement === input);
+    }
+  }
+});
+""")
 
     def test_v2_send_without_recipients_leaves_the_recipient_list_open(self):
         # 没选收件人就点发送会打开收件人列表；这一下点击不能再冒泡到“点外面就关”的监听把它关掉。

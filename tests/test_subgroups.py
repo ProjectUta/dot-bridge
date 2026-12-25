@@ -526,6 +526,24 @@ class SubgroupJourneyTests(SubgroupFixture):
         self.assertNotIn("readonly", self.entry("bob", CHAT))
         self.assertIs(self.b_store.read()["roster_retry"].get(CHAT), True)
 
+    def test_subgroups_refuse_existing_worktrees_at_check_and_write(self):
+        self.who = "alice"
+        api = Api(read_json(self.config), self.store, config_path=self.config)
+        folder = str(self.folder.resolve() / "clones" / "chat")
+        preview = api.client_create_subgroup_preview(KEY, "chat", "Linux", clone_dir=folder)
+        self.assertTrue(preview["ok"], preview)
+        with patch.object(admin, "clone_destination", return_value=(Path(folder), True)), \
+                patch.object(admin, "_clone_group", side_effect=AssertionError):
+            for lang in LANGS:
+                with patch.object(api, "_lang", return_value=lang):
+                    for result in (api.client_add_group_check(KEY, clone_dir=folder, group="chat"),
+                                   api.client_add_group(KEY, confirm=True, clone_dir=folder, group="chat"),
+                                   api.client_create_subgroup_preview(KEY, "chat", "Linux", clone_dir=folder),
+                                   api.client_create_subgroup_confirm(KEY, "chat", preview["preview_hash"])):
+                        self.assertFalse(result["ok"], result)
+                        self.assertEqual(result["code"], "subgroup_own_clone")
+                        self.assertEqual(result["error"], i18n.diagnostic(str(admin.subgroup_clone_error()), lang))
+
     def test_a_clone_folder_given_holds_one_group(self):
         self.who = "alice"
         self.make_group("chat")
@@ -662,7 +680,7 @@ class CreateSubgroupTests(SubgroupFixture):
         self.who = "alice"
         preview = bridgeadmin.create_subgroup(self.config, self.store, "acme/chat", "chat")
         self.commit({CHAT_ROOT + "/PROTOCOL.md": b"someone else's"})
-        with self.assertRaisesRegex(ValueError, "add-group"):
+        with self.assertRaisesRegex(ValueError, "重新预览"):
             bridgeadmin.create_subgroup(self.config, self.store, "acme/chat", "chat",
                                         preview_hash=preview["preview_hash"])
         self.assertFalse(admin.clone_path(self.store, CHAT).parent.exists())

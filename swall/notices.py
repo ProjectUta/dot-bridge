@@ -4,8 +4,8 @@ from string import Formatter
 import time
 import uuid
 
-from . import backends, groupinfo, i18n
-from .groups import group_key, group_label
+from . import backends, groupinfo, i18n, settings as prefs
+from .groups import full_name, group_github, group_key, group_label, shown_names
 from .parser import MUTED, Membership, muted_here, roster_table
 
 LIFETIME = 30 * 86400
@@ -74,6 +74,42 @@ def reminds(settings, state, key, kind, me=None):
     if kind == SECURITY:
         return True
     return (kind == OWN or not muted_here(state, key, me)) and not _quiet(settings, key)
+
+
+def popup_allowed(settings, state, item, me):
+    group = item["repo"]
+    return (prefs.value(settings, "auto_popup").get(group) is True
+            and backends.reminder_setting(settings)[0] != "dnd"
+            and reminds(settings, state, group, LETTER, me)
+            and not item.get("format_error") and not state["repos"].get(group, {}).get("pending_warnings"))
+
+
+def mail_group(state, repos, queued):
+    """Latest group in snapshot order. Only group metadata crosses into the balloon."""
+    if not queued:
+        return None
+    group = queued[-1]["repo"]
+    entries = {group_key(r): r for r in repos}
+    shown = shown_names({key: _label(state, r) for key, r in entries.items()})
+    repo = entries[group]
+    github = group_github(repo)
+    label = next((shown[k] for k, r in entries.items() if not r.get("subgroup")
+                  and group_github(r).lower() == github.lower()), github.partition("/")[2])
+    info = groupinfo.of(state, group) or {}
+    name = full_name(label, shown[group], repo.get("subgroup"), repo.get("label") or info.get("name"))
+    if repo.get("subgroup") and len(name) > groupinfo.NAME_MAX:
+        suffix = name[len(label):]
+        subgroup = suffix.removeprefix(" · ")
+        room = groupinfo.NAME_MAX - len(suffix)
+        if room > 0:
+            name = label[:room - 1] + "…" + suffix
+        elif len(subgroup) <= groupinfo.NAME_MAX:
+            name = subgroup
+        elif len(label) > groupinfo.NAME_MAX // 3:
+            # Even the subgroup alone overflows (e.g. a disambiguating key). Keep both names visible.
+            name = label[:groupinfo.NAME_MAX // 3] + "…" + suffix
+    clean = " ".join("".join(c if c.isprintable() else " " for c in name).split())
+    return dict(key=group, name=clean[:groupinfo.NAME_MAX], count=len({i["repo"] for i in queued}))
 
 
 def _kind(kind):

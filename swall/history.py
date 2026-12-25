@@ -520,6 +520,8 @@ def pending_index(store, items=None, *, reader=None, lang="zh", with_points=Fals
             risk = analyze.prior_risk(item, reader)
             if risk:
                 entry.update(risk, handoff_ready=False)
+            if with_points and error and not report and not item.get("analysis_pending"):
+                entry["analysis_failed"] = True
             if report and not error and not item.get("analysis_pending"):
                 entry["risk_level"] = report["risk_level"]
                 if with_points:

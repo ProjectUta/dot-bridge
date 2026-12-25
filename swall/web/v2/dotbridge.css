@@ -3183,6 +3183,16 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
   font-size: var(--df-fs-sm);
   line-height: 1.4;
 }
+.send-confirm-status summary {
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.send-confirm-status pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .send-confirm-status.is-hidden-el {
   display: none;
 }
@@ -4616,6 +4626,25 @@ html[data-theme="dark"] .group-menu-item.is-danger:hover:not(:disabled) {
   color: var(--blue);
   width: var(--df-size-14);
   text-align: center;
+}
+.group-menu-item:focus-visible {
+  outline: none;
+  box-shadow: var(--df-shadow-inset-focus);
+}
+.group-menu-toggle[aria-busy="true"] {
+  cursor: progress;
+}
+.switch-btn.group-menu-switch {
+  display: inline-block;
+  width: var(--df-size-32);
+  height: var(--df-size-18);
+}
+.switch-btn.group-menu-switch .switch-knob {
+  width: var(--df-size-14);
+  height: var(--df-size-14);
+}
+.switch-btn.group-menu-switch.is-on .switch-knob {
+  transform: translateX(var(--df-size-14));
 }
 
 /* 侧边栏内滑出面板（添加群组 / 建桥 / 邀请）：从顶栏下面开始，窗口照样能拖动、最小化和关闭 */

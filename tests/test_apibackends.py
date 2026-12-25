@@ -44,6 +44,18 @@ class ApiBackendTests(unittest.TestCase):
         self.assertNotIn(KEY, str(result))
         return result
 
+    def test_duplicate_provider_labels_distinguish_models_only_for_display(self):
+        from swall import backends
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        rows = [dict(id="api-1234567" + str(i), label=label, model=model, configured=True)
+                for i, (label, model) in enumerate([("Demo", "alpha"), ("Demo", "beta"), ("Other", "gamma")])]
+        with TemporaryDirectory() as temp:
+            result = backends.analysis_options({}, Path(temp), status=dict(api=rows, cli=[]))
+        self.assertEqual([opt["label"] for opt in result["options"] if opt["id"].startswith("api-")],
+                         ["Demo · alpha", "Demo · beta", "Other"])
+        self.assertEqual(rows[0]["label"], "Demo")
+
     def test_requests(self):
         self.config["api_backends"]["api-openai"] = dict(model="custom/model", base_url="https://example.invalid/v2")
         for name in apibackends.LABELS:

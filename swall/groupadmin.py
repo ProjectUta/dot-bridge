@@ -92,18 +92,24 @@ def _clone_error():
     return i18n.coded(ValueError("请选择新目录、空目录或此仓库的克隆根目录"), "clone_invalid")
 
 
+def subgroup_clone_error():
+    return i18n.coded(ValueError("小群需要独立的稀疏克隆，请留空克隆目录或选择新目录或空目录。已有工作树可以关联为工作目录。"),
+                      "subgroup_own_clone")
+
+
 def clone_destination(store, key, value=None, *, github, staging=None):
     """(folder, whether it is a clone to use as it is) for the clone of the group key: value, a folder the user
     chose, or Dot Bridge's own. A clone that is there already must be one of the repository github."""
+    invalid = subgroup_clone_error if key.count("/") == 2 else _clone_error
     default = clone_path(store, key)
     if value is None:
         dest = default
     else:
         if not isinstance(value, (str, Path)) or not str(value).isprintable() or not Path(value).is_absolute():
-            raise _clone_error()
+            raise invalid()
         dest = Path(value)
         if _configured(dest) != dest or (dest != default and _overlap(dest, store.data.resolve())):
-            raise _clone_error()
+            raise invalid()
     if dest == default:
         if dest.parent.exists():
             raise i18n.coded(ValueError("克隆目标已存在"), "clone_exists")
@@ -111,17 +117,19 @@ def clone_destination(store, key, value=None, *, github, staging=None):
     if not os.path.lexists(dest):
         parent = next((p for p in dest.parents if os.path.lexists(p)), None)
         if parent is None or not _plain_directory(parent):
-            raise _clone_error()
+            raise invalid()
         return dest, False
     if not _plain_directory(dest):
-        raise _clone_error()
+        raise invalid()
     if not any(item != staging for item in dest.iterdir()):
         return dest, False
+    if key.count("/") == 2:
+        raise subgroup_clone_error()
     try:
         _clone_root(dest, github)
         check_origin(Git(dest, create_hooks=False), github)
     except (OSError, RuntimeError, ValueError) as error:
-        raise _clone_error() from error
+        raise invalid() from error
     return dest, True
 
 
@@ -616,6 +624,8 @@ def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, d
                 return dict(listed, can_request=added["can_request"])
         return added
     dest, reuse = clone_destination(store, key, clone_dir, github=github)
+    if group is not None and reuse:
+        raise subgroup_clone_error()
     folder = check_folders(store, config["repos"], asked, dest, workdir)
     root = locations.root_of_config(config_path)
     # 未审文件不检出。预检只使用自动清理的临时克隆，发布时在目标卷上暂存。
@@ -969,8 +979,9 @@ def _remove_plan(store, config, entry, *, include_clone=True):
             raise ValueError("旧版全局备注无法归属到唯一群组")
         settings["remarks"] = {group_key(config["repos"][0]): remarks}
     for field in PER_GROUP:
+        entries = prefs.value(settings, field)
         for alias in aliases:
-            settings.get(field, {}).pop(alias, None)
+            entries.pop(alias, None)
     # Joined, it is no longer one to ignore; left later, it is found again (swall.discovery).
     prefs.value(settings, "discovery_ignored").pop(key.casefold(), None)
     for alias in aliases:

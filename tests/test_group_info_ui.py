@@ -108,22 +108,29 @@ run(async () => {
   await page.ready;
   await click(page, (await menu(page))[1]);
   assert.equal(byId("group-info-name").value, "观测站");
-  assert.ok(shown("group-info-renamed"));
+  assert.ok(shown("group-info-renamed") && shown("group-info-hint") && !shown("group-info-readonly"));
+  // Direct children of .field-note share a single grid cell. Stack the two notes inside that cell.
+  assert.ok(byId("group-info-renamed").parentNode === byId("group-info-hint").parentNode);
+  assert.ok(byId("group-info-renamed").parentNode.parentNode === byId("group-info-form-error").parentNode);
   // No GROUP.md yet: the repository's name, 开发.
   page = sidebar([{group: "o/side", label: "side", group_name: "side", me: "ann"}]);
   await page.ready;
   await click(page, (await menu(page))[1]);
   assert.deepEqual([byId("group-info-name").value, byId("group-info-purpose").value, byId("group-info-project").value],
                    ["side", "开发", ""]);
-  // Read-only: shown, not changed.
-  page = sidebar([{group: "o/ro", label: "RO", group_name: "RO", me: "ann", readonly: true, readonly_reason: "没有推送权限",
-                   info: INFO}]);
-  await page.ready;
-  await click(page, (await menu(page))[1]);
-  assert.ok(["group-info-name", "group-info-purpose", "group-info-project", "group-info-primary-btn"]
-    .every(id => byId(id).disabled));
-  assert.ok(shown("group-info-readonly") && !shown("group-info-hint"));
-  await click(page, "group-info-primary-btn");
+  // Read-only: shown, not changed, with or without a local name.
+  for (const renamed of [false, true]) {
+    page = sidebar([{group: "o/ro", label: renamed ? "Local" : "RO", renamed, group_name: "RO", me: "ann",
+                     readonly: true, readonly_reason: "没有推送权限", info: INFO}]);
+    await page.ready;
+    await click(page, (await menu(page))[1]);
+    assert.ok(["group-info-name", "group-info-purpose", "group-info-project", "group-info-primary-btn"]
+      .every(id => byId(id).disabled));
+    assert.ok(shown("group-info-readonly") && !shown("group-info-hint"));
+    assert.equal(shown("group-info-renamed"), renamed);
+    assert.ok(byId("group-info-renamed").parentNode === byId("group-info-readonly").parentNode);
+    await click(page, "group-info-primary-btn");
+  }
   assert.equal(calls.filter(c => c[0] === "preview").length, 0);
 });
 """)
@@ -242,13 +249,13 @@ run(async () => {
   await open("o/chat");
   assert.deepEqual(chosen(), ["闲聊"]);
   await choose("请求");
-  await open("o/old");                  // no GROUP.md reviewed: the type chosen last stays
-  assert.deepEqual(chosen(), ["请求"]);
+  await open("o/old");                  // A new group does not inherit another group's selection.
+  assert.deepEqual(chosen(), ["闲聊"]);
   await open("o/dev");
-  assert.deepEqual(chosen(), ["请求"]);
+  assert.deepEqual(chosen(), ["提问"]);
   byId("composer-input").value = "草稿";   // a draft left in another group is that group's
   await open("o/chat");
-  assert.deepEqual(chosen(), ["闲聊"]);
+  assert.deepEqual(chosen(), ["请求"]);
   byId("composer-input").value = "还没写完";
   await choose("交接");
   await open("o/dev");

@@ -482,6 +482,25 @@ run(async () => {
 });
 """)
 
+    def test_current_ai_marked_in_list(self):
+        self.node(SIDEBAR + r"""
+const entries = ["alpha", "beta"].map((model, i) =>
+  ({id: "api-1234567" + i, label: "Demo", model, configured: true}));
+settings.options = entries.map(e => ({id: e.id, label: e.label + " · " + e.model}));
+settings.backend = entries[1].id;
+const page = sidebar({client_api_list: () => ({ok: true, catalog: [], tools: [], api: entries})});
+run(async () => {
+  await page.ready;
+  page.fire($("open-settings-btn"), "click");
+  await page.settle();
+  page.fire($("settings-open-signin"), "click");
+  await page.settle();
+  assert.equal(text($("setting-ai-toggle-current")), "Demo · beta");
+  assert.deepEqual($("setting-backend").children.slice(0, 2).map(text), ["Demo · alpha", "Demo · beta"]);
+  assert.deepEqual($("setting-ai-list").children.map(el => /in use/i.test(text(el))), [false, true]);
+});
+""")
+
     def test_preview_api_editor_and_inline_delete(self):
         self.node(r"""
 const page = openPage("drawer.html", {search: "?preview=1&lang=zh&state=mixed", hash: ""});
@@ -1275,6 +1294,174 @@ run(async () => {
 
 @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
 class ChatInPlaceTests(PageTest):
+    def test_profile_preview_follows_letter_and_reopens_collapsed(self):
+        self.node(CHAT + r"""
+const page = card();
+run(async () => {
+  await page.ready;
+  window.DotBridgeData.composePreview = async () => ({ok: true, status_path: "status/me.md",
+    status_new_text: "Profile template", text: "Hello"});
+  $("composer-input").value = "Hello";
+  const body = one(".send-confirm-body");
+  for (let i = 0; i < 2; i++) {
+    page.fire($("composer-send"), "click");
+    await page.settle();
+    assert.ok(body.children.indexOf($("send-confirm-preview")) < body.children.indexOf($("send-confirm-status")));
+    const details = $("send-confirm-status").querySelector("details");
+    assert.ok(details && !details.open);
+    assert.match(text(details.querySelector("summary")), /new profile/i);
+    assert.match(text(details.querySelector("pre")), /Profile template/);
+    assert.equal(body.scrollTop, 0);
+    details.open = true;
+    body.scrollTop = 300;
+    page.fire($("send-cancel-btn"), "click");
+  }
+});
+""")
+
+    def test_type_and_mention_are_per_group_even_before_typing(self):
+        self.node(CHAT + r"""
+const page = card({client_chat_target: () => ({ok: true, group: chat.group, chat_open: true})});
+run(async () => {
+  await page.ready;
+  const go = async group => { chat.group = group; await window.DotBridgeV2.refresh(); await page.settle(); };
+  const choice = () => [all(".type-chip").findIndex(el => el.getAttribute("aria-checked") === "true"),
+    $("chip-mention").getAttribute("aria-pressed")];
+  page.fire(all(".type-chip")[1], "click");
+  page.fire($("chip-mention"), "click");
+  await go("o/g/sub");
+  page.fire(all(".type-chip")[0], "click");
+  await go("o/g");
+  assert.deepEqual(choice(), [1, "true"]);
+  await go("o/g/sub");
+  assert.deepEqual(choice(), [0, "false"]);
+});
+""")
+
+    def test_failed_outbox_draft_arriving_after_switch(self):
+        self.node(CHAT + r"""
+chat.messages = [letter("out.md", {delivery_failed: "compose", outbox_id: "failed", sender: "me"})];
+const response = defer();
+const page = card({client_chat_target: () => ({ok: true, group: chat.group, chat_open: true})});
+run(async () => {
+  await page.ready;
+  const go = async group => { chat.group = group; await window.DotBridgeV2.refresh(); await page.settle(); };
+  const D = window.DotBridgeData;
+  D.outboxDraft = () => response.promise;
+  page.fire(one(".mark-read-pill"), "click");
+  await go("o/g/sub");
+  response.resolve({ok: true, group: "o/g", to: ["bob"], letter_type: "请求", subject: "subject",
+    mention: true, reply_to: "gone.md", body: "private"});
+  await page.settle();
+  assert.equal($("composer-input").value, "");
+  await go("o/g");
+  await go("o/g/sub");
+  await go("o/g");
+  assert.equal($("composer-input").value, "private");
+  assert.ok($("reply-bar").classList.contains("is-hidden-el"));
+  let args;
+  D.composePreview = async (...a) => { args = a; return {ok: true, filename: "out.md"}; };
+  D.composeSend = async (...a) => { args = a; return {ok: false}; };
+  page.fire($("composer-send"), "click");
+  await page.settle();
+  assert.deepEqual(args, ["o/g", ["bob"], "请求", "subject", "private", true, null]);
+  page.fire($("send-confirm-btn"), "click");
+  await page.settle();
+  assert.equal(args.at(-1), "failed");
+});
+""")
+
+    def test_whole_group_draft(self):
+        self.node(CHAT + DEVICES + r"""
+chat.messages[0].reply_default = chat.messages[0].reply_all_default = ["ann"];
+const page = card({client_devices_status: () => copy(status), client_devices_messages: () => ({ok: true, messages: []}),
+  client_chat_target: () => ({ok: true, group: chat.group, chat_open: true})});
+run(async () => {
+  await page.ready;
+  await page.settle();
+  const input = $("composer-input"), mention = $("chip-mention");
+  const go = async group => { chat.group = group; await window.DotBridgeV2.refresh(); await page.settle(); };
+  const chosen = () => all("[data-recipient-id]").filter(el => el.getAttribute("aria-selected") === "true")
+    .map(el => el.getAttribute("data-recipient-id"));
+  page.fire(all(".type-chip")[1], "click");
+  await open(page, "Title 1.md");
+  page.fire(mention, "click");
+  input.value = "private";
+  assert.ok(await window.DotBridgeV2.prepare({device: ID(2)}));
+  input.value = "device";
+  await go("o/g");
+  assert.equal(input.value, "private");
+  assert.match(text($("reply-bar-text")), /1.md/);
+  await go("o/g/sub");
+  assert.equal(mention.getAttribute("aria-pressed"), "false");
+  assert.equal(input.value, "");
+  assert.deepEqual(chosen(), ["ann", "bob"]);
+  await window.DotBridgeV2.prepare({group: "o/g", filename: "2.md"});
+  await page.settle();
+  assert.match(text($("reply-bar-text")), /1.md/);
+  assert.equal(input.value, "private");
+  assert.equal(mention.getAttribute("aria-pressed"), "true");
+  assert.deepEqual(chosen(), ["ann"]);
+  await go("o/g/sub");
+  chat.messages.shift();
+  await go("o/g");
+  assert.ok($("reply-bar").classList.contains("is-hidden-el"));
+  assert.deepEqual(chosen(), ["ann"]);
+  assert.equal(all(".type-chip")[1].getAttribute("aria-checked"), "true");
+  const D = window.DotBridgeData;
+  D.composePreview = async () => ({ok: true, filename: "out.md"});
+  for (const ok of [false, true]) {
+    D.composeSend = async () => ({ok, queued: ok});
+    for (const id of ["composer-send", "send-confirm-btn"]) {
+      page.fire($(id), "click");
+      await page.settle();
+    }
+    await go("o/g/sub");
+    await go("o/g");
+    assert.equal(input.value, ok ? "" : "private");
+    assert.equal(mention.getAttribute("aria-pressed"), String(!ok));
+    assert.deepEqual(chosen(), ok ? ["ann", "bob"] : ["ann"]);
+  }
+});
+""")
+
+    def test_first_roster_defaults(self):
+        self.node(CHAT + r"""
+chat.members = [];
+const page = card();
+run(async () => {
+  await page.ready;
+  chat.members = ["me", "ann"];
+  await window.DotBridgeV2.refresh();
+  assert.equal(one("[data-recipient-id]").getAttribute("aria-selected"), "true");
+});
+""")
+
+    def test_solo_hint(self):
+        self.node(CHAT + r"""
+chat.members = ["me"];
+const page = card();
+run(async () => {
+  await page.ready;
+  $("composer-input").value = "hello";
+  page.fire($("composer-send"), "click");
+  assert.match(toast(), /only member/i);
+});
+""")
+
+    def test_analysis_failure(self):
+        self.node(CHAT + r"""
+chat.messages[1].analysis_failed = true;
+const page = card();
+run(async () => {
+  await page.ready;
+  assert.match(text($("chat-feed")), /analysis failed.*original/i);
+  delete chat.messages[1].analysis_failed;
+  await window.DotBridgeV2.refresh();
+  assert.doesNotMatch(text($("chat-feed")), /analysis failed.*original/i);
+});
+""")
+
     def test_the_title_tells_two_groups_named_alike_apart(self):
         # T13: chat_data's shown_name ("name · key" when another group has a name alike) is the card's title; the label
         # alone when there is none. The tooltip keeps "label (key)".

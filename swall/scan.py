@@ -493,12 +493,29 @@ def resident_notifications():
     return sys.platform == "win32"
 
 
+def _popup(store, settings, state, items, fresh, mes):
+    if not fresh:
+        return
+    from .notices import popup_allowed
+    try:
+        for item in reversed(items):   # Store.snapshot sorts by filename, then group
+            group = item["repo"]
+            if (group in mes and store.item_key(item) in fresh
+                    and popup_allowed(settings, state, item, mes[group])):
+                desktop.request_chat(store.data, group, automatic=store.item_key(item))
+                break
+    except Exception as error:
+        with contextlib.suppress(Exception):
+            store.log_event("auto_popup", error=type(error).__name__)
+
+
 def maybe_launch_ui(store, repos, launch, config=None):
     """config: config.json as the scan read it; None: this installation's (toolrun.configuration), as main.py health
     reads it. Judged against none, every installed copy would count as paused (backends.mode)."""
-    from .notices import LETTER, reminds
+    from .notices import LETTER, mail_group, reminds
     # The tray needs fresh letter identities even while the review window is open.
-    state, items = store.snapshot(tray_repos=[group_key(repo) for repo in repos])
+    seen = set()
+    state, items = store.snapshot(tray_repos=[group_key(repo) for repo in repos], previous_letters=seen)
     settings = prefs.load(store.data)
     mes = {group_key(repo): repo.get("me") for repo in repos}
 
@@ -518,6 +535,7 @@ def maybe_launch_ui(store, repos, launch, config=None):
         # Confirming a warning starts the reminder timing again (ack), but does not make the letters new.
         previous = set((state.get("last_ui_launch") or {}).get("attention", ())).union(
             state.get("attention_before_ack", ()))
+        group_error = None
         with store.edit() as live:
             live["last_ui_launch"] = {"time": time.time(), "attention": sorted(security | mail)}
             live.pop("attention_before_ack", None)
@@ -525,11 +543,32 @@ def maybe_launch_ui(store, repos, launch, config=None):
             live["scan_mail"] = sorted((set(live.get("scan_mail", ())) | (mail - previous)) & (mail - quiet))
             # Only short, single-line sender IDs go into the fixed balloon template.
             queued = set(live["scan_mail"])
-            senders = {(item.get("parsed") or {}).get("sender") for item in items if store.item_key(item) in queued}
+            waiting = [item for item in items if store.item_key(item) in queued]
+            senders = {(item.get("parsed") or {}).get("sender") for item in waiting}
+            live.pop("scan_group", None)
+            if waiting:
+                try:
+                    live["scan_group"] = mail_group(state, repos, waiting)
+                except Exception as error:
+                    group_error = type(error).__name__
             live["scan_senders"] = sorted(name for name in senders if isinstance(name, str)
                                           and re.fullmatch(r"[\w.@-]{1,40}", name))[:3]
+        if group_error:  # log_event takes the same lock as edit
+            with contextlib.suppress(Exception):
+                store.log_event("scan_group", error=group_error)
         _hook("note_ui", "ok")
+        _popup(store, settings, state, items, queued - previous - seen, mes)
         return
+
+    if sys.platform == "darwin":
+        # Only new security requests take precedence. An old alert in another group need not block mail.
+        errors = [item for item in items if item.get("format_error")]
+        security = pending_keys(dict(state, tray_letters=[store.item_key(i) for i in errors]))
+        previous = (state.get("last_ui_launch") or {}).get("attention", ())
+        if not security.difference(previous):
+            fresh = set(state["tray_letters"]) - seen - quiet_keys(state)
+            _popup(store, settings, state, items, fresh, mes)
+        items = errors
 
     # 托盘保留完整队列，只有允许提醒的群的信参与弹窗去重和焦点选择。Warnings and malformed letters are of the security
     # kind (notices.reminds): they remind in every group, in do not disturb too, as on Windows.

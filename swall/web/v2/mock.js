@@ -8,7 +8,7 @@
  *   silent  nothing happens
  *   closed  it closes after 4 seconds without taking it
  * With ?handoff=cli as well, one press goes to the default session.
- * ?auto= : "Hand to AI automatically" of the first group (its dialog: ?open=auto; the pause switch: ?open=settings).
+ * ?auto= : "Hand to AI automatically" of the first group (its dialog: ?open=auto; the pause switch: ?open=settings&page=signin).
  *   on            on, two people ticked; its letters: three sent by themselves (waiting, reached but busy, taken), and one
  *                 for each reason (auto_held.code) for which a letter was not
  *   off           off, one person ticked
@@ -712,6 +712,7 @@
         scope: "repo",
         reminder_mode: globalReminder,
         reminder_follow: true,
+        auto_popup: true,
         readonly: false,
         readonly_reason: null,
         error: null,
@@ -739,6 +740,7 @@
         scope: "bridge",
         reminder_mode: "focus",
         reminder_follow: false,
+        auto_popup: false,
         readonly: false,
         readonly_reason: null,
         awaiting_write: false,
@@ -759,6 +761,7 @@
         scope: "bridge",
         reminder_mode: globalReminder,
         reminder_follow: true,
+        auto_popup: false,
         readonly: true,
         readonly_reason: sampleText("mock.readonly_awaiting_write"),
         awaiting_write: true,
@@ -780,6 +783,7 @@
         scope: "bridge",
         reminder_mode: "dnd",
         reminder_follow: false,
+        auto_popup: false,
         readonly: true,
         readonly_reason: "没有推送权限",  // i18n: wire
         awaiting_write: false,
@@ -803,6 +807,7 @@
           scope: "bridge",
           reminder_mode: globalReminder,
           reminder_follow: true,
+          auto_popup: false,
           readonly: false,
           readonly_reason: null,
           awaiting_write: false,
@@ -823,6 +828,7 @@
           scope: "bridge",
           reminder_mode: globalReminder,
           reminder_follow: true,
+          auto_popup: false,
           readonly: false,
           readonly_reason: null,
           awaiting_write: false,
@@ -843,7 +849,7 @@
         group: "demo/notes-" + num, label: "notes-" + num, me: "mistfin",
         unread: 0, new: 0, pending: 0, scanned_at: 1965100000, not_scanned: false,
         last_activity: quietGroup ? "2032-02-01T09:00:00Z" : "2032-04-09T09:00:00Z",
-        scope: "bridge", reminder_mode: globalReminder, reminder_follow: true,
+        scope: "bridge", reminder_mode: globalReminder, reminder_follow: true, auto_popup: false,
         readonly: false, readonly_reason: null, awaiting_write: false, error: null,
         members: ["mistfin"], platforms: { mistfin: "Windows" },
         band: quietGroup ? "quiet" : "active"
@@ -871,8 +877,8 @@
         line: "",
         extra: []
       },
-      active_group: "moonfen/field-notes",
-      active_focus: "m1",
+      active_group: getQueryParam("group") || "moonfen/field-notes",
+      active_focus: getQueryParam("focus") !== null ? getQueryParam("focus") : (getQueryParam("group") ? null : "m1"),
       selected_queue_key: '["moonfen/field-notes","m1","3f85cdca537b8f3aeafb92c81769d607119f03e487c54ec2b9b0d0b7ae384612"]',
       me: "mistfin",
       remarks: readStorage(REMARKS_KEY, {}),
@@ -2100,6 +2106,7 @@
       var warns = (mockState.warnings || []).filter(function (w) { return w.group === g.group; });
       g.unread = msgs.filter(function (m) { return Boolean(m.unread); }).length;
       g.new = msgs.filter(function (m) { return Boolean(m.unread && m.is_new); }).length;
+      g.alarm = warns.length > 0;
       g.pending = msgs.filter(function (m) { return Boolean(m.pending); }).length + warns.length;
       if (g.reminder_follow !== false) {
         g.reminder_mode = mockState.reminder_mode;
@@ -2214,6 +2221,7 @@
         scope: g.scope || "bridge",
         reminder_mode: g.reminder_follow !== false ? mockState.reminder_mode : (g.reminder_mode || mockState.reminder_mode),
         reminder_follow: g.reminder_follow !== false,
+        auto_popup: g.auto_popup === true,
         readonly: Boolean(g.readonly),
         readonly_reason: g.readonly_reason || null,
         awaiting_write: Boolean(g.awaiting_write),
@@ -2225,7 +2233,8 @@
         mute_reason: g.readonly ? "readonly" : null,
         auto_handoff: Boolean(g.auto_handoff && g.auto_handoff.on && g.auto_handoff.from.length),
         // As drawer_data (clientapi.group_order): the preview's groups are listed in that order already.
-        band: g.band || "active",
+        band: g.band || (g.muted === true ? "muted" : "active"),
+        alarm: g.alarm,
         shown_name: g.label || g.group,
         group_name: g.group_name || g.group.split("/").pop()
       };
@@ -3386,12 +3395,11 @@
         var target = mockDeviceTarget(peer === "1" || peer === "desk" ? desk.id : peer);
         if (target) return Promise.resolve(Object.assign({ chat_open: true }, target));
       }
-      var qFocus = getQueryParam("focus");
-      var effectiveGroup = qGroup || mockState.active_group || (mockState.groups[0] && mockState.groups[0].group) || null;
+      var effectiveGroup = mockState.active_group || (mockState.groups[0] && mockState.groups[0].group) || null;
       if (effectiveGroup && !findMockGroup(effectiveGroup)) {
         effectiveGroup = (mockState.groups[0] && mockState.groups[0].group) || null;
       }
-      var rawFocus = qFocus !== null ? qFocus : mockState.active_focus;
+      var rawFocus = mockState.active_focus;
       var result = {
         group: effectiveGroup,
         label: effectiveGroup ? mockGroupLabel(effectiveGroup) : null,
@@ -3503,7 +3511,7 @@
         member_info: memberInfo,
         messages: msgs,
         warnings: groupWarnings,
-        focus: getQueryParam("focus") || mockState.active_focus || null
+        focus: mockState.active_focus || null
       });
     },
 
@@ -4160,6 +4168,19 @@
       return Promise.resolve({ ok: true, minimizing: false });
     },
 
+    setAutoPopup: function (group, on) {
+      var flag = on === true;
+      if (isPywebviewPresent()) {
+        return callApi("client_set_auto_popup", [group, flag]);
+      }
+      var groupObj = typeof group === "string" && group ? findMockGroup(group) : null;
+      if (!groupObj) {
+        return Promise.resolve({ ok: false, error: previewText(group ? "preview.group_missing" : "preview.invalid_args") });
+      }
+      groupObj.auto_popup = flag;
+      return Promise.resolve({ ok: true, group: groupObj.group, auto_popup: flag });
+    },
+
     setReminderMode: function (mode, group) {
       var hasGroup = typeof group === "string" && Boolean(group);
       var allowed = hasGroup ? VALID_REMINDER_MODES.concat(["follow"]) : VALID_REMINDER_MODES;
@@ -4343,6 +4364,9 @@
       if (!slug) {
         return Promise.resolve({ ok: false, code: "join_failed", error: previewText("preview.repo_link_invalid") });
       }
+      if (group && cloneDir && /reuse|existing|worktree/i.test(cloneDir)) {
+        return Promise.resolve({ ok: false, code: "subgroup_own_clone", error: previewText("preview.subgroup_own_clone") });
+      }
       if (group) {
         var groupKey = slug + "/" + group;
         if (findMockGroupCasefold(groupKey)) {
@@ -4423,6 +4447,9 @@
         return callApi("client_add_group", [link, cleanWorkdir, flag, branch, status, cloneDir || null]
           .concat(group ? [group] : []));
       }
+      if (group && cloneDir && /reuse|existing|worktree/i.test(cloneDir)) {
+        return Promise.resolve({ ok: false, code: "subgroup_own_clone", error: previewText("preview.subgroup_own_clone") });
+      }
       if (!flag) {
         return Promise.resolve({ ok: false, code: "join_failed", error: previewText("preview.join_needs_confirm") });
       }
@@ -4458,6 +4485,7 @@
           exposure: check.exposure || "private",
           reminder_mode: mockState.reminder_mode,
           reminder_follow: true,
+          auto_popup: false,
           readonly: isReadonly,
           readonly_reason: isReadonly ? (check.reason || NO_PUSH_REASON) : null,
           error: null,
@@ -4587,6 +4615,7 @@
         scope: "bridge",
         reminder_mode: mockState.reminder_mode,
         reminder_follow: true,
+        auto_popup: false,
         readonly: false,
         readonly_reason: null,
         error: null,
@@ -4616,6 +4645,9 @@
       var slug = parseMockRepoLink(link);
       if (!slug) {
         return Promise.resolve({ ok: false, code: "join_failed", error: previewText("preview.repo_link_invalid") });
+      }
+      if (cloneDir && /reuse|existing|worktree/i.test(cloneDir)) {
+        return Promise.resolve({ ok: false, code: "subgroup_own_clone", error: previewText("preview.subgroup_own_clone") });
       }
       var key = slug + "/" + group;
       if (findMockGroupCasefold(key)) {
@@ -4667,7 +4699,7 @@
         group: saved.key, workdir: cleanWorkdir || saved.workdir, label: label, group_name: label,
         info: clone(saved.group_info), me: saved.me, unread: 0, new: 0, pending: 0,
         scanned_at: Math.floor(Date.now() / 1000), not_scanned: false, last_activity: new Date().toISOString(),
-        scope: "bridge", reminder_mode: mockState.reminder_mode, reminder_follow: true, readonly: false,
+        scope: "bridge", reminder_mode: mockState.reminder_mode, reminder_follow: true, auto_popup: false, readonly: false,
         readonly_reason: null, error: null, members: [saved.me], platforms: platforms
       });
       mockState.messagesByGroup[saved.key] = [];
