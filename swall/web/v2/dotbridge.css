@@ -5363,7 +5363,8 @@ html[data-theme="dark"] .status-pill--danger {
   margin-top: var(--df-sp-5);
 }
 
-/* 工作目录卡片：现在关联的文件夹只占一行（完整路径在 title 里），点了什么都不挪位。 */
+/* 工作目录卡片：输入框里就是现在关联的文件夹，它上面这一行说关联了没有（框里换成别的时写现在关联的是哪个，
+   完整路径在 title 里）。只占一行，点了什么都不挪位。 */
 .workdir-now {
   margin-top: var(--df-sp-6);
   display: flex;
@@ -5373,17 +5374,18 @@ html[data-theme="dark"] .status-pill--danger {
 }
 .workdir-now-value {
   height: var(--df-size-18);
-  font-family: var(--font-mono);
-  font-size: var(--df-fs-sm);
+  font-size: var(--df-fs-md);
   line-height: var(--df-size-18);
   color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.workdir-now-value.is-path {
+  font-family: var(--font-mono);
+  font-size: var(--df-fs-sm);
+}
 .workdir-now-value.is-none {
-  font-family: inherit;
-  font-size: var(--df-fs-md);
   color: var(--ink-muted);
 }
 .workdir-input {

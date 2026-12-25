@@ -7581,17 +7581,20 @@
 
   /* ====== 工作目录卡片 ====== */
 
-  // A group's working folder, also after joining: the folder linked now, a field and the system's folder picker for
-  // another one, Link, and Unlink while one is linked. Only this device's files change, so a read-only group has it
-  // too. Done, the card shows the new state in place and says nothing more; a failure is said under the field and
-  // what was typed stays. Nothing in the card moves: the buttons keep their words while a call is out, and Unlink
-  // keeps its place when there is nothing to unlink.
+  // A group's working folder, also after joining: the field has the folder linked now, so there is nothing to fill in;
+  // another one goes into it with the system's folder picker or typed, then Link; Unlink while one is linked. With
+  // none linked and a single one found on this device, that one is in the field: Link is still the user's to press.
+  // Only this device's files change, so a read-only group has it too. Done, the card shows the new state in place and
+  // says nothing more; a failure is said under the field and what was typed stays. Nothing in the card moves: the
+  // buttons keep their words while a call is out, and Unlink keeps its place when there is nothing to unlink.
   function syncWorkdirButtons() {
     var target = state.workdirTarget;
     var busy = workdirField.sync(state.workdirBusy, target && target.workdir);
     var linked = Boolean(target && target.workdir);
+    var folder = workdirInputEl.value.trim();
     workdirInputEl.readOnly = busy;
-    workdirLinkBtnEl.disabled = busy || !workdirInputEl.value.trim();
+    workdirLinkBtnEl.disabled = busy || !folder || (linked && folder === target.workdir);
+    sayWorkdirNow(target, folder);
     var canUnlink = linked && !target.legacy;
     workdirUnlinkBtnEl.disabled = busy || !canUnlink;
     workdirUnlinkBtnEl.classList.toggle("is-unoffered", !canUnlink);
@@ -7602,6 +7605,25 @@
     workdirRunningEl.disabled = busy || !(target && target.workdir && (target.runningOffer
       || target.hooks && (target.running || target.runningOff === target.workdir)));
     workdirCardEl.setAttribute("aria-busy", busy ? "true" : "false");
+  }
+
+  // The line over the field says whether the folder in it is linked; with another one in it, which one still is.
+  // Written only when it changes: it is read out.
+  function sayWorkdirNow(target, folder) {
+    var linked = target ? target.workdir : null;
+    var other = linked && folder !== linked ? linked : null;
+    workdirNowEl.classList.toggle("is-none", !linked);
+    workdirNowEl.classList.toggle("is-path", Boolean(other));
+    workdirNowEl.title = linked || "";
+    var words = function () { return other || T(linked ? "groupadmin.workdir_linked" : "groupadmin.workdir_none"); };
+    if (workdirNowEl.textContent !== words()) sayText(workdirNowEl, words);
+  }
+
+  // The card puts a folder into the field itself: the linked one, or the one found. While it is still there the user
+  // has not chosen another (syncWorkdirCard).
+  function fillWorkdir(folder) {
+    state.workdirTarget.filled = folder || "";
+    workdirField.set(folder || "");
   }
 
   // The card's field (workdir_field.js, as the sheets' and the setup wizard's). A folder chosen goes into the field;
@@ -7630,9 +7652,6 @@
   function renderWorkdirCard() {
     var target = state.workdirTarget;
     if (!target) return;
-    workdirNowEl.classList.toggle("is-none", !target.workdir);
-    workdirNowEl.title = target.workdir || "";
-    sayText(workdirNowEl, function () { return target.workdir || T("groupadmin.workdir_none"); });
     workdirHooksEl.checked = Boolean(target.hooks);
     workdirRunningEl.checked = Boolean(target.running);
     workdirRunningRowEl.classList.toggle("is-hidden-el", !target.runningShown);
@@ -7720,12 +7739,13 @@
     }
 
     sayWorkdirRule(worksAnywhere(state.workdirTarget.group), workdirInputEl);
-    workdirField.set("");
+    var paths = workdirField.showFound(found);
+    fillWorkdir(state.workdirTarget.workdir || (paths.length === 1 ? paths[0] : ""));
     setBoxMessage(workdirErrorEl, "");
-    workdirField.showFound(found);
     renderWorkdirCard();
     showFloatingCard(workdirCardEl, Boolean(instant));
-    focusWithoutScroll(workdirInputEl);
+    // Opened to turn that tick on, with the folder there already: the tick is what is next.
+    focusWithoutScroll(offerRunning && !workdirRunningEl.disabled ? workdirRunningEl : workdirInputEl);
   }
 
   // After a folder went into the field, Link takes the focus; in a card too short to show it (a short window, many
@@ -7756,6 +7776,7 @@
     if (workdir === target.workdir && legacy === target.legacy) return;
     target.workdir = workdir;
     target.legacy = legacy;
+    if (workdirInputEl.value === target.filled) fillWorkdir(workdir);
     renderWorkdirCard();
   }
 
@@ -7797,7 +7818,7 @@
       target.running = res.running_hooks === true;
       target.runningOff = null;
       target.own = true;
-      workdirField.set("");
+      fillWorkdir(target.workdir);
       setBoxMessage(workdirErrorEl, "");
       renderWorkdirCard();
       focusWithoutScroll(workdirInputEl);
@@ -7815,7 +7836,7 @@
       target.running = false;
       target.runningOff = null;
       target.own = true;
-      // The folder unlinked goes into an empty field, so Link brings it back; what the user typed stays.
+      // The folder unlinked stays in the field (an empty one gets it), so Link brings it back; so does what was typed.
       if (!workdirInputEl.value.trim()) workdirField.set(unlinked);
       setBoxMessage(workdirErrorEl, "");
       renderWorkdirCard();

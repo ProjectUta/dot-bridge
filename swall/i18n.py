@@ -1031,8 +1031,12 @@ _DIAGNOSTICS = {
         "GitHub リポジトリを読み取れません。リポジトリがあるか、読み取り権限があるかを確認してください。"),
     "路径与其他群组的目录重叠": ("Folder overlaps another group.", "別のグループとフォルダーが重複しています。"),
     "工作目录不能与 Dot Bridge 数据目录重叠": ("The working folder cannot overlap the Dot Bridge data folder.", "作業フォルダーを Dot Bridge のデータフォルダーと重ねることはできません。"),
-    "工作目录的 origin 与群组不符": ("The working folder's origin does not match the group.", "作業フォルダーの origin がグループと一致しません。"),
-    "请选择 Git 工作树根目录": ("Choose the root folder of a Git worktree.", "Git ワークツリーのルートフォルダーを選択してください。"),
+    "该文件夹里是别的 Git 仓库，不是这个群的（origin 对不上）": (
+        "This folder holds another Git repository, not the group's (its origin does not match).",
+        "このフォルダーは別の Git リポジトリのもので、このグループのものではありません（origin が一致しません）。"),
+    "该文件夹不在任何 Git 项目里，请选你平时打开这个项目的文件夹": (
+        "This folder is not in any Git project. Choose the folder you open this project in.",
+        "このフォルダーは Git プロジェクトの中にありません。このプロジェクトでいつも開くフォルダーを選んでください。"),
     "该仓库还没有桥": ("This repository has no bridge yet.", "このリポジトリにはまだブリッジがありません。"),
     "预览哈希无效、已使用或已过期，请重新预览": ("Invalid, spent or expired preview hash. Preview again.", "無効、使用済み、または期限切れのハッシュです。再度プレビューしてください。"),
     "请指定可读取的 UTF-8 正文文件": ("Select a readable UTF-8 file.", "読み取り可能な UTF-8 ファイルを指定してください。"),

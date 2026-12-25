@@ -196,11 +196,13 @@ def fake_gh(folder):
 
 
 def wait_until(condition, message):
-    for _ in range(1000):
+    end = time.monotonic() + 60   # the fake gh alone took ten seconds to start on a busy computer
+    while True:
         if condition():
             return
+        if time.monotonic() > end:
+            raise AssertionError(message)
         time.sleep(.01)
-    raise AssertionError(message)
 
 
 class CancelSignInTests(unittest.TestCase):

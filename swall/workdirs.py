@@ -5,7 +5,7 @@ through the usual checks (groupadmin.check_workdir). Three places are looked at,
 - the default working folder, the folders directly in it and its owner/name folder (where a group's folder goes in
   Dot Bridge's own work folder, the default when none is set);
 - the folders Claude Code has opened: the names of the "projects" in .claude.json in the home folder (nothing else
-  of that file), and only folders on this computer;
+  of that file), and only folders on this computer; one inside a clone stands for the clone;
 - the folders next to another group's working folder (directly in its parent).
 A folder counts when its Git configuration, read as a file (no Git process is started), has an origin that names the
 group's repository, read as a link is read when joining (groupadmin.github_repo). Left out: the group's own folder,
@@ -552,6 +552,8 @@ class _Search:
     def consider(self, folder, source):
         if not self.mac_allowed(folder) or (source == "claude" and self.mac_linked(folder)):
             return
+        if source == "claude":
+            folder = self.tree(folder)
         if not _here(os.stat(folder)):
             return
         config = git_config_path(folder)
@@ -566,6 +568,19 @@ class _Search:
             return
         self.seen.add(mark)
         self.take(path, source, github)
+
+    def tree(self, folder):
+        """The root of the Git working tree folder is in, as Git looks for it: the first folder with a .git on the way
+        up, short of the home folder and the root of the drive. folder itself when there is none."""
+        for place in (folder, *folder.parents):
+            if (misplaced(place, self.home_path, None) or not self.mac_allowed(place)
+                    or not _here(os.stat(place))):
+                break
+            if os.path.lexists(place / ".git"):
+                return place
+            if self.spent():
+                break
+        return folder
 
     def wanted(self, github):
         return (github or "").casefold() == self.key

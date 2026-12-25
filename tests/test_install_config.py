@@ -19,12 +19,12 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from install_snapshot import (BACKENDS, MARKER, MARKER_HEAD, NOT_SURE, STAGING_PREFIX, WINDOWS_FILES, git_bash,
+from install_snapshot import (BACKENDS, MARKER, MARKER_HEAD, STAGING_PREFIX, WINDOWS_FILES,
                               build_dotbridge_app, check_destination, configured_backend, identity_records, main,
                               hook_command, hook_entry, install, marker_text, merge_settings, prepare_config, publish,
                               quote_path,
                               report_setup, shortcut_choice, stage_mac_release, tray_choice, unmerge_all, unmerge_settings,
-                              available_backends, warn_if_missing, _unguarded_command)
+                              available_backends, warn_if_missing, _command_text, _unguarded_command)
 from swall import health, running, tools
 from swall.state import write_json
 
@@ -880,16 +880,10 @@ function Set-DotBridgeStartup {}
         self.assertFalse((self.program / ".claude").exists())
         settings = json.loads((workdir / ".claude/settings.local.json").read_text("utf-8"))
         self.assertEqual(settings["env"]["BRIDGE_ME"], "Alice")
-        # For the shell the installer found (its PATH), or, where it cannot tell (NOT_SURE: a Git Bash terminal's
-        # PATH), for sh as it was written (swall.hooks.keeps_shells).
-        found = git_bash(dict(os.environ, PATH=str(self.commands) + os.pathsep + os.environ["PATH"]))
-        shell = "bash" if found or found is NOT_SURE else "powershell"
-        self.assertEqual(settings["hooks"]["SessionStart"][0]["hooks"][0]["command"],
-                         hook_command(self.destination, workdir, shell=shell))
         # Written again, and nothing more: upgrading never adds the hooks for running sessions (critic S4), only
         # the user's tick in the handoff dialog does (an older B5 build wrote them into every such folder).
-        self.assertEqual(settings["hooks"], {"SessionStart": [{"hooks": [hook_entry(self.destination, workdir,
-                                                                                    shell=shell)]}]})
+        # The claude there cannot say its version, which counts as new: without a shell.
+        self.assertEqual(settings["hooks"], {"SessionStart": [{"hooks": [hook_entry(self.destination, workdir)]}]})
 
 
 class InstallConfigTests(unittest.TestCase):
@@ -1834,14 +1828,12 @@ class InstallConfigTests(unittest.TestCase):
         self.assertTrue((private / ".claude/settings.local.json").exists())
 
     def test_create_merge_replace_backup_and_repeat(self):
-        if git_bash() is NOT_SURE:   # about writing again what is there (tests.test_hooks.KeepWhatIsThereTests)
-            self.enterContext(patch("install_snapshot.git_bash", return_value=None))
         self.finish()
         data = json.loads(self.settings.read_text("utf-8"))
         self.assertEqual(data["env"]["BRIDGE_ME"], "Alice")
         hook = data["hooks"]["SessionStart"][0]["hooks"][0]
-        self.assertIn(" session-report --repo ", hook["command"])
-        self.assertIn(" -I ", hook["command"])
+        self.assertIn(" session-report --repo ", _command_text(hook))
+        self.assertIn(" -I ", _command_text(hook))
         backup = self.settings.with_suffix(".json.bak")
         self.assertFalse(backup.exists())
         keep = {"type": "command", "command": "another-hook"}
@@ -1911,7 +1903,7 @@ class InstallConfigTests(unittest.TestCase):
         merge_settings(self.root, self.repo, "Alice", False)
         groups = json.loads(self.settings.read_text("utf-8"))["hooks"]["SessionStart"]
         self.assertIn(entry, groups[0]["hooks"])
-        self.assertEqual(groups[-1]["hooks"][0]["command"], hook_command(self.root, self.repo))
+        self.assertEqual(groups[-1]["hooks"][0], hook_entry(self.root, self.repo))
 
     def test_merge_keeps_shell_paths_and_relative_paths(self):
         with patch("install_snapshot._missing_report", side_effect=AssertionError("ambiguous shell path")):
@@ -2146,7 +2138,7 @@ class InstallConfigTests(unittest.TestCase):
         before = self.settings.read_bytes(), backup.read_bytes()
         self.assertIn(f"删除安装器留下的备份 {backup}", self.unmerge(preview=True))
         self.assertEqual((self.settings.read_bytes(), backup.read_bytes()), before)
-        self.assertIn(quote_path(self.root / "main.py"), self.settings.read_text("utf-8"))
+        self.assertIn((self.root / "main.py").as_posix(), self.settings.read_text("utf-8"))
         self.unmerge()
         self.assertEqual(json.loads(self.settings.read_text("utf-8")), initial)
         self.assertFalse(backup.exists())
@@ -2503,8 +2495,7 @@ class InstallConfigTests(unittest.TestCase):
                     self.finish()
                     merged = json.loads(self.settings.read_text("utf-8"))
                     self.assertEqual(merged["env"]["BRIDGE_ME"], "Alice")
-                    self.assertEqual(merged["hooks"]["SessionStart"][-1]["hooks"][0]["command"],
-                                     hook_command(self.root, self.repo))
+                    self.assertEqual(merged["hooks"]["SessionStart"][-1]["hooks"][0], hook_entry(self.root, self.repo))
                     self.assertEqual(self.records(), [{"folder": str(self.repo), **before, "me": "Alice"}])
                     unmerge_all(self.root, False)
                     self.assertEqual(json.loads(self.settings.read_text("utf-8")), initial)

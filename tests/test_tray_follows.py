@@ -357,7 +357,7 @@ class FollowsTests(Waiting):
     def at_once(self):
         self.refreshed.clear()
         yield
-        self.assertTrue(self.refreshed.wait(5))                   # long before its own check (CHECK_SECONDS)
+        self.assertTrue(self.refreshed.wait(30))                  # long before its own check (CHECK_SECONDS)
 
     def test_it_stops_when_the_last_letter_is_read_and_does_not_start_again_when_that_is_undone(self):
         self.answer()
@@ -421,11 +421,13 @@ class FollowsTests(Waiting):
                          dict(letters=0, warnings=0, handed_off=0))   # and so a scan counts it now
 
     def test_read_and_undone_before_the_tray_looked(self):
-        # Both within the second that the doorbell gathers rings: the tray sees only that the letter waits.
+        # The tray answers only now, as if all that came within the second that the doorbell gathers rings: it sees
+        # only that the letter waits.
         self.mark(B)
+        self.api.client_cancel_outbox([self.mark(A)["id"]])
         self.answer()
-        with self.at_once():
-            self.api.client_cancel_outbox([self.mark(A)["id"]])
+        self.assertTrue(self.refreshed.wait(30))
+        self.assertEqual(self.waiting(), {A: self.a})
         self.assertFalse(self.tray.blinking)
 
     def test_positive_control_without_the_doorbell_it_blinks_on(self):

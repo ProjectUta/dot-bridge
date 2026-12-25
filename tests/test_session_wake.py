@@ -17,7 +17,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import install_snapshot as installer
-from swall import backends, handoff, health, hooks, session_inbox, tools, webui
+from swall import handoff, health, hooks, session_inbox, webui
 from swall.state import read_json, write_json
 from tests import test_session_inbox as base
 from tests.test_groupadmin import KEY
@@ -368,20 +368,21 @@ class FolderTests(HookFixture):
             how()
             self.assertEqual(read_json(self.path), now)
         # A Claude Code that does not know the event would ignore the whole file, the user's permission rules with it.
-        self.addCleanup(installer.knows_file_changed.cache_clear)
-        for version, there in (("2.1.82", False), ("2.1.83", True), (None, True)):
-            with self.subTest(version=version), patch.object(tools, "version_of", return_value=version), \
-                    patch.object(backends, "command_prefix", return_value=["claude"]):
-                installer.knows_file_changed.cache_clear()
-                write_json(self.path, older)
-                self.start()
-                self.assertEqual(read_json(self.path), now if there else older)
-                self.assertTrue(hooks.current(self.root, self.wd))   # nothing is written again at each start
-                self.assertTrue(hooks.takes_handoffs(self.root, self.wd))
-                if there:   # there already, it stays, and nobody asks
-                    installer.knows_file_changed.cache_clear()
-                    with patch.object(tools, "version_of", side_effect=AssertionError):
-                        self.start()
+        with patch.object(installer, "hook_shell", return_value="bash"):   # as for one that old
+            hooks.sync(self.root, read_json(self.config))
+            all_five, older = read_json(self.path), read_json(self.path)
+            del older["hooks"]["FileChanged"]
+            for version, there in (((2, 1, 82), False), ((2, 1, 83), True), (None, True)):
+                with self.subTest(version=version), patch.object(installer, "claude_version", return_value=version):
+                    write_json(self.path, older)
+                    self.start()
+                    self.assertEqual(read_json(self.path), all_five if there else older)
+                    self.assertTrue(hooks.current(self.root, self.wd))   # nothing is written again at each start
+                    self.assertTrue(hooks.takes_handoffs(self.root, self.wd))
+        write_json(self.path, now)
+        with patch.object(installer, "claude_version", side_effect=AssertionError):   # there already: nobody asks
+            self.start()
+        self.assertEqual(read_json(self.path), now)
         # Not ticked: neither starting nor upgrading adds it.
         self.link(None, False)
         self.start()
@@ -471,9 +472,9 @@ class _Open(base._On):
         cls.children = []
         cls.process(0)
         cls.child, = cls.children
-        with subprocess.Popen([sys.executable, "-I", "-c", ""]) as gone:
-            gone.wait()
-            cls.gone = gone.pid
+        cls.ended = subprocess.Popen([sys.executable, "-I", "-c", ""])   # kept: Windows gives its number to no other
+        cls.ended.wait()
+        cls.gone = cls.ended.pid
 
     @classmethod
     def process(cls, number):
