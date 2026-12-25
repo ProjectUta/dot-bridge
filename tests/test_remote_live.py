@@ -141,6 +141,55 @@ class RemoteLiveTests(RemoteGroupsFixture):
         self.now += remote_live.AWAY + 1
         self.assertEqual(self.seen()["sessions"][0]["state"], "away")
 
+    def test_a_session_that_was_not_heard_of_is_said_of_its_message(self):
+        """What b opened has a question of its own first, or was closed: a is told, on the message."""
+        def silent(api):
+            shown = remote_live.conversation(api._store, self.gid)
+            return [to["silent"] for m in shown["messages"] for to in m["to"]], [r["title"] for r in shown["sessions"]]
+
+        session_inbox.forget(self.b._store.data, "Work")
+        self.say("Water the plants")
+        self.begin()
+        self.sync(self.b)
+        self.sync(self.a)
+        self.now = time.time()
+        self.pass_time()
+        self.assertEqual([silent(api) for api in (self.a, self.b)], [([False], [])] * 2)
+        self.pass_time(groups.SILENT)
+        with patch.object(remote_live.time, "time", return_value=self.now):
+            self.assertEqual([silent(api) for api in (self.a, self.b)], [([True], [])] * 2)
+        # A version that does not know this checks it as any session, and shows its name.
+        row, = json.loads(self.pushed())["groups"][self.gid]
+        self.assertEqual((set(row), row["title"], row["said"]), (
+            {"id", "title", "state", "at", "said"}, i18n.t("remote_silent", "zh"), []))
+        self.assertTrue(session_inbox.SESSION.fullmatch(row["id"]))
+        for lang in ("zh", "en", "ja"):                       # a longer title, and the others take none of it
+            self.assertLessEqual(len(i18n.t("remote_silent", lang)), 80)
+        # It is there after all: the question was answered at that computer.
+        self.session("New", opened=self.launched[0][1][session_ask.OPENED])
+        self.begin(groups.SILENT + 60)
+        self.pass_time()
+        with patch.object(remote_live.time, "time", return_value=self.now):
+            self.assertEqual([silent(api) for api in (self.a, self.b)], [([False], ["New"])] * 2)
+
+    def test_what_was_not_heard_of_leaves_room_for_the_sessions(self):
+        session_inbox.forget(self.b._store.data, "Work")
+        for number in range(5):
+            self.say(f"Task {number}", arrives=False)
+        self.sync(self.b)
+        for number in range(5):
+            self.begin(number * (groups.STARTING + 1))
+        self.assertEqual(len(self.launched), 5)
+        for number in range(10):
+            self.session(f"S{number}", pid=None)
+        self.now = time.time() + 5 * groups.STARTING + groups.SILENT
+        with patch.object(handoff, "_runs", return_value=True):   # each has a process of its own
+            self.pass_time()
+        rows = json.loads(self.pushed())["groups"][self.gid]
+        self.assertEqual((len(rows), sum(r["title"] == i18n.t("remote_silent", "zh") for r in rows)),
+                         (remote_live.SESSIONS, 3))
+        self.assertEqual(len(self.seen()["sessions"]), remote_live.SESSIONS - 3)   # a took it whole
+
     def test_where_the_folder_is_stays_here(self):
         here, data = str(self.folders["notebook"]), str(self.b._store.data)
         for lang in ("zh", "en", "ja"):

@@ -932,6 +932,21 @@ class DevicesJourney(unittest.TestCase):
             self.shot(other, "r12-desktop-" + str(len(able)))
             other.locator(".device-modal-controls").get_by_text("取消", exact=True).click()
 
+        # The last one to leave is told that the group goes; its open window still says which one it was.
+        chat.locator("#remote-settings-btn").click()
+        chat.get_by_text("退出群组", exact=True).click()
+        expect(chat.locator(".device-dialog-hint")).to_contain_text("别的电脑都已退出，所以这个群组不再显示")
+        self.shot(chat, "r13-last")
+        self.confirm(chat, "退出群组")
+        expect(chat.locator("#device-composer-locked")).to_have_text("这台电脑还没加入这个群组。")
+        expect(chat.locator("#chat-title")).to_have_text(group)
+        page.evaluate("() => window.DotBridgeV2.refresh()")
+        expect(page.locator(".remote-nav-item")).to_have_count(0)
+        self.fast_sync(self.a, outgoing=True)
+        self.fast_sync(self.b)
+        other.evaluate("() => window.DotBridgeV2.refresh()")
+        expect(other.locator(".remote-nav-item")).to_have_count(0)
+
     def test_remote_sessions(self):
         """Two computers' sessions in one group: what they say, what one asks, and whom a message is for."""
         self.start_installs(paired=True)
@@ -1229,9 +1244,26 @@ class DevicesJourney(unittest.TestCase):
         self.fast_sync(self.a)
         expect(last.locator(".remote-target").last).to_contain_text("已交给正在用的会话")
         self.shot(chat, "s07-sent")
+
+        # A session opened there that has not been heard of: said on the message, and it is no session in the list.
+        peer = next(d["id"] for d in self.status(self.a)["devices"] if not d["local"])
+        self.assertTrue(self.a.api.client_remote_change("send", dict(group=gid, to=[peer], body="整理素材"))["ok"])
+        self.fast_sync(self.a, outgoing=True)
+        self.fast_sync(self.b)
+        remote_groups.run_due(self.b.api._config, self.b.store, opener=lambda *_: dict(state="started", heard=False))
+        self.assertTrue(devices.drain(self.b.api._config, self.b.store))
+        self.fast_sync(self.a)
+        pass_time()
+        last = chat.locator(".msg-card.is-mine").last
+        expect(last.locator(".remote-target")).to_contain_text("AI 已开始做")
+        now[0] = max(now[0], time.time()) + remote_groups.SILENT
+        pass_time()
+        expect(last.locator(".remote-target")).to_contain_text("还没有动静")
+        expect(last.locator(".remote-silent")).to_have_text("AI 打开了，还没有动静，可能在等你到那台电脑上点确认")
+        expect(rows).to_have_count(3)
+        self.shot(chat, "s07-silent")
         chat.set_viewport_size({"width": 560, "height": 760})
         self.shot(chat, "s08-narrow")
-        peer = next(d["id"] for d in self.status(self.a)["devices"] if not d["local"])
         for target in (peer, "remote:" + gid):   # narrow from the start, whatever was there before
             self.assertTrue(chat.evaluate("t => DotBridgeV2.prepare(t)", {"device": target}))
         expect(chat.locator("#remote-to")).to_be_visible()

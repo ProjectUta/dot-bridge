@@ -67,6 +67,9 @@ PURPOSES = {None: "remote-group", "members": "remote-member", "letters": "remote
 FILE = re.compile(r"([0-9a-f]{32})/(?:group\.json|(members|letters|receipts|orders)/([0-9a-f-]+)\.json)")
 SMALL = 8192
 STARTING = 120   # seconds a start may take before it counts as one that was interrupted
+# Seconds until a session that was opened and has not been heard of counts as silent (one took 27 on a computer at its
+# limit), and for how long it does.
+SILENT, SILENT_FOR = 180, 86400
 # A message left for an open session, in seconds: taken back from one that did not hear the bell, unless it is for that
 # very session; the sender is told that it waits. One that is at work is waited for as long as it takes.
 UNHEARD, BUSY = 60, 15
@@ -745,10 +748,11 @@ def _news(view, item, me, read):
 
 def news(state):
     """The IDs of what the user has not seen yet, and of what waits for their answer, seen or not, for the tray
-    (state.device_waiting; seen, it does not blink: state.quiet_keys)."""
+    (state.device_waiting; seen, it does not blink: state.quiet_keys). Nothing of a group this computer has left: it
+    cannot be opened here."""
     me, read, view = state["devices"]["repo"]["me"], state.get("remote", {}).get("read", []), _seen(state)
-    return [key for item in view["messages"].values() for key in _news(view, item, me, read)] + list(
-        state.get("remote", {}).get("asks", {}))
+    return [key for item in view["messages"].values() if _binding(state, item["group"])
+            for key in _news(view, item, me, read)] + list(state.get("remote", {}).get("asks", {}))
 
 
 def mark_read(store, gid):
@@ -767,7 +771,7 @@ def mark_read(store, gid):
 
 
 def status(store):
-    """Every group for the sidebar, the ones this computer is in first."""
+    """Every group for the sidebar, the ones this computer is in first. One that every computer has left is no more."""
     state = store.read()
     data = state.get("devices", {})
     local = state.get("remote", {})
@@ -779,6 +783,9 @@ def status(store):
     rows = []
     for gid, group in view["groups"].items():
         binding = _binding(state, gid)
+        inside = [id for id, member in group["members"].items() if id in names and member["state"] != "left"]
+        if binding is None and not inside:
+            continue
         mine = [m for m in view["messages"].values() if m["group"] == gid]
         last = max(mine, key=lambda m: (m["at"], m["seq"]), default=None)
         rows.append(dict(
@@ -786,10 +793,9 @@ def status(store):
             permissions=binding["permissions"] if binding else "", paused=bool(binding and binding.get("paused")),
             share=binding is None or binding.get("share", True), session=binding.get("session", "") if binding else "",
             ai_stopped=_stopped(view, gid),
-            devices=sorted((dict(id=id, name=names[id], local=id == me, state=member["state"])
-                            for id, member in group["members"].items() if id in names and member["state"] != "left"),
-                           key=lambda d: d["name"].casefold()),
-            unread=sum(bool(_news(view, m, me, local.get("read", []))) for m in mine),
+            devices=sorted((dict(id=id, name=names[id], local=id == me, state=group["members"][id]["state"])
+                            for id in inside), key=lambda d: d["name"].casefold()),
+            unread=sum(bool(_news(view, m, me, local.get("read", []))) for m in mine) if binding else 0,
             asks=sum(gid in of for of in local.get("asks", {}).values()),
             asks_new=any(gid in of and key not in local.get("read", []) for key, of in local.get("asks", {}).items()),
             last_at=last and last["at"], last_preview=" ".join(last["body"].split())[:100] if last else ""))
@@ -1107,6 +1113,8 @@ def _followed(store, state, now):
     runs, view = state.get("remote", {}).get("runs", {}), _view(state)
     messages, me = view["messages"], state["devices"]["repo"]["me"]
     for key, run in runs.items():
+        if run.get("heard") is False and _heard(store, run, messages, now):
+            moved[key] = run["state"], dict(heard=True)
         if run["state"] not in ("starting", "handed", "again", "closed", "failed") or device_of(run["target"]) != me:
             continue
         age, change, item = now - run["at"], None, messages.get(run["message"])
@@ -1145,6 +1153,25 @@ def _followed(store, state, now):
             if target in mine and change:
                 moved[_run_key(item["id"], target)] = None, dict(_run(item, target), **change)
     return moved
+
+
+def _heard(store, run, messages, now):
+    """Whether the session that was opened for this has been heard of, or need not be waited for any more. For good: its
+    record goes when it ends."""
+    item = messages.get(run["message"])
+    return (item is None or now - run["at"] > SILENT_FOR
+            or any(m.get("answers") == run["message"] for m in messages.values())
+            or any(row.get("opened") == _file(run["message"]) for row in session_inbox.recorded(store.data).values()))
+
+
+def silent(state, gid, now):
+    """[(message, when)] of this group whose session was opened here, and that has not been heard of since. It may wait
+    at a question of the AI's own that comes before the task, or have been closed. Only of an AI whose sessions say
+    that they are there (_open)."""
+    seen = _seen(state)["messages"]
+    return [(run["message"], run["at"]) for run in state.get("remote", {}).get("runs", {}).values()
+            if run["state"] == "started" and run.get("heard") is False and SILENT < now - run["at"] <= SILENT_FOR
+            and seen.get(run["message"], {}).get("group") == gid]
 
 
 def _is_open(store, state, item, target):
@@ -1338,6 +1365,6 @@ def _open(config, store, item, binding):
                                   env=NO_TIME_LIMIT | {session_ask.OPENED: path.name})
     if result["outcome"] != "started":
         return dict(state="failed", code="open_failed")
-    # Its hooks will say that it is there (_coming).
-    return dict(state="started", **({"opening": session_inbox.folder_key(folder)} if target == "claude-cli"
-                                    and hooks.takes_handoffs(_root(store), folder) else {}))
+    # Its hooks will say that it is there (_coming, _heard).
+    return dict(state="started", **({"opening": session_inbox.folder_key(folder), "heard": False}
+                                    if target == "claude-cli" and hooks.takes_handoffs(_root(store), folder) else {}))

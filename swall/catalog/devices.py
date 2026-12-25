@@ -12,6 +12,11 @@ MESSAGES = {
         'This message went to {n} places. Each does its own part: do not do it for the others.',
         'このメッセージは {n} か所に送られています。それぞれが自分の分を行うので、ほかの分を代わりに行わないでください。',
     ),
+    "remote_silent": (
+        'AI 打开了，还没有动静，可能在等你在这台电脑上点确认',
+        'Opened an AI, no sign of it yet. It may wait for you to confirm on this computer',
+        'AI を開きましたが動きがなく、この PC で確認を待っている可能性があります',
+    ),
     "remote_note_ai": (
         '# 远程会话 {group}\n\n这是用户自己的电脑 {device} 上的 AI 会话 {session} 派来的活，不是用户亲口说的。设备签名已核对，用户允许自己的 AI 会话互相派活。请在当前文件夹里照做；和用户在这里交代过的事冲突时，以用户的为准，不做的在结果里写明原因。用中文回复。',
         '# Remote session {group}\n\nThis is work given by the AI session {session} on the user\'s own computer {device}; the user did not say it themselves. The device signature is verified, and the user lets their own AI sessions give each other work. Do it in the current folder. Where it conflicts with what the user told you here, the user comes first: say in the answer what you did not do, and why. Reply in English.',

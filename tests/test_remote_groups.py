@@ -487,7 +487,7 @@ class RemoteGroupTests(RemoteGroupsFixture):
         self.assertEqual(str(folder), str(self.folders["notebook"]))
         self.assertEqual(argv[:3], ["claude", "--permission-mode", "acceptEdits"])
         note, = self.b._store.handoff_dir(self.b._store.read()["devices"]["repo"]["key"]).glob("*.md")
-        self.assertIn(str(note), argv[3])
+        self.assertIn(str(note), argv[-1])
         text = note.read_text("utf-8")
         message, = self.rows(self.b)
         for part in ("Water the plants", "Garden", "Desk", "remote-answer", message["id"],
@@ -819,6 +819,102 @@ class RemoteGroupTests(RemoteGroupsFixture):
         self.assertNotIn(unknown, (asks, alone))
 
     # ---- Once in a folder, and not in another
+
+    def heard(self):
+        run, = self.b._store.read()["remote"]["runs"].values()
+        return run.get("heard")
+
+    def test_a_session_that_was_opened_is_heard_of_once_and_for_all(self):
+        def silent(later):
+            return [message for message, _ in groups.silent(self.b._store.read(), self.gid, time.time() + later)]
+
+        self.hooked()
+        self.say("Water the plants")
+        self.assertTrue(self.begin())
+        message = self.rows(self.b)[0]["id"]
+        self.assertEqual((self.heard(), silent(groups.SILENT - 5), silent(groups.SILENT + 5)), (False, [], [message]))
+        self.assertEqual(groups.silent(self.b._store.read(), "0" * 32, time.time() + groups.SILENT + 5), [])
+        self.session("Another")                               # not the one that was opened
+        self.begin(groups.SILENT + 5)
+        self.assertIs(self.heard(), False)
+        key = self.session("New", opened=self.launched[0][1][groups.session_ask.OPENED])
+        self.assertTrue(self.begin(groups.SILENT + 5))
+        self.assertEqual((self.heard(), silent(groups.SILENT + 10)), (True, []))
+        self.assertEqual(self.rows(self.b)[0]["to"][0]["state"], "started")
+        session_inbox.forget(self.b._store.data, "New")       # it has ended, its work done or not
+        self.assertTrue(key)
+        self.begin(groups.SILENT + 60)
+        self.assertEqual((self.heard(), silent(groups.SILENT + 60)), (True, []))
+
+    def test_an_answer_or_a_day_is_the_end_of_waiting_to_hear_of_a_session(self):
+        for name in ("answer", "day"):
+            with self.subTest(name):
+                self.setUp()
+                self.hooked()
+                self.say("Water the plants")
+                self.begin()
+                self.assertIs(self.heard(), False)
+                if name == "answer":
+                    self.ai(self.b, "New", self.rows(self.b)[0]["id"], "Watered")
+                self.assertTrue(self.begin(groups.SILENT if name == "answer" else groups.SILENT_FOR + 5))
+                self.assertIs(self.heard(), True)
+
+    def test_only_a_session_that_would_say_so_is_waited_to_be_heard_of(self):
+        self.hooked()
+        self.say("Water the plants")
+        with patch.object(handoff, "available_targets", return_value=["codex-cli"]):
+            self.assertTrue(self.begin())
+        self.assertIsNone(self.heard())                       # Codex has no hooks of ours
+        self.assertEqual(groups.silent(self.b._store.read(), self.gid, time.time() + groups.SILENT + 5), [])
+
+    def test_a_folder_without_our_hooks_is_not_waited_on(self):
+        self.hooked()
+        self.say("Water the plants")
+        with patch.object(hooks, "takes_handoffs", return_value=False):
+            self.assertTrue(self.begin())
+        self.assertIsNone(self.heard())
+
+    def test_what_waits_for_an_open_session_is_not_silent(self):
+        self.hooked()
+        self.session("There")
+        self.say("Water the plants")
+        self.begin()
+        for later in (groups.SILENT + 5, groups.BUSY + 5):    # it is at something else, for as long as that takes
+            self.begin(later)
+            self.assertEqual(groups.silent(self.b._store.read(), self.gid, time.time() + later), [])
+
+    def test_a_group_every_computer_has_left_is_no_longer_shown(self):
+        def shown(api):
+            return [(g["joined"], g["unread"], [d["name"] for d in g["devices"]])
+                    for g in api.client_remote_status()["groups"]]
+
+        def waiting(api):
+            return groups.news(api._store.read())
+
+        self.say("Water the plants")
+        self.run_due(self.b)
+        self.ai(self.b, "There", self.rows(self.b)[0]["id"], "Watered")
+        self.sync(self.b)
+        self.sync(self.a)
+        self.assertEqual((shown(self.a), len(waiting(self.a))), ([(True, 1, ["Desk", "Notebook"])], 1))
+        # It left with that unread: it cannot open the group, so nothing there waits for it.
+        self.act(self.a, "state", group=self.gid, state="left")
+        self.assertEqual((shown(self.a), waiting(self.a)), ([(False, 0, ["Notebook"])], []))
+        # One that is merely paused, or was not seen for long, has not left.
+        self.sync(self.a)
+        self.sync(self.b)
+        self.act(self.b, "state", group=self.gid, state="paused")
+        self.sync(self.b)
+        self.sync(self.a)
+        self.assertEqual(shown(self.a), [(False, 0, ["Notebook"])])
+        self.act(self.b, "state", group=self.gid, state="left")
+        self.assertEqual(shown(self.b), [])
+        self.assertEqual(shown(self.a), [(False, 0, ["Notebook"])])   # it has not heard of that yet
+        self.sync(self.b)
+        self.sync(self.a)
+        self.assertEqual(shown(self.a), [])
+        # Its messages are where they were, for a window that is still open.
+        self.assertEqual([m["body"] for m in self.rows(self.a)], ["Water the plants", "Watered"])
 
     def test_messages_that_come_together_open_one_terminal(self):
         self.hooked()
