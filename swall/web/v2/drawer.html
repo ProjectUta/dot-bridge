@@ -519,6 +519,39 @@
       </div>
     </div>
 
+    <div class="remark-card words-card" id="words-card" role="dialog" aria-label="转到时附加的话" data-i18n-attr="aria-label:shell.settings_words_label">
+      <div class="remark-head">
+        <strong class="remark-title" data-i18n="shell.settings_words_label">转到时附加的话</strong>
+        <button class="icon-close" id="close-words-btn" type="button" aria-label="关闭" data-i18n-attr="aria-label:common.close">✕</button>
+      </div>
+      <div class="field-note">
+        <div class="sheet-error is-hidden-el" id="words-error" role="alert"></div>
+        <p class="remark-desc" data-i18n="shell.words_desc">把信转给 AI 时，这里写的话会一起给它。清空就不加；自动交给 AI 的信不带。</p>
+      </div>
+      <div class="words-field">
+        <div class="announce-field-head">
+          <label class="setting-label" for="words-new" data-i18n="shell.words_new_label">新开的会话</label>
+          <button class="announce-refresh-link" id="words-new-reset" type="button" data-i18n="shell.words_reset_btn">恢复默认</button>
+        </div>
+        <textarea class="remark-input words-input" id="words-new" rows="4" placeholder="不加" data-i18n-attr="placeholder:shell.words_none"></textarea>
+      </div>
+      <div class="words-field">
+        <div class="announce-field-head">
+          <label class="setting-label" for="words-running" data-i18n="shell.words_running_label">已经开着的会话</label>
+          <button class="announce-refresh-link" id="words-running-reset" type="button" data-i18n="shell.words_reset_btn">恢复默认</button>
+        </div>
+        <textarea class="remark-input words-input" id="words-running" rows="4" placeholder="不加" data-i18n-attr="placeholder:shell.words_none"></textarea>
+      </div>
+      <div class="words-field">
+        <span class="setting-label" id="words-preview-label" data-i18n-js></span>
+        <div class="preview-meta-card words-preview" id="words-preview" tabindex="0" role="region" aria-labelledby="words-preview-label"></div>
+      </div>
+      <div class="remark-actions remark-actions--split">
+        <button class="btn-soft" id="cancel-words-btn" type="button" data-i18n="common.cancel">取消</button>
+        <button class="composer-send remark-save-btn" id="save-words-btn" type="button" data-i18n="shell.words_save_btn">保存</button>
+      </div>
+    </div>
+
     <div class="remark-card" id="settings-card" role="dialog" aria-label="更多设置" data-i18n-attr="aria-label:shell.settings_title">
       <div class="remark-head">
         <strong class="remark-title" data-i18n="shell.settings_title">更多设置</strong>
@@ -581,6 +614,13 @@
           <label class="setting-label" for="setting-handoff" data-i18n="shell.settings_handoff_label">转交默认转到</label>
           <select class="remark-input setting-select" id="setting-handoff"></select>
         </div>
+        <button class="setting-action-row" id="open-words-btn" type="button" disabled>
+          <span class="setting-label" data-i18n="shell.settings_words_label">转到时附加的话</span>
+          <span class="setting-action-val">
+            <span id="words-setting-val" data-i18n-js></span>
+            <span class="setting-chevron" aria-hidden="true">›</span>
+          </span>
+        </button>
         <div class="setting-toggle-row is-hidden-el" id="setting-auto-pause">
           <div class="setting-toggle-copy">
             <span class="setting-label" id="setting-auto-pause-label" data-i18n="shell.settings_auto_pause_label">先停一停自动交给 AI</span>

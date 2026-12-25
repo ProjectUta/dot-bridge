@@ -862,7 +862,7 @@ class TwoGroupTests(_Flow):
         self.assertTrue(result["ok"], result)
         self.assertEqual(self.preview["clipboard"], [dict(repo=GROUP, groups=[GROUP, second])])
         prompt, = [call.args[0] for call in self.calls["copier"].call_args_list]   # one copy: none replaced
-        self.assertEqual(prompt, i18n.t("handoff_prompt_many", "zh", n=2, paths="\n".join(
+        self.assertEqual(prompt, i18n.t("handoff_prompt_many", "zh", n=2, words="", paths="\n".join(
             "- " + str(note.resolve()) for note in notes.values())))
         self.assertEqual([r["outcome"] for r in result["results"]], ["clipboard", "clipboard"])
         self.assertEqual({r["outcome"] for rows in self.store.read()["handoffs"].values() for r in rows}, {"clipboard"})
@@ -876,7 +876,7 @@ class TwoGroupTests(_Flow):
         for refused in results[:2]:
             self.assertEqual((refused["ok"], refused["error"]), (False, i18n.t("arg_invalid", "zh")))
         copied = [call.args[0] for call in self.calls["copier"].call_args_list]
-        self.assertEqual(copied, [i18n.t("handoff_prompt", "zh", path=notes[group].resolve())
+        self.assertEqual(copied, [handoff.said(self.store.data, notes[group].resolve(), "zh", kind="running")
                                   for group in (self.SECOND, GROUP)])
         for group, result in zip((self.SECOND, GROUP), results[2:]):
             self.assertEqual((result["ok"], [r["group"] for r in result["results"]], result["groups"]),

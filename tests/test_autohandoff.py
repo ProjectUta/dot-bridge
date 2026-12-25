@@ -198,7 +198,7 @@ class SendTests(_Auto):
                     self.assertIn(unread, text)
                     self.assertNotIn(looked, text)
                     self.assertFalse([word for word in CLICKED if word in text])
-            clicked = i18n.t("handoff_inbox_line", lang, path="P") + i18n.t("handoff_wake_line", lang)
+            clicked = i18n.t("handoff_inbox_line", lang, path="P", words="") + i18n.t("handoff_wake_line", lang)
             self.assertNotIn(unread, clicked)
 
     def test_each_condition_alone_keeps_it_back(self):

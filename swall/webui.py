@@ -1046,9 +1046,10 @@ class Api(ClientApi):
                     outcome, running = self._to_session(folders[group], note, session, mode is None, lang, keys, held)
                 if outcome is None and target != "clipboard":
                     # Each group's AI works in that group's own folder, and no session there takes these in any more.
-                    held.extend(handoff.hold(self._store, keys))
+                    held.extend(handoff.hold(self._store, keys, moves=target != "file"))
                     outcome = open_handoff(repo, note, target, config=self._config, data=self._store.data,
-                                           workspace=folders[group]["workspace"], available=available)
+                                           workspace=folders[group]["workspace"], available=available,
+                                           origin="clicked", count=len(entries))
             except Exception as error:
                 outcome = {"outcome": "failed", "code": "blocked", "error": _write_error(error, lang)}
             if outcome is not None and outcome["outcome"] == "failed":
@@ -1059,8 +1060,9 @@ class Api(ClientApi):
             done.append((group, entries, note, tokens, outcome, running))
         # The clipboard holds one text: one prompt names the handoff file of every group (of one repository), or the
         # last would replace the rest.
-        copied = [note for _, _, note, _, outcome, _ in done if outcome is None]
-        shared = handoff.copy_prompt(copied, data=self._store.data) if copied else None
+        copied = [(note, len(entries)) for _, entries, note, _, outcome, _ in done if outcome is None]
+        shared = handoff.copy_prompt([note for note, _ in copied], data=self._store.data,
+                                     count=copied[0][1]) if copied else None
         for group, entries, note, tokens, outcome, running in done:
             outcome = shared if outcome is None else outcome
             workspace = folders[group]["workspace"]
@@ -1078,6 +1080,14 @@ class Api(ClientApi):
                 if (entry["source"] == "pending" or entry.get("again")) and outcome["outcome"] in handoff.OPENED:
                     opened.append((entry["key"], row))
         handoff.add_records(self._store, records, seen=seen)
+        for group, entries, _, _, outcome, running in done:
+            # Another session has them now, or is to be opened with them: one that has them from before is told. Not
+            # where nobody knows which that will be: the prompt copied, or the next session to speak.
+            to = None if running is None else running.get("session")
+            if outcome is not None and (outcome["outcome"] in handoff.OPENED if running is None else
+                                        to and outcome["outcome"] == "queued_for_session"):
+                with suppress(Exception):   # they are where they were to go all the same
+                    handoff.tell_moved(self._store, {entry["key"] for entry in entries}, target, since=now, session=to)
         if any(row["outcome"] == "queued_for_session" for row in results):
             # A session may have been woken and have taken it in before its record was there (the other groups' AIs
             # were being opened): _watch_ui, which looks once those folders change, found no record then.
@@ -1137,12 +1147,13 @@ class Api(ClientApi):
             session = next((r["id"] for r in there if (r["default"] if default else r["id"] == session)), None)
             if session is None:
                 return no("session_gone")
-        held.extend(handoff.hold(self._store, keys))
+        held.extend(handoff.hold(self._store, keys, moves=session is not None))
         if session is None:
             sent = dict(delivery=handoff.queue_for_session(self._store, where, note, lang=lang, count=len(keys)),
                         session=None)
         else:
-            sent = handoff.push_to_session(self._store, where, note, session=session, lang=lang, count=len(keys))
+            sent = handoff.push_to_session(self._store, where, note, session=session, lang=lang, count=len(keys),
+                                           keys=keys)
             if sent is None:   # closed this moment
                 return no("session_gone")
         return dict(outcome="queued_for_session"), dict(session=session, delivery=sent["delivery"], to=sent["session"])

@@ -11,6 +11,7 @@ import shlex
 import subprocess
 import sys
 import time
+import unicodedata
 from urllib.parse import quote
 import uuid
 
@@ -145,8 +146,9 @@ def _handed_before(store, key, lang):
     last = next((r for r in reversed(done) if known(r.get("target")) and isinstance(r.get("at"), (int, float))), None)
     if last is None:
         return [t("handoff_before_unknown", lang)]
+    label, name = target_label(last["target"], lang), _session_name(last.get("to"))
     return [t("handoff_before", lang, at=time.strftime("%Y-%m-%d %H:%M", time.localtime(last["at"])),
-              label=target_label(last["target"], lang))]
+              label=t("handoff_before_session", lang, label=label, name=name) if name else label)]
 
 
 _HANDED_BEFORE = re.compile("|".join(
@@ -597,6 +599,65 @@ def check_device_folder(folder, data):
     return path
 
 
+WORDS = {"new": "handoff_words_new", "running": "handoff_words_running"}   # by kind of session, their settings' keys
+WORDS_MAX = 1000
+WORDS_FILE = "words.md"   # in the handoff folder: they are here for a link that has no room for them
+LINK_MAX = 2000           # Windows cuts a link off at 2083 characters (INTERNET_MAX_URL_LENGTH) and says nothing
+
+
+def clean_words(text):
+    """What the user wrote, as it goes into a prompt: no control characters but line ends, no space around it."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\t", " ")
+    return "".join(c for c in text if c == "\n" or unicodedata.category(c) not in ("Cc", "Cs", "Zl", "Zp")).strip()
+
+
+def default_words(kind, lang):
+    """What is added until the user writes something: a new session knows nothing of the project yet."""
+    return t("handoff_words_new", lang) if kind == "new" else ""
+
+
+def words(data, kind, lang, *, settings=None):
+    """What the settings add to the prompt of a session opened for a handoff ("new"), or open already ("running")."""
+    saved = prefs.value(_settings(data) if settings is None else settings, WORDS[kind])
+    return default_words(kind, lang) if saved is None else clean_words(saved)[:WORDS_MAX]
+
+
+def said(data, path, lang, *, kind, origin="clicked", count=1, added=None):
+    """What an AI is told with a handoff file the user handed over (TOLD: origin and count), with the user's own words
+    for this kind of session. added: a sentence to have in their place. A session that is open has work of its own, and
+    may be the wrong one."""
+    if added is None:
+        added = words(data, kind, lang)
+        added = t("handoff_words", lang, words=added) if added else ""
+    one, many, _ = TOLD[origin]
+    return t(one if count == 1 else many, lang, path=path, n=count, words=added) + (
+        t("handoff_wrong", lang) if kind == "running" else "")
+
+
+def _shorter(data, path, lang, *, origin, count):
+    """What a new session is told where all of it (said) does not fit in a link, one after another until one does: the
+    user's words by a file; the rest in short, too; without the words; last, only which file to read."""
+    added = words(data, "new", lang)
+    short = "handoff_short_device" if origin == "device" else "handoff_short"
+    if added:
+        there = _check_path(handoff_dir(data) / WORDS_FILE, data)
+        write_text_atomic(there, added + "\n")
+        added = t("handoff_words_file", lang, path=there)
+        yield said(data, path, lang, kind="new", origin=origin, count=count, added=added)
+        yield t(short, lang, path=path, words=added)
+    yield t(short, lang, path=path, words="")
+    yield t("handoff_prompt", lang, path=path)
+
+
+def _link(target, text, workspace, project):
+    prompt, folder = quote(text, safe=""), quote(str(workspace), safe="")
+    if target == "claude":
+        return f"claude://code/new?q={prompt}&folder={folder}"
+    if target == "codex":
+        return f"codex://new?prompt={prompt}&path={folder}"
+    return f"antigravity://new?prompt={prompt}" + ("&project=" + quote(project, safe="") if project else "")
+
+
 def _cli_arguments(backend, prompt):
     # claude 与 codex 的第一个位置参数就是开场提示词；agy 用 -i（带着提示词进交互模式）。
     return ["-i", prompt] if backend == "agy" else [*(["--no-chrome"] if backend == "claude" and _browser_unanswered()
@@ -715,23 +776,25 @@ def _failed(code, lang, error=None):
 
 
 def open_handoff(repo, path, target, *, config=None, data, workspace=None, available=None, opener=None,
-                 launcher=None, copier=None, arguments=(), env=None):
+                 launcher=None, copier=None, arguments=(), env=None, origin=None, count=1):
     """Open one handoff file at the target the user chose. Returns {"outcome": …} (OUTCOMES), with "code" and
     "error" when it failed: what the user can change (another target, a working folder) is never raised, and
     nothing is opened anywhere else instead. AI sessions only ever start in workspace, never under data; only
     "file" opens a folder of Dot Bridge's own, the one this handoff file is in. arguments: more for a CLI's command
-    line, before the prompt; env: more for its environment."""
+    line, before the prompt; env: more for its environment. origin ("clicked", "device"): the user handed this over,
+    count letters: the prompt says so, with the user's own words (said); None: only which file to read."""
     data = Path(data)
     path = _check_path(path, data)
     lang = i18n.current(data)
-    text = t("handoff_prompt", lang, path=path)
+    text = (t("handoff_prompt", lang, path=path) if origin is None else
+            said(data, path, lang, kind="new", origin=origin, count=count))
     opener = opener or _open_target
     try:
         if target == "file":
             opener(str(path.parent))
             return dict(outcome="folder")
         if target == "clipboard":
-            return copy_prompt([path], data=data, copier=copier)
+            return copy_prompt([path], data=data, copier=copier, origin=origin or "clicked", count=count)
         if available is None:
             available = available_targets(config or {})
         if target not in TARGETS or target not in available:
@@ -749,17 +812,13 @@ def open_handoff(repo, path, target, *, config=None, data, workspace=None, avail
             argv = backends.command_prefix(config or {}, name) + [*arguments, *_cli_arguments(name, text)]
             (launcher or _launch_cli)(argv, workspace, path.with_suffix(".command"), **({"env": env} if env else {}))
             return dict(outcome="started")
-        prompt = quote(text, safe="")
-        folder = quote(str(workspace), safe="")
-        if target == "claude":
-            url = f"claude://code/new?q={prompt}&folder={folder}"
-        elif target == "codex":
-            url = f"codex://new?prompt={prompt}&path={folder}"
-        else:
-            url = f"antigravity://new?prompt={prompt}"
-            project = _agy_project(config, repo)
-            if project:
-                url += "&project=" + quote(project, safe="")
+        project = _agy_project(config, repo) if target == "agy" else None
+        url = _link(target, text, workspace, project)
+        if len(url) > LINK_MAX and origin is not None:   # it would not arrive whole
+            for text in _shorter(data, path, lang, origin=origin, count=count):
+                url = _link(target, text, workspace, project)
+                if len(url) <= LINK_MAX:
+                    break
         opener(url)
         return dict(outcome="prefilled")
     except (OSError, ValueError, subprocess.SubprocessError) as error:
@@ -767,15 +826,20 @@ def open_handoff(repo, path, target, *, config=None, data, workspace=None, avail
         return dict(outcome="failed", code="open_failed", error=detail)
 
 
-def copy_prompt(paths, *, data, copier=None):
+def copy_prompt(paths, *, data, copier=None, origin="clicked", count=1):
     """Put one handoff prompt on the clipboard for these handoff files (several groups, of one repository: one prompt
-    names them all, as a second copy would replace the first). Returns an outcome like open_handoff."""
+    names them all, as a second copy would replace the first), with the user's words for a session that is open: that
+    is where it is pasted. count: the letters in it, when it is one file. Returns an outcome like open_handoff."""
     data = Path(data)
     lang = i18n.current(data)
     try:
         paths = [_check_path(Path(path), data) for path in paths]
-        text = (t("handoff_prompt", lang, path=paths[0]) if len(paths) == 1 else
-                t("handoff_prompt_many", lang, n=len(paths), paths="\n".join("- " + str(path) for path in paths)))
+        if len(paths) == 1:
+            text = said(data, paths[0], lang, kind="running", origin=origin, count=count)
+        else:
+            added = words(data, "running", lang)
+            text = t("handoff_prompt_many", lang, n=len(paths), paths="\n".join("- " + str(path) for path in paths),
+                     words=t("handoff_words", lang, words=added) if added else "")
         (copier or _copy_text)(text)
         return dict(outcome="clipboard")
     except (OSError, ValueError, IndexError) as error:
@@ -815,6 +879,76 @@ def open_sessions(store, folder, *, group=None, taking=True):
     return sorted(found, key=lambda r: (not r["default"], -r["last_active"]))
 
 
+def _session_name(row):
+    """What to call a session (a row of open_sessions, or a record's "to"): its title, else the start of its ID; ""."""
+    title = clean_words(str((row or {}).get("title") or "")).replace("\n", " ")
+    if not title:
+        return str((row or {}).get("short") or "")
+    return title if len(title) <= 60 else title[:59] + "…"
+
+
+def _holders(state, keys, rows):
+    """The sessions that were given these letters (keys of handoffs), of those recorded (rows: session_inbox.recorded):
+    {session key: {letter's key: (when, the handoff file's place)}}, each letter as it came last. A session is known to
+    have one by the records, which say who took it in, or by its own, which says what it was opened with, or what the
+    user pasted."""
+    found = {}
+    for key in keys:
+        records = state.get("handoffs", {}).get(key)
+        for record in records if isinstance(records, list) else ():
+            note = record.get("note") if isinstance(record, dict) else None
+            if not isinstance(note, str) or not handed(record) or not isinstance(record.get("at"), (int, float)):
+                continue
+            for session, row in rows.items():
+                at = record["at"] if record.get("claimed_by") == session else session_inbox.given_notes(row).get(note)
+                if at is not None and at >= found.get(session, {}).get(key, (0,))[0]:
+                    found.setdefault(session, {})[key] = (at, note)
+    return found
+
+
+def _again(state, data, keys, session, lang):
+    """What a session is told of those of these letters it was given before: it may not remember (compacted), and the
+    handoff file says only that somebody was."""
+    before = _holders(state, keys, session_inbox.recorded(data)).get(session)
+    if not before:
+        return ""
+    at = time.strftime("%Y-%m-%d %H:%M", time.localtime(max(at for at, _ in before.values())))
+    return t("handoff_again" if len(keys) == 1 else "handoff_again_many", lang, at=at, n=len(before))
+
+
+def tell_moved(store, keys, target, *, since, session=None):
+    """These letters (keys of handoffs) went to a target at since: to the session given, or a new one. The sessions that
+    were given one before are told at their next prompt, which wakes nobody: they would go on with it, or say they did
+    what another has done. One that is closed is told should it be resumed (it waits SESSION_DAYS: settle_sessions).
+    One that was not there at since and has them is the new one. Not those of a remote group nobody watches
+    (session_inbox.unasked)."""
+    data, state, lang = store.data, store.read(), i18n.current(store.data)
+    rows = {**session_inbox.ended(data), **session_inbox.recorded(data)}
+    name = _session_name(next((dict(row, short=row["session_id"][:8]) for key, row in rows.items() if key == session), None))
+    where = (t("handoff_moved_session", lang, name=name) if session is not None else
+             t("handoff_moved_new", lang, label=target_label(target, lang)))
+    for holder, letters in _holders(state, keys, rows).items():
+        row = rows[holder]
+        started = row.get("started_at")
+        there = isinstance(started, (int, float)) and started < since
+        letters = {key: note for key, (at, note) in letters.items() if there or at < since}
+        if holder == session or not letters or session_inbox.unasked(row):
+            continue
+        for note in sorted(set(letters.values())):
+            path = note_path(store, note)
+            if path is None:
+                continue
+            mine = {key for key in letters if letters[key] == note}
+            of_it = {key for key, records in state.get("handoffs", {}).items() if isinstance(records, list)
+                     and any(isinstance(r, dict) and r.get("note") == note for r in records)}
+            own = [str(store.handoff_path(dict(zip(("repo", "filename", "fingerprint"), json.loads(key)))))
+                   for key in sorted(mine)] if mine != of_it else ()
+            line = t("handoff_moved_part" if own else "handoff_moved", lang, path=path, where=where, own=", ".join(own),
+                     at=time.strftime("%Y-%m-%d %H:%M", time.localtime(since)))
+            session_inbox.deliver(data, row["folder"], line, session=holder, note=str(path), moved=sorted(mine),
+                                  note_in_data=path.resolve().relative_to(Path(data).resolve()).as_posix())
+
+
 def _runs(row):
     """Whether a recorded session (a row of session_inbox.recorded, or of sessions) is there: its process is
     (health.still_running: None, it cannot be told) and has not gone on in another session."""
@@ -835,6 +969,7 @@ def _session_ended(data, key):
 
 # What a session is told, by where the handoff file it is given comes from: its line for one in the file and for several
 # (what the user did, and whether to wait for them), and what wakes it.
+# "clicked" and "device" have a place for the user's words (said).
 TOLD = {"clicked": ("handoff_inbox_line", "handoff_inbox_many", "handoff_wake_line"),
         "auto": ("handoff_inbox_auto", "handoff_inbox_auto_many", "handoff_wake_auto"),
         "device": ("handoff_inbox_device", "handoff_inbox_device", "handoff_wake_line"),
@@ -843,7 +978,8 @@ TOLD = {"clicked": ("handoff_inbox_line", "handoff_inbox_many", "handoff_wake_li
         "remote_result": ("remote_inbox_result", "remote_inbox_result", "remote_wake_result")}
 
 
-def queue_for_session(store, folder, note, *, session=None, lang="zh", origin="clicked", count=1, passes=False):
+def queue_for_session(store, folder, note, *, session=None, lang="zh", origin="clicked", count=1, passes=False, keys=(),
+                      state=None):
     """Leave a handoff file for a session running in folder: the next prompt there (in that session only, given its
     key) takes it in, with the line saying which file to read (and where the file is in the data folder, for the hook
     to name it there should a portable install folder move meanwhile). It wakes nobody (push_to_session does). origin:
@@ -851,10 +987,16 @@ def queue_for_session(store, folder, note, *, session=None, lang="zh", origin="c
     user just handed off, "auto", letters that went on their own and are not marked as read (swall.autohandoff),
     "device", a message from another device of theirs, or, of a remote group (remote_groups), to be done without asking,
     "remote", one of the user's, "remote_ai", work another AI session gives, "remote_result", what came of work this
-    session gave. passes: the turn it wakes the session for, of a remote group's, is allowed everything
-    (session_ask.begin_turn). Returns the delivery's name (records keep it)."""
+    session gave. The user's own words go with what the user handed over, never with the rest (said): a letter that
+    came on its own has not been looked at, and words like "just do it" were not meant for it. passes: the turn it
+    wakes the session for, of a remote group's, is allowed everything (session_ask.begin_turn). keys: the letters in
+    the file (keys of handoffs), for the session to be told which it was given before (_again); state: given by a caller
+    that is writing it. Returns the delivery's name (records keep it)."""
     one, many, wake = TOLD[origin]
-    line = t(one if count == 1 else many, lang, path=Path(note), n=count)
+    line = (said(store.data, Path(note), lang, kind="running", origin=origin, count=count)
+            if origin in ("clicked", "device") else t(one if count == 1 else many, lang, path=Path(note), n=count))
+    if keys and session is not None:
+        line += _again(store.read() if state is None else state, store.data, keys, session, lang)
     try:
         inside = Path(note).resolve().relative_to(Path(store.data).resolve()).as_posix()
     except (OSError, ValueError):
@@ -863,7 +1005,7 @@ def queue_for_session(store, folder, note, *, session=None, lang="zh", origin="c
                                  wake=t(wake, lang), **({"passes": passes} if origin.startswith("remote") else {}))
 
 
-def push_to_session(store, folder, note, *, session=None, lang="zh", origin="clicked", count=1, passes=False):
+def push_to_session(store, folder, note, *, session=None, lang="zh", origin="clicked", count=1, passes=False, keys=()):
     """Leave a handoff file for one session open in folder and ring the folder's bell: an idle session wakes up and
     takes it in within a second or two, a busy one as soon as it can, one that cannot be woken at the next prompt
     there. session: its key (open_sessions' id); None: the default one. Returns at once: {"delivery": its name,
@@ -875,7 +1017,7 @@ def push_to_session(store, folder, note, *, session=None, lang="zh", origin="cli
     if row is None:
         return None
     delivery = queue_for_session(store, folder, note, session=row["id"], lang=lang, origin=origin, count=count,
-                                 passes=passes)
+                                 passes=passes, keys=keys)
     session_inbox.ring(store.data, folder)
     return dict(delivery=delivery, session=row)
 
@@ -929,7 +1071,7 @@ def _requeue_others(store, state, name, others, now):
         if len(notes) > 1:
             note = write_merged_handoff(store, group, notes, lang)
         delivery = queue_for_session(store, folder, note, session=None if session == "any" else session, lang=lang,
-                                     count=len(notes))
+                                     count=len(notes), keys=set(notes), state=state)
         if session != "any":
             session_inbox.ring(store.data, folder)
     except (OSError, ValueError):
@@ -962,12 +1104,26 @@ def sending(store, wait=None):
     return _mutex(store.data / ".handoff.guard", wait)
 
 
-def hold(store, keys):
+def hold(store, keys, *, moves=True):
     """Before these letters (keys of handoffs) are opened somewhere new: what still waits for a running session with
     them leaves the inbox, so that no session takes it in while the other is being opened. Once the letters are there
-    add_records takes it back for good; should that fail, release leaves it waiting again. Returns the deliveries."""
-    return [name for name in _waiting(store.read().get("handoffs", {}), keys)
+    add_records takes it back for good; should that fail, release leaves it waiting again. moves: so does what a
+    session was still to be told of them (tell_moved, which says anew where they are); not where nobody can say who has
+    them next. Returns the deliveries."""
+    return [name for name in [*_waiting(store.read().get("handoffs", {}), keys),
+                              *(_moves(store.data, keys) if moves else ())]
             if session_inbox.withdraw(store.data, name, "held")]
+
+
+def _moves(data, keys):
+    """What waits to be told of these letters alone (tell_moved)."""
+    inbox, found = Path(session_inbox.inbox_dir(data)), []
+    for path in sorted(inbox.iterdir()) if inbox.is_dir() else ():
+        if session_inbox.NAME.fullmatch(path.name):
+            moved = (session_inbox.read(path) or {}).get("moved")
+            if isinstance(moved, list) and moved and set(moved) <= set(keys):
+                found.append(path.name)
+    return found
 
 
 def release(store, names):
@@ -1090,8 +1246,12 @@ def settle_sessions(store, config, now=None, *, config_path=None):
         match = session_inbox.NAME.fullmatch(path.name)
         if not match:
             continue
-        late = now - int(match[3]) / 1000 >= UNCLAIMED_SECONDS
-        if late or (match[2] != "any" and _session_ended(data, match[2])):
+        old = now - int(match[3]) / 1000
+        # What a session is to be told (tell_moved) waits for its next prompt, whenever that is: it asks nothing, and a
+        # session that is closed may be resumed.
+        moved = bool((session_inbox.read(path) or {}).get("moved"))
+        late = old >= (SESSION_DAYS * 86400 if moved else UNCLAIMED_SECONDS)
+        if late or (not moved and match[2] != "any" and _session_ended(data, match[2])):
             # A session renaming it this moment wins: then it is claimed, not expired.
             session_inbox.withdraw(data, path.name, "late" if late else "ended")
     taken, files = {}, []
@@ -1461,7 +1621,8 @@ def _sweep_sessions(store, now):
     yet (no data/handoff)."""
     failures = []
     remote = store.data / "remote"   # what a session was told and allowed, and what its AI wrote to give another
-    folders = [(Path(session_inbox.sessions_dir(store.data)), (session_inbox.SESSION_FILE,)),
+    folders = [*((Path(place(store.data)), (session_inbox.SESSION_FILE,))
+                 for place in (session_inbox.sessions_dir, session_inbox.ended_dir)),
                *((remote / name, (session_inbox.SESSION_FILE,)) for name in ("told", "turns")),
                (remote / "send", (_REMOTE_WORK,))]
     if not handoff_dir(store.data).is_symlink():

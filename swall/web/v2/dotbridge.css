@@ -3397,6 +3397,37 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
   margin-top: var(--df-sp-4);
 }
 
+/* What goes along with a handoff: a field for each kind of session, and the whole prompt as it stands. The fields and
+   the prompt keep their height whatever is in them. */
+.words-field {
+  margin-top: var(--df-sp-5);
+  min-width: 0;
+}
+.words-input {
+  display: block;
+  width: 100%;
+  margin-top: var(--df-sp-3);
+  resize: none;
+  line-height: 1.5;
+  overflow-y: auto;
+}
+.preview-meta-card.words-preview {
+  display: block;
+  position: relative;
+  height: var(--df-size-128);
+  margin-top: var(--df-sp-3);
+  overflow-y: auto;
+  font-size: var(--df-fs-sm);
+  line-height: 1.55;
+  color: var(--ink-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.words-preview mark {
+  background: none;
+  color: var(--blue);
+}
+
 .setting-list {
   margin-top: var(--df-sp-6);
   display: flex;
