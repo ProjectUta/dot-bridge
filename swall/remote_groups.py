@@ -734,7 +734,7 @@ def in_order(messages):
     rows = {}
     for m in messages:
         rows.setdefault(m["id"], m)
-    key = {id: (m["at"], m["from"], m["seq"], id) for id, m in rows.items()}
+    key = {id: (m["at"], m["seq"], m["from"], id) for id, m in rows.items()}
     last, before, after = {}, {}, {}
     for id, m in sorted(rows.items(), key=lambda row: row[1]["seq"]):
         before[id] = {last.get(m["from"]), m.get("answers")} & rows.keys()

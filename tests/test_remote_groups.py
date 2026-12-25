@@ -967,6 +967,8 @@ class RemoteGroupTests(RemoteGroupsFixture):
         for low, high in ("ab", "ba"):
             for expected in (
                     [item("asked", high, 5, 7), item("answer", low, 1, 7, answers="asked"), item("on", low, 2, 7)],
+                    # In the same second, as every version before showed them.
+                    [item("first", high, 1, 7), item("second", low, 2, 7), item("third", high, 3, 7)],
                     # A clock that is behind, one that was set back, a message that is not there, what cannot be.
                     [item("asked", high, 1, 9), item("answer", low, 5, 3, answers="asked")],
                     [item("one", low, 3, 9), item("two", low, 4, 1), item("other", high, 9, 9, answers="two")],
