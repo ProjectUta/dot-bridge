@@ -125,10 +125,11 @@ def _keep_sequence(state, data):
 
 def remember(store, data, snap, messages=None, delivered=(), *, config=None):
     active = snap.status == "active"
-    unproved = snap.warning == remote.UNPROVED
-    if active:
-        data = {key: value for key, value in data.items() if key != "pair"}
-    elif unproved:
+    unproved = snap.warning in (remote.UNPROVED, remote.BEFORE)
+    if "pair" in data and active:
+        # The list as it is now is the one it is held to, though it was reset while this computer waited.
+        data = {key: value for key, value in data.items() if key != "pair"} | dict(epoch=snap.roster.reset)
+    elif "pair" in data and unproved:
         data = dict(data, pair={})   # for good: that request is not believed any more, whatever comes
     roster_only = active and messages is None
     if messages is None:
@@ -255,14 +256,18 @@ def _base_plan(action, repo, tail):
                 branch=repo["branch"], tail=tail, me=repo.get("me"))
 
 
-def _decision(plan, values, request):
+def _decision(plan, values, request, requests=()):
     p.require(request and request["request_hash"] == values.get("request_hash")
               and 0 <= time.time() - p.timestamp(request["at"]) < 86400, STALE)
     if plan["action"] == "reject":
         return dict(plan, request=request)
     p.require("proof" in request, OLD_REQUEST)
     code = p.typed_code(values.get("code"))
-    p.require(p.knows(request, code), p.WRONG_CODE)
+    if not p.knows(request, code):   # a computer that had to ask twice shows the code of the last only
+        others = [r for r in requests if r["name"] == request["name"] and r["id"] != request["id"] and "proof" in r
+                  and 0 <= time.time() - p.timestamp(r["at"]) < 86400]
+        request = next((r for r in others[:4] if p.knows(r, code)), None)
+        p.require(request, p.WRONG_CODE)
     p.require(request["listed"], OTHER_LIST)
     return dict(plan, request=request, code=code)
 
@@ -284,7 +289,7 @@ def _plan(action, values, repo, snap):
     target = values.get("id")
     p.require(isinstance(target, str) and p.ID.fullmatch(target))
     if action in ("approve", "reject"):
-        return _decision(plan, values, snap.requests.get(target))
+        return _decision(plan, values, snap.requests.get(target), snap.requests.values())
     p.require(action in ("remove", "rename") and target in roster.members)
     if action == "rename":
         p.name_check(values.get("name"), roster.members.values(), target)
@@ -320,7 +325,10 @@ def _write(store, data, repo, snap, plan, config):
     elif action in ("approve", "reject"):
         request = plan["request"]
         p.require(0 <= time.time() - p.timestamp(request["at"]) < 86400, STALE)
-        changes[remote.REQUESTS + "/" + request["id"] + ".json"] = remote.DELETE
+        # With one let in, the others of its name cannot be any more: the name is taken.
+        done = [r["id"] for r in snap.requests.values() if action == "approve" and
+                r["name"].casefold() == request["name"].casefold()]
+        changes |= {remote.REQUESTS + "/" + id + ".json": remote.DELETE for id in (request["id"], *done)}
         fields = dict(p.profile(request), request=request["request_hash"])
         kind = "add"
     elif action in ("remove", "rename"):
@@ -335,7 +343,9 @@ def _write(store, data, repo, snap, plan, config):
         changes[remote.LOG] = (b"100644" if snap.raw else b"000000", b"100644", raw)
         if action == "approve":   # in the same commit: the new computer believes in the list by this alone
             proof = p.prove(p.pairing_key(plan["code"], request["nonce"]), "pair-old", roster.tail)
-            changes[remote.PAIR + "/" + request["id"] + ".json"] = (*remote.ADD, p.canonical(dict(proof=proof)))
+            name = request["id"] + ".json"
+            before = snap.objects(remote.PAIR).get(name, remote.ADD)[0]   # whatever somebody has put there
+            changes[remote.PAIR + "/" + name] = (before, b"100644", p.canonical(dict(proof=proof)))
         if action == "reset":
             data["epoch"] = roster.reset
     git = snap.git
@@ -474,7 +484,7 @@ def change(config, store, action, values, token=None, runner=None):
         p.require(data.get("status") == "active", STALE)
         request = next((r for r in data["requests"] if r["id"] == values.get("id")), None)
         plan = _base_plan(action, data["repo"], data["tail"])
-        return _preview(store, _decision(plan, values, request), None)
+        return _preview(store, _decision(plan, values, request, data["requests"]), None)
     with FileLock(store.data / "devices.lock", stale_after=None, wait=3):
         data = store.read().get("devices", {})
         if action == "enable":

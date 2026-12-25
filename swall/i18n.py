@@ -945,6 +945,9 @@ _DIAGNOSTICS = {
     "配对码是对的，但那台电脑看到的设备名单和这台的不一样，仓库可能被人改过。请拒绝，并检查 GitHub 账号的安全": (
         "The code is right, but that computer was shown a different device list. Someone may have changed the repository. Reject the request and check your GitHub account security.",
         "コードは正しいものの、相手の PC が読んだ端末リストはこの PC のものと異なります。リポジトリが書き換えられた可能性があります。拒否して、GitHub アカウントの安全を確認してください。"),
+    "这份连接申请是更新前发出的，不能再用，请重新连接": (
+        "This connection request was sent before the update and can no longer be used. Please reconnect.",
+        "この接続リクエストは更新前に送信されたため、使用できません。再接続してください。"),
     "无法确认这份设备名单是真的，仓库可能被人改过。请重新连接，还是这样就检查一下 GitHub 账号的安全": (
         "Could not confirm that this device list is genuine. Someone may have changed the repository. Reconnect; if this happens again, check your GitHub account security.",
         "この端末リストが本物か確認できません。リポジトリが書き換えられた可能性があります。再接続してください。繰り返す場合は、GitHub アカウントの安全を確認してください。"),
@@ -958,7 +961,9 @@ _DIAGNOSTICS = {
     "仓库已存在，不会覆盖。请检查设备标记后连接或更换仓库名": (
         "Repository already exists. Check the device marker and connect or choose another name.",
         "既存のリポジトリは上書きできません。マーカーを確認して接続するか、別の名前を選んでください。"),
-    "设备名已使用": ("Device name already in use.", "この端末名は使用中です。"),
+    "名单里已有同名的电脑，请换个名字": (
+        "A computer with this name is already on the list. Choose another name.",
+        "同じ名前の PC がすでにリストにあります。別の名前にしてください。"),
     "请填写 1 至 40 个可显示字符": ("Use 1–40 printable characters.", "表示できる文字を 1～40 文字入力してください。"),
     "本机密钥与名单不符": ("This device's signing key does not match the device list.", "この端末の署名鍵が端末リストと一致しません。"),
     "仓库名请用 1 至 80 个英文字母、数字、短横线或下划线，以字母或数字开头": (

@@ -2613,6 +2613,11 @@
     }, 1000);
   }
 
+  // This computer was connected, or asked to be, and has to ask anew.
+  function mustReconnect(dev) {
+    return Boolean(dev) && ["removed", "expired", "rejected", "reset"].includes(dev.status);
+  }
+
   function renderDevicesCard() {
     if (!ghDevicesCardEl) return;
     var ghToolOk = Boolean(state.status && state.status.git && state.status.git.available && state.status.gh && state.status.gh.available);
@@ -2629,7 +2634,7 @@
     var isWaiting = devSt.status === "waiting";
     var done = devSt.status !== "active" ? "" : state.devices.justConnected ? "dev_connected"
       : state.devices.justReset ? "dev_reset_done" : "";
-    var reconnect = ["removed", "expired", "rejected"].includes(devSt.status);
+    var reconnect = mustReconnect(devSt);
     if (reconnect) repos = [devSt];
     var isDiscoverable = reconnect || (devSt.status === "disabled" && repos.length > 0);
     if (!isWaiting) {
@@ -2684,7 +2689,7 @@
     var sep = DotBridgeI18n.listSep();
     var namesStr = devList.map(function (d) { return (d && (d.name || d.id)) || ""; }).filter(Boolean).join(sep);
 
-    ghDevicesPillEl.textContent = t(devSt.status === "removed" ? "dev_pill_disconnected" : "dev_pill_not_connected");
+    ghDevicesPillEl.textContent = t(["removed", "reset"].includes(devSt.status) ? "dev_pill_disconnected" : "dev_pill_not_connected");
     ghDevicesDescEl.textContent = reconnect && devSt.warning ? devSt.warning : DotBridgeI18n.TN("shell.devices_found", devList.length, { names: namesStr });
     ghDevicesDescEl.classList.remove("is-hidden-el");
 
@@ -2732,7 +2737,7 @@
 
   function selectedDiscoveredRepo() {
     var dev = state.devices.status;
-    if (dev && ["removed", "expired", "rejected"].includes(dev.status)) return dev;
+    if (mustReconnect(dev)) return dev;
     var repos = state.devices.repositories || [];
     if (!repos.length) return null;
     return repos[state.devices.selectedRepoIdx] || repos[0];

@@ -2338,7 +2338,7 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 
 状态的 `devices` 和 `requests` 就是设备列表和有效申请列表。设备 ID 是 32 个十六进制字符。`synced_at` 是本机同步时间，`last_activity` 是对端最近一次可核实的签名活动时间，未知时为 null。不要用它推断在线状态。申请卡给一个输入框，用户照新机屏幕输入配对码，输对了才能点允许；申请里不带码。没有 `proof` 的申请来自旧版，只能拒绝，并提示先更新那台电脑。`listed` 表示新机看到的名单就是本机这份。新机的 `code` 是要到另一台电脑上输入的配对码（8 个字符，中间有空格），只在 `waiting` 时有。连接后自动关闭配对窗口。已移除、拒绝或过期时可重新连接。
 
-仅 `active` 可收发。`waiting` 等待批准，`rejected` 表示申请被拒绝、删除或替换，或者无法确认名单是输入了配对码的那台电脑写的，`expired` 已满 24 小时，`removed` 本机已移除。`reset` 表示别的设备重置，`alarm` 表示无法确认名单或身份，两者都应突出显示 `warning`。告警期间保留上次可信名单供查看。`notices` 在模块内显示，不弹窗。
+仅 `active` 可收发。`waiting` 等待批准，`rejected` 表示申请被拒绝、删除或替换，或者无法确认名单是输入了配对码的那台电脑写的，`expired` 已满 24 小时，`removed` 本机已移除。`reset` 表示别的设备重置，`alarm` 表示无法确认名单或身份，两者都应突出显示 `warning`。`reset` 与前三种一样，重新 join 即可。告警期间保留上次可信名单供查看。`notices` 在模块内显示，不弹窗。
 
 #### `client_devices_dismiss_notice(notice_id)`
 
@@ -2414,7 +2414,7 @@ create 和 join 成功时返回 `group` 和 `open_once`。`open_once` 为 true �
 | --- | --- | --- |
 | enable | `{name,repository?}` | 新建私库，默认 dot-bridge-remote-control，已有仓库不会覆盖 |
 | join、reset | `{name,key,tail}` | 用发现或状态结果的仓库和尾哈希，首次操作可省略 name 使用电脑名 |
-| approve | `{id,request_hash,code}` | `code` 是用户照新机屏幕输入的配对码，大小写、空格、O 与 0、I/L 与 1 都不分。预览就会核对，不对则失败 |
+| approve | `{id,request_hash,code}` | `code` 是用户照新机屏幕输入的配对码，大小写、空格、O 与 0、I/L 与 1 都不分。预览就会核对，不对则失败。新机申请过两次时，两份同名，码对上哪份就允许哪份，见预览的 `request` |
 | reject | `{id,request_hash}` | 核对预览的 request |
 | rename | `{id,name}` | 名字可显示、1 至 40 字符、不区分大小写去重 |
 | remove | `{id}` | 对照 target 二次确认，可移除自己 |

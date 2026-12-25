@@ -73,8 +73,9 @@ def verify(public, purpose, value):
 
 def new_code():
     """What a computer that wants to connect shows, for the user to type on one that is connected. It never goes into
-    the repository, and is made anew for each request: whoever can write there would have to guess it within the day a
-    request lasts, at the price of one pairing_key each time."""
+    the repository, and is made anew for each request: whoever can write there would have to find it among 2**40, at
+    the price of one pairing_key each. One that is connected takes it for the day a request lasts. The computer that
+    shows it goes by it until it asks anew, as it may be switched on again long after it was allowed."""
     return "".join(secrets.choice(CODE) for _ in range(8))
 
 
@@ -127,7 +128,7 @@ def name_check(name, members=(), exclude=None):
     require(isinstance(name, str) and 1 <= len(name) <= 40 and name.isprintable()
             and name == name.strip(), "请填写 1 至 40 个可显示字符")
     require(all(m["id"] == exclude or m["name"].casefold() != name.casefold()
-                for m in members), "设备名已使用")
+                for m in members), "名单里已有同名的电脑，请换个名字")
 
 
 def profile(value):

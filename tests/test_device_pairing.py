@@ -128,12 +128,12 @@ class PairingTests(unittest.TestCase):
 
     # ---- What must hold
 
-    def not_believed(self):
+    def not_believed(self, why=remote.UNPROVED):
         """The new computer is not connected, says why, and never is by that request."""
         for _ in range(2):
             status = self.sync(self.b)
             self.assertEqual((status["status"], status["warning"], status["devices"], status["code"]),
-                             ("rejected", remote.UNPROVED, [], None))
+                             ("rejected", why, [], None))
 
     def connected(self, *names):
         for store in (self.a, self.b):
@@ -280,6 +280,82 @@ class PairingTests(unittest.TestCase):
         self.do(self.a, "rename", id=self.me(self.a), name="Study")
         self.connected("Study", "Notebook")
 
+    def reset(self, store, name):
+        self.sync(store)
+        self.do(store, "reset", name=name, tail=p.fold(self.log()).tail)
+
+    def test_the_list_may_be_reset_before_it_is_allowed(self):
+        code = self.ask()
+        self.reset(self.a, "Study")
+        self.assertEqual((self.sync(self.b)["status"], devices.status(self.b)["code"]), ("waiting", code))
+        self.allow(code)
+        self.connected("Study", "Notebook")
+        self.connected("Study", "Notebook")       # and it stays so
+        self.reset(self.a, "Room")                # one that comes later is told of
+        status = self.sync(self.b)
+        self.assertEqual(status["status"], "reset")
+        self.assertIn("『Room』", status["warning"])
+        self.allow(self.ask())                    # and it can connect again
+        self.connected("Room", "Notebook")
+
+    def test_a_reset_by_somebody_else_while_it_waits(self):
+        self.ask()
+        other, seed = self.stranger()
+        false = self.line(self.log(), seed, other["id"], "reset", other)
+        self.put(remote.LOG, false)
+        self.assertEqual(self.sync(self.b)["status"], "waiting")
+        self.put(remote.LOG, self.added(false, other["id"], seed))
+        self.not_believed()
+
+    def test_the_code_of_the_last_request_is_taken_on_either_card(self):
+        for last in (False, True):
+            with self.subTest(last=last):
+                first = self.ask()
+                self.b = self.store(f"Notebook again {last}")     # its data is gone: it does not know that it has asked
+                code, me = self.ask(), self.me(self.b)
+                cards = {row["id"]: dict(id=row["id"], request_hash=row["request_hash"])
+                         for row in self.sync(self.a)["requests"]}
+                self.assertEqual(len(cards), 2)
+                card, = [card for id, card in cards.items() if (id == me) == last]
+                self.assertNotEqual(first, code)
+                self.do(self.a, "approve", **card, code=code)
+                self.assertFalse(self.files(remote.REQUESTS))     # no other of that name can be allowed any more
+                self.connected("Desk", "Notebook")
+                self.do(self.a, "remove", id=me)
+                self.b = self.store(f"Notebook new {last}")
+        self.ask()
+        self.request_shown()
+        first, self.b = self.me(self.b), self.store("Notebook at last")
+        code = self.ask()
+        card, = [row for row in self.sync(self.a)["requests"] if row["id"] == first]
+        self.do(self.a, "reject", id=first, request_hash=card["request_hash"])   # that one alone
+        self.allow(code)
+        self.connected("Desk", "Notebook")
+
+    def test_how_many_requests_a_code_is_tried_on(self):
+        self.ask()
+        card = self.request_shown()
+        for number in range(9):
+            other, seed = self.stranger(f"Notebook {number}")
+            row = dict(self.request(), **dict(other, name="Notebook 9" if number == 8 else "Notebook"))
+            del row["sig"]
+            if number == 7:
+                row = {key: value for key, value in row.items() if key not in ("v", "seen", "proof")}
+            self.put(remote.REQUESTS + "/" + row["id"] + ".json", p.sign(seed, "request", row))
+        self.assertEqual(len(self.sync(self.a)["requests"]), 10)
+        with self.a.edit() as state:
+            late = next(row for row in state["devices"]["requests"] if row["id"] != card["id"] and "proof" in row)
+            late["at"] = "2026-01-02T12:00:00Z"
+            state["devices"]["requests"].sort(   # those that it is not to be tried on, first
+                key=lambda row: row["id"] not in (card["id"], late["id"]) and row["name"] == "Notebook" and "proof" in row)
+        tried = []
+        with patch.object(p, "knows", lambda request, code: tried.append(request)):
+            with self.assertRaisesRegex(ValueError, p.WRONG_CODE):
+                devices.change(self.world.config, self.a, "approve", dict(card, code="0" * 8))
+        self.assertEqual((len(tried), tried[0]["id"], {row["name"] for row in tried}), (5, card["id"], {"Notebook"}))
+        self.assertTrue(all("proof" in row and row["id"] != late["id"] for row in tried))
+        self.assertEqual(len({row["id"] for row in tried}), 5)
+
     def test_a_request_that_is_not_from_where_the_code_is_shown(self):
         code = self.ask()
         true = self.request()
@@ -379,7 +455,14 @@ class PairingTests(unittest.TestCase):
             data.update(code="482 913", request_hash=p.digest(p.canonical(old)))
         self.assertEqual((self.sync(self.b)["status"], devices.status(self.b)["code"]), ("waiting", None))
         self.put(remote.LOG, self.added(self.log(), self.me(self.a), self.seed(self.a)))
-        self.not_believed()
+        self.put(remote.REQUESTS + "/" + old["id"] + ".json", None)
+        self.not_believed(remote.BEFORE)
+        # It is on the list by that, under its name.
+        tail = p.fold(self.log()).tail
+        with self.assertRaisesRegex(ValueError, "请换个名字"):
+            self.do(self.b, "join", name="notebook", key="u/devices", tail=tail)
+        self.allow(self.do(self.b, "join", name="Laptop", key="u/devices", tail=tail)["code"])
+        self.connected("Desk", "Notebook", "Laptop")
 
     def test_those_connected_before_stay_connected(self):
         self.allow(self.ask())
@@ -391,6 +474,51 @@ class PairingTests(unittest.TestCase):
             self.put(remote.PAIR + "/" + self.me(self.b) + ".json", None)
             self.connected("Desk", "Notebook")
             self.assertIsNone(devices.status(self.b)["code"])
+
+
+@unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
+class NotConnectedTests(unittest.TestCase):
+    def test_what_is_offered_after_a_reset(self):
+        node(self, r"""
+for (const [status, offered] of [["reset", true], ["removed", true], ["alarm", false]]) {
+  const asked = [];
+  const page = openPage("drawer.html", {api: {
+    client_handshake: () => ({ok: true, language: "en"}), client_chat_target: () => ({ok: true, group: null}),
+    drawer_data: () => ({ok: true, language: "en", groups: [{group: "o/a"}], pending: [], starred: [], status: {}}),
+    client_devices_preview: (action, values) => { asked.push([action, values]); return {ok: false, error: "Offline"}; },
+    client_devices_status: () => ({ok: true, status, warning: "Check your account", key: "o/d", tail: "t", me: "a",
+      default_name: "Laptop", devices: [{id: "b", name: "Desk"}], requests: []})}});
+  await page.ready;
+  const box = document.querySelector(".device-banner");
+  assert.ok(box.textContent.includes("Check your account"));
+  assert.deepEqual(box.querySelectorAll("button").map(b => b.textContent), offered ? ["Reconnect", "Old devices unavailable? Reset device list"] : [], status);
+  if (!offered) continue;
+  page.fire(button(box, "Reconnect"), "click");
+  page.fire(document.querySelector(".device-modal-confirm"), "click");
+  await page.settle();
+  assert.deepEqual(asked, [["join", {name: "Laptop", key: "o/d", tail: "t"}]], status);
+}
+""")
+
+    def test_what_removing_a_computer_does_not_do(self):
+        node(self, r"""
+for (const [id, says] of [["b", true], ["a", false]]) {
+  const page = openPage("drawer.html", {api: {
+    client_handshake: () => ({ok: true, language: "en"}), client_chat_target: () => ({ok: true, group: null}),
+    drawer_data: () => ({ok: true, language: "en", groups: [{group: "o/a"}], pending: [], starred: [], status: {}}),
+    client_devices_preview: (action, values) => ({ok: true, preview_hash: "h", target: {id: values.id, name: "It"}}),
+    client_devices_status: () => ({ok: true, status: "active", key: "o/d", tail: "t", me: "a", requests: [],
+      devices: [{id: "a", name: "Here", local: true}, {id: "b", name: "Desk"}]})}});
+  await page.ready;
+  page.fire(document.querySelector(".devices-menu-btn"), "click");
+  page.fire(button(document.body, "Manage devices"), "click");
+  const row = document.querySelectorAll(".device-manage-row").find(row => row.textContent.includes(id === "a" ? "Here" : "Desk"));
+  page.fire(button(row, "Remove"), "click");
+  await page.settle();
+  const body = document.querySelector(".device-modal-body").textContent;
+  assert.equal(body.includes("github.com/settings/applications") && body.includes("GitHub CLI"), says, id);
+}
+""")
 
 
 @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")

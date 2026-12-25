@@ -31,6 +31,7 @@ DELETE = (b"100644", b"000000", None)
 INVALID = "设备仓库缺少有效标记或版本不支持"
 HOST_ERROR = "请核对 GitHub 账号、私有状态和设备仓库身份"
 UNPROVED = "无法确认这份设备名单是真的，仓库可能被人改过。请重新连接，还是这样就检查一下 GitHub 账号的安全"
+BEFORE = "这份连接申请是更新前发出的，不能再用，请重新连接"
 
 
 def marker(raw):
@@ -183,7 +184,7 @@ def snapshot(git, repo, previous):
     me = repo["me"]
     if "pair" in previous and (not previous["pair"] or previous["tail"] not in roster.tails):
         snap.status, snap.warning = "rejected", UNPROVED
-    elif roster.reset != previous["epoch"]:
+    elif roster.reset != previous["epoch"] and "pair" not in previous:   # one that waits may be let in after a reset
         snap.status = "reset"
         snap.warning = f"设备名单已被『{roster.reset_name}』重置，本机已不在名单内。如果不是你本人操作，请立即检查 GitHub 账号安全"
     elif me in roster.members:
@@ -191,7 +192,7 @@ def snapshot(git, repo, previous):
                   and roster.requests.get(me) == previous.get("request_hash"), p.ALARM)
         snap.status = "active"
         if not _proved(snap, previous):
-            snap.status, snap.warning = "rejected", UNPROVED
+            snap.status, snap.warning = "rejected", UNPROVED if "pair" in previous else BEFORE
     elif me in roster.known:
         snap.status, snap.warning = "removed", "本机已断开连接，已停止收发消息"
     else:

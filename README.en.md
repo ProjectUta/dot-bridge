@@ -179,7 +179,7 @@ Only each computer knows where its project folder is, and the path is hidden whe
 
 While pairing or chatting, the client checks for device updates between scheduled scans. To reconnect a removed computer, select **Reconnect** in **Remote Sessions** and enter the new pairing code.
 
-Repository collaborators can read your messages. Keep keys, verification codes and other sensitive information out of them. Removing a computer under **Manage devices** leaves the repository’s commit history intact.
+Repository collaborators can read your messages. Keep keys, verification codes and other sensitive information out of them. Removing a computer under **Manage devices** leaves the repository’s commit history intact. If a computer is lost or no longer yours, removing it is not enough: it is still signed in to GitHub and can still read and change the device repository. Open [your GitHub application settings](https://github.com/settings/applications), revoke “GitHub CLI”, then sign in to GitHub again on every computer you keep.
 
 ## Everyday use
 

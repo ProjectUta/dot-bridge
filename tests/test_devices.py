@@ -153,6 +153,15 @@ class DevicesTests(DevicesFixture):
         self.assertFalse(api.client_chat_target()["chat_open"])
         api._present_chat.assert_not_called()
 
+    def test_a_computer_is_connected_whatever_is_in_the_place_of_its_proof(self):
+        request = self.start()
+        path = remote.PAIR + "/" + request["id"] + ".json"
+        self.edit(path, b"{}")
+        self.sync(self.a)
+        self.apply(self.a, "approve", **request)
+        self.assertNotEqual(Git(self.origin).blob("main", path), b"{}")
+        self.assertEqual(self.sync(self.b)["status"], "active")
+
     def test_remove_rejoin_reset(self):
         a, b = self.pair()
         self.assertFalse(self.a.client_devices_preview("rename", dict(id=b, name="DESK"))["ok"])

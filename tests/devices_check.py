@@ -598,6 +598,7 @@ class DevicesJourney(unittest.TestCase):
         warning = self.a.drawer.locator(".device-banner--danger")
         expect(warning).to_contain_text("设备名单已被『笔记本』重置")
         expect(warning).to_contain_text("检查 GitHub 账号安全")
+        expect(warning.get_by_role("button", name="重新连接")).to_be_enabled()
         expect(self.a.drawer.locator("button.device-nav-item")).to_be_disabled()
         self.assert_paused(self.a, new_id)
         self.shot(self.a.drawer, "26-reset-warning")

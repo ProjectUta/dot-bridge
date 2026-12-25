@@ -1607,6 +1607,24 @@
       return promo;
     }
 
+    // What to do where this computer is not on the list any more.
+    function offerReconnect(box, data) {
+      var actRow = el("div", "device-banner-actions");
+      var reconnectBtn = el("button", "devices-enable-btn", t("reconnect_btn"));
+      reconnectBtn.addEventListener("click", function () {
+        openReconnectModal();
+      });
+      actRow.appendChild(reconnectBtn);
+      box.appendChild(actRow);
+      if (data.key && data.tail) {
+        var resetLink = el("button", "device-link-btn", t("reset_link"));
+        resetLink.addEventListener("click", function () {
+          openResetModal(data.key, data.tail, data.devices || []);
+        });
+        box.appendChild(resetLink);
+      }
+    }
+
     function buildStatusBox(data, statusKind) {
       if (statusKind === "waiting") {
         var waitBox = el("div", "device-banner device-banner--info");
@@ -1621,20 +1639,7 @@
       if (statusKind === "rejected" || statusKind === "expired" || statusKind === "removed") {
         var warnBox = el("div", "device-banner device-banner--warn");
         warnBox.appendChild(el("div", "device-banner-text", data.warning || t("status_" + statusKind)));
-        var actRow = el("div", "device-banner-actions");
-        var reconnectBtn = el("button", "devices-enable-btn", t("reconnect_btn"));
-        reconnectBtn.addEventListener("click", function () {
-          openReconnectModal();
-        });
-        actRow.appendChild(reconnectBtn);
-        warnBox.appendChild(actRow);
-        if (data.key && data.tail) {
-          var resetLink = el("button", "device-link-btn", t("reset_link"));
-          resetLink.addEventListener("click", function () {
-            openResetModal(data.key, data.tail, data.devices || []);
-          });
-          warnBox.appendChild(resetLink);
-        }
+        offerReconnect(warnBox, data);
         return warnBox;
       }
       var dangerBox = el("div", "device-banner device-banner--danger");
@@ -1645,6 +1650,7 @@
         dangerBox.appendChild(el("div", "device-banner-text", data.warning));
       }
       dangerBox.appendChild(el("div", "device-request-hint", t("sending_paused")));
+      if (statusKind === "reset") offerReconnect(dangerBox, data);
       return dangerBox;
     }
 
@@ -2312,6 +2318,7 @@
               isSelf ? t("remove_self_warning") : t("remove_warning", { name: target.name || dev.name || "" }));
             warn.setAttribute("role", "alert");
             body.appendChild(warn);
+            if (!isSelf) body.appendChild(el("div", "device-dialog-hint", t("remove_access")));
 
             var grid = el("div", "device-kv-grid");
             addKv(grid, t("kv_device_name"), target.name || dev.name);

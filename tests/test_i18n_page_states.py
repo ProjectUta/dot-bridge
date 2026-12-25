@@ -666,10 +666,16 @@ assert.deepEqual([$("next-btn").disabled, $("footer-note").textContent], [false,
 
     def test_a_request_that_never_connected_is_not_called_disconnected(self):
         node(self, r"""
-for (const [status, words] of [["rejected", "Not connected"], ["expired", "Not connected"], ["removed", "Disconnected"]]) {
+for (const [status, words] of [["rejected", "Not connected"], ["expired", "Not connected"], ["removed", "Disconnected"], ["reset", "Disconnected"]]) {
   const page = openPage("setup.html", {search: "?preview=1&lang=en&state=logged-in&step=github&devices=" + status, hash: ""});
   await page.settle();
   assert.equal($("gh-devices-pill").textContent, words, status);
+  assert.equal($("gh-devices-join-btn").textContent, "Reconnect", status);
+  page.fire($("gh-devices-join-btn"), "click");
+  await page.settle();
+  page.fire($("setup-dialog-confirm"), "click");
+  await page.settle();
+  assert.equal($("gh-devices-code").textContent, "7K3M Q9TX", status);
 }
 """)
 
