@@ -6,7 +6,6 @@ in the folder tests are hand-written (.git/config, .git/HEAD, the names in .brid
 """
 import builtins
 import contextlib
-from functools import partial
 import io
 import json
 import os
@@ -233,7 +232,6 @@ class ListTests(FolderFixture):
         self.store = Store(self.data)
         self.config = dict(repos=[])
         self.enterContext(patch.object(workdirs, "HOME", self.home))
-        self.enterContext(patch.object(workdirs, "groups", partial(workdirs.groups, root=self.root)))
         write_json(self.data / "settings.json", dict(default_workdir=str(self.default)))
 
     def joined(self, key, github=KEY, branch="main", **more):
@@ -369,8 +367,6 @@ class WindowTests(SubgroupFixture):
 
     def setUp(self):
         super().setUp()
-        # When TEMP lives inside the checkout, the fixture installation is still separate from b-work.
-        self.enterContext(patch.object(workdirs, "groups", partial(workdirs.groups, root=self.b_config.parent)))
         self.work = self.folder / "b-work"
         self.work.mkdir()
         self.b_store.data.mkdir(parents=True, exist_ok=True)
