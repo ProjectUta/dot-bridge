@@ -900,7 +900,10 @@ class FollowTests(_Open):
 
         stop = Mock()
         stop.wait.side_effect = ticks()
-        with patch.object(sys, "platform", "linux"), patch.object(handoff, "settle_sessions", settle), \
+        # The window's own checks of the theme and the screens are left out. For the rest a Mac stays one: its platform
+        # is part of how session_inbox.folder_key names the folder.
+        with patch.object(webui, "sys", Mock(wraps=sys, platform="linux")), \
+                patch.object(handoff, "settle_sessions", settle), \
                 patch.object(self.api, "_refresh") as refresh:
             webui._watch_ui(self.api, "token", stop)
         self.assertEqual((looks, refresh.call_count), ([None, None], 2))

@@ -190,7 +190,9 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(status["notes"], "Release <text>")
         self.assertEqual(self.api.client_notices()["notices"][0]["kind"], "update")
         self.assertEqual(self._fetch.call_count, 3)
-        with patch.object(updates.analyze, "run_analysis", return_value=({"opinion": "example"}, None)) as ai:
+        # The files of the Windows package: a Mac lists only what its installer installs (its own test, below).
+        with patch.object(updates.analyze, "run_analysis", return_value=({"opinion": "example"}, None)) as ai, \
+                patch.object(sys, "platform", "win32"):
             preview = self.api.client_update_preview()
             self.assertIn(b"Release <text>", ai.call_args.args[4])
         self.assertEqual(preview["model_opinion"], "example")

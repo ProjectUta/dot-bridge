@@ -873,7 +873,8 @@ class ClientApiTests(unittest.TestCase):
 
     def test_drawer_data_offers_the_hotkey_only_while_the_tray_registers_it(self):
         from swall import health
-        with patch.object(sys, "platform", "win32"):
+        # Which AI programs are here is not asked: that reads the registry, which a Mac has not.
+        with patch.object(sys, "platform", "win32"), patch.object(self.api, "_available_targets", return_value=[]):
             self.assertIs(self.api.drawer_data()["hotkey_ready"], False)       # no tray running
             tray = health.hold(self.store.data / health.TRAY_LOCK)            # the tray holds this while it runs
             self.assertIsNotNone(tray)

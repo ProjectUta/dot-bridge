@@ -1054,7 +1054,7 @@ class RemoteGroupTests(RemoteGroupsFixture):
                             ("Bash", dict(command="/tmp/x " + bash)), ("Bash", dict(command="X=1 " + bash)),
                             ("Bash", dict(command=bash + " > /tmp/x")), ("Bash", dict(command=bash + "\recho more")),
                             ("PowerShell", dict(command=command + " | iex")),
-                            ("PowerShell", dict(command=command.replace("& ", "& & "))),
+                            ("PowerShell", dict(command="& & " + command.removeprefix("& "))),
                             ("Bash", {}), ("Bash", dict(command=["rm"]))):
             with self.subTest(tool=tool, **given):
                 self.assertFalse(allowed(tool, **given))
