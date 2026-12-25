@@ -16,8 +16,8 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 
 import main
-from swall import (device_protocol as p, devices, i18n, live_wire, remote_brief, remote_groups as groups, remote_live, send,
-                   session_ask, session_brief, session_inbox, state as states)
+from swall import (device_protocol as p, devices, handoff, i18n, live_wire, remote_brief, remote_groups as groups, remote_live,
+                   send, session_ask, session_brief, session_inbox, state as states)
 from tests.test_remote_groups import RemoteGroupsFixture
 
 
@@ -699,6 +699,23 @@ class RemoteLiveTests(RemoteGroupsFixture):
         self.turn("p5")
         self.assertFalse(self.goes("p5"))
 
+    def test_a_letter_does_not_go_to_a_session_that_asks_nothing(self):
+        data, folder = self.b._store.data, self.folders["notebook"]
+        session_inbox.forget(data, "Work")
+        with patch.dict(os.environ, {session_ask.OPENED: "x.md"}):
+            self.hook("handoff-inbox", "Opened", prompt="Read x.md", permission_mode="bypassPermissions")
+            opened, = session_inbox.sessions(data, folder)
+            session_inbox.register(data, folder, "Opened", title="Opened", pid=os.getpid(), can_wake=True,
+                                   mode="bypassPermissions", opened="x.md")
+            self.assertEqual([row["default"] for row in handoff.open_sessions(self.b._store, folder)], [False])
+            session_inbox.deliver(data, folder, "[Dot Bridge] A friend's letter")
+            self.assertEqual(self.hook("handoff-inbox", "Opened", prompt="Go on", permission_mode="bypassPermissions"), "")
+            session_inbox.deliver(data, folder, "[Dot Bridge] Chosen for it", session=opened["id"])
+            told = self.hook("handoff-inbox", "Opened", prompt="Go on", permission_mode="bypassPermissions")
+            self.assertIn("Chosen for it", told)
+            self.assertNotIn("A friend's letter", told)
+        self.assertIn("A friend's letter", self.hook("handoff-inbox", prompt="Hello", permission_mode="bypassPermissions"))
+
     def test_what_comes_while_it_is_allowed_everything_ends_that(self):
         self.everything()
         self.say("One more")
@@ -752,7 +769,7 @@ class RemoteLiveTests(RemoteGroupsFixture):
         self.assertFalse(self.goes(mode="plan"))
         data, folder = str(self.b._store.data), str(self.folders["notebook"])
         for path in (".claude/settings.local.json", "a/.claude/hooks/x.py", ".git/hooks/pre-commit", ".git/config", ".mcp.json",
-                     ".husky/pre-push", "C:/Users/me/.claude.json", "~/.gitconfig", str(self.home / "settings.json"),
+                     ".husky/pre-push", "C:/there/.claude.json", "~/.gitconfig", str(self.home / "settings.json"),
                      data + "/state.json", data.upper() + "\\state.json"):
             self.assertFalse(self.goes(tool="Write", file_path=path, content="x"), path)
             self.assertFalse(self.goes(tool="Edit", file_path=path, old_string="a", new_string="b"), path)
@@ -1037,6 +1054,25 @@ class LiveWireTests(unittest.TestCase):
         for bad in ("../x", "a" * 39, "g" * 40):
             with self.assertRaises(ValueError):
                 wire.read(bad)
+
+    def test_what_github_refuses(self):
+        def refused(code, after=None):
+            headers = Message()
+            if after is not None:
+                headers["Retry-After"] = after
+            wire = live_wire.Wire({}, "me/devices")
+            wire.token = "t"
+            with patch.object(wire.opener, "open", side_effect=HTTPError("https://api.github.com/x", code, "", headers, io.BytesIO())):
+                try:
+                    return wire.read("1" * 40), wire.token
+                except send.DeliveryOffline as error:
+                    return getattr(error, "wait", None), wire.token
+        for code, after, wait in ((403, None, 600), (429, None, 600), (429, "30", 600), (403, "1800", 1800),
+                                  (429, "999999", 7200), (403, "Fri, 25 Dec 2026 00:00:00 GMT", 600), (500, "1800", None)):
+            with self.subTest(code=code, after=after):
+                self.assertEqual(refused(code, after), (wait, "t"))
+        self.assertEqual(refused(404), (None, "t"))     # nothing is there
+        self.assertEqual(refused(401), (None, None))    # the login is read again next time
 
 
 if __name__ == "__main__":
