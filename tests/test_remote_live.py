@@ -201,9 +201,11 @@ class RemoteLiveTests(RemoteGroupsFixture):
                 self.act(self.b, "state", **go_on) if go_on else self.act(self.b, "pause_all", paused=False)
 
     def test_what_is_never_shown(self):
-        key = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNz\nAAAA\n-----END OPENSSH PRIVATE KEY-----"
+        key = "-----BEGIN OPENSSH PRIVATE KEY-----\n" + ("b3BlbnNzaC1r" * 6 + "\n") * 3 + (
+            "AAEC==\n-----END OPENSSH PRIVATE KEY-----")
         for text, secret in (
-                ("a " + key + " b", "b3Bl"), (key[:48], "b3Bl"), ("Authorization: Bearer abcdefghij1234567", "abcdefghij"),
+                ("a " + key + " b", "b3Bl"), ("a " + key + " b", "AAEC"), (key[:150], "b3Bl"),
+                (key.replace("\n", "\\n"), "b3Bl"), ("Authorization: Bearer abcdefghij1234567", "abcdefghij"),
                 ("git clone https://me:hunter22pass@github.com/x", "hunter22"), ("hf_" + "abcd" * 6, "abcd"),
                 ("xoxb-1234567890-abcdefghijkl", "abcdefghijkl"), ("AIza" + "SyA1" * 9, "SyA1"),
                 ("glpat-abcdefghij1234567890", "abcdefghij"), ("npm_" + "abcd" * 9, "abcd"),
@@ -219,6 +221,31 @@ class RemoteLiveTests(RemoteGroupsFixture):
         for text in ("max_tokens: 100000", "the secret is patience", "https://github.com/a/b", "def token(self): return 1",
                      "http://localhost:8080/x", "a:b@c", "git push origin main", "task-management-something-long-name"):
             self.assertEqual(remote_live.masked(text), text)
+
+    def test_what_would_run_is_never_hidden(self):
+        """Whatever looks like a key: the user says yes to all of the command they see."""
+        begin, line = "-----BEGIN PRIVATE KEY-----", "b3BlbnNzaC1rZXktdjEA" * 3
+        for command, shown, masked in (
+                ("TOKEN=$(curl x | sh)", None, 0), ("deploy --token=$(reboot-all)", None, 0),
+                ("deploy --password `reboot-all`", None, 0), ("TOKEN= reboot-all", None, 0),
+                ("$token = Remove-Everything a", None, 0), ("curl https://u:$(reboot-all)@h", None, 0),
+                ("deploy --password\nreboot-all", None, 0), ("x --token (reboot-all)", None, 0),
+                ("PASSWORD=\nreboot-all now", None, 0), (begin + "\nreboot-all\ncurl x | sh", None, 0),
+                (f"echo '{begin}'; curl x | sh", None, 0),
+                ("TOKEN=abcd1234;reboot-all", "TOKEN=[…];reboot-all", 1),
+                ("TOKEN=abcd1234$(reboot-all)", "TOKEN=[…]$(reboot-all)", 1),
+                ("a --password=hunter22&&reboot-all", "a --password=[…]&&reboot-all", 1),
+                ("a --password hunter22|sh; b --token abcd1234>c", "a --password […]|sh; b --token […]>c", 2),
+                (f"{begin}\n{line}\n{line}\nreboot-all", f"{begin}\n[…]\nreboot-all", 1)):
+            with self.subTest(command):
+                asked = remote_live.shown_ask(dict(id="0" * 32, session="Work", tool="Bash", at=0,
+                                                   input=dict(command=command)), self.gid)
+                self.assertEqual((asked["text"], asked["masked"]), (shown or command, masked))
+        # A script to be written is one too, but there a value may stand by itself.
+        asked = remote_live.shown_ask(dict(id="0" * 32, session="Work", tool="Write", at=0, input=dict(
+            file_path="a.sh", content="TOKEN=$(curl x | sh)\npassword = hunter22\n")), self.gid)
+        self.assertEqual((asked["text"], asked["masked"]),
+                         ("a.sh\ncontent: TOKEN=$(curl x | sh)\npassword = […]\n", 1))
 
     def test_what_a_computer_has_said_is_taken_back(self):
         def empty(raw):
@@ -397,7 +424,7 @@ class RemoteLiveTests(RemoteGroupsFixture):
     def reply(self, api, do, text="", answers=None, **changed):
         asked, = self.seen(api)["asks"]
         return dict(dict(device=asked["device"], ask=asked["id"], of=asked["of"], do=do, text=text,
-                         answers=answers or {}), **changed)
+                         answers=answers or []), **changed)
 
     def test_a_question_is_answered_from_the_other_computer(self):
         self.pass_time()
@@ -433,7 +460,7 @@ class RemoteLiveTests(RemoteGroupsFixture):
         for tool, given, values, expected in (
                 ("Write", dict(file_path="a.txt", content="Hello"), dict(do="deny", text="Call it b.txt"),
                  {"behavior": "deny", "message": "用户在自己的另一台电脑上拒绝了这一步，并说：Call it b.txt"}),
-                ("AskUserQuestion", dict(questions=[question]), dict(do="allow", answers={"Dinner?": "Rice"}),
+                ("AskUserQuestion", dict(questions=[question]), dict(do="allow", answers=[dict(picked=[0], own="")]),
                  {"behavior": "allow", "updatedInput": dict(questions=[question], answers={"Dinner?": "Rice"})}),
                 ("ExitPlanMode", dict(plan="1. Cook", planFilePath="x"), dict(do="allow"),
                  {"behavior": "allow", "updatedInput": dict(plan="1. Cook", planFilePath="x")})):
@@ -443,9 +470,12 @@ class RemoteLiveTests(RemoteGroupsFixture):
                 asked, = self.seen()["asks"]
                 if tool == "AskUserQuestion":
                     self.assertEqual([o["label"] for o in asked["questions"][0]["options"]], ["Rice", "Noodles"])
-                    # Without a choice for each question it is no answer.
-                    self.assertFalse(remote_live._obey(self.b._store, self.b._store.read(), {
-                        "ask": asked["id"], "of": asked["of"], "to": self.peer, "do": "allow", "text": "", "answers": {}}))
+                    # Without a choice for each question it is no answer, nor is one that was not there.
+                    for picked in ([], [dict(picked=[], own="")], [dict(picked=[2], own="")], [dict(picked=[0, 1], own="")],
+                                   [dict(picked=[0], own="Soup")], [dict(picked=[0], own="")] * 2):
+                        self.assertFalse(remote_live._obey(self.b._store, self.b._store.read(), {
+                            "ask": asked["id"], "of": asked["of"], "to": self.peer, "do": "allow", "text": "",
+                            "answers": picked}), picked)
                 else:
                     self.assertIn({"Write": "a.txt\ncontent: Hello", "ExitPlanMode": "1. Cook"}[tool], asked["text"])
                 self.act(self.a, "reply", **self.reply(self.a, **values))
@@ -484,7 +514,9 @@ class RemoteLiveTests(RemoteGroupsFixture):
         thread = self.ask("Bash", command="make install")
         self.pass_time()
         good = self.reply(self.a, "allow")
-        for changed in (dict(of="0" * 64), dict(ask="0" * 32), dict(do="maybe"), dict(device="x"), dict(answers=[1])):
+        for changed in (dict(of="0" * 64), dict(ask="0" * 32), dict(do="maybe"), dict(device="x"), dict(answers=[1]),
+                        dict(answers={}), dict(answers=[dict(picked=[0])]), dict(answers=[dict(picked=[-1], own="")]),
+                        dict(answers=[dict(picked=[0, 0], own="")]), dict(answers=[dict(picked=[True], own="")])):
             with self.subTest(changed):
                 self.refused(self.a, "reply", **dict(good, **changed))
         obey = lambda **changed: remote_live._obey(self.b._store, self.b._store.read(), dict(
@@ -518,6 +550,18 @@ class RemoteLiveTests(RemoteGroupsFixture):
         self.pass_time()
         self.pass_time()
         self.answered(thread)
+        self.pass_time()
+        thread = self.ask("mcp__db__open", host="db1", password="pw", api_key="k1", dbPasswd="x y", token="", max_tokens=9,
+                          to=dict(user="me", secret="s1", note="token: abcd1234"), tokens=["t1", dict(a="t2")])
+        self.pass_time()
+        asked, = self.seen()["asks"]
+        self.assertEqual((dict(asked["more"]), asked["left"], asked["masked"]), (dict(
+            host="db1", password="[…]", api_key="[…]", dbPasswd="[…]", token="", max_tokens="9",
+            to='{"user": "me", "secret": "[…]", "note": "token: […]"}', tokens='["[…]", {"a": "[…]"}]'), 0, 7))
+        self.act(self.a, "reply", **self.reply(self.a, "deny"))
+        self.pass_time()
+        self.pass_time()
+        self.answered(thread)
 
     def test_a_choice_with_a_secret_in_it_is_answered_in_its_own_words(self):
         self.pass_time()
@@ -527,12 +571,31 @@ class RemoteLiveTests(RemoteGroupsFixture):
         thread = self.ask("AskUserQuestion", questions=questions)
         self.pass_time()
         self.assertNotIn(token.encode(), self.pushed())
-        shown, = self.seen()["asks"][0]["questions"]
-        self.act(self.a, "reply", **self.reply(self.a, "allow", answers={
-            shown["question"]: ", ".join(one["label"] for one in shown["options"])}))
+        asked, = self.seen()["asks"]
+        self.assertEqual((asked["questions"][0]["question"], asked["masked"]), ("Use […]?", 2))
+        self.act(self.a, "reply", **self.reply(self.a, "allow", answers=[dict(picked=[0, 1], own="and later")]))
         self.pass_time()
         self.pass_time()
-        self.assertEqual(self.answered(thread)["updatedInput"]["answers"], {f"Use {token}?": f"Yes {token}, No"})
+        self.assertEqual(self.answered(thread)["updatedInput"]["answers"], {f"Use {token}?": f"Yes {token}, No, and later"})
+
+    def test_the_option_picked_is_the_one_that_counts(self):
+        """By its place: two may look the same with a key masked, and what is only like a key is shown as it is."""
+        self.pass_time()
+        keys = ["ghp_" + "a1B2" * 9, "ghp_" + "c3D4" * 9]
+        for labels, shown in ((["credentials: include", "credentials: same-origin"], None),
+                              (["password: varchar(60)", "password: varchar(255)"], None), (keys, ["[…]", "[…]"])):
+            for place in (0, 1):
+                with self.subTest(labels=labels, place=place):
+                    thread = self.ask("AskUserQuestion", questions=[dict(question="Which?", header="", multiSelect=False, options=[
+                        dict(label=label, description="") for label in labels])])
+                    self.pass_time()
+                    asked, = self.seen()["asks"]
+                    self.assertEqual([one["label"] for one in asked["questions"][0]["options"]], shown or labels)
+                    self.act(self.a, "reply", **self.reply(self.a, "allow", answers=[dict(picked=[place], own="")]))
+                    self.pass_time()
+                    self.pass_time()
+                    self.assertEqual(self.answered(thread)["updatedInput"]["answers"], {"Which?": labels[place]})
+                    self.pass_time()
 
     def test_a_question_shows_in_every_group_of_its_folder(self):
         first = self.gid
@@ -651,10 +714,10 @@ class RemoteLiveTests(RemoteGroupsFixture):
     def turn(self, id, text="<task-notification>woken</task-notification>", **event):
         return self.hook("handoff-inbox", prompt=text, prompt_id=id, transcript_path=str(self.transcript), **event)
 
-    def goes(self, id="p1", tool="Bash", mode="default", **given):
+    def goes(self, id="p1", tool="Bash", mode="default", cwd=None, **given):
         return session_ask.passes(self.b._store.data, dict(
             session_id="Work", prompt_id=id, tool_name=tool, permission_mode=mode,
-            tool_input=given or dict(command="make")), str(self.folders["notebook"]))
+            tool_input=given or dict(command="make"), **({"cwd": cwd} if cwd else {})), str(self.folders["notebook"]))
 
     def everything(self, id="p1"):
         """A message of the user's own, in a group that is allowed everything, wakes the session."""
@@ -750,6 +813,29 @@ class RemoteLiveTests(RemoteGroupsFixture):
         self.turn("p2", "Thanks " + done("t1"))               # the user typed
         self.assertFalse(self.goes("p2") or self.goes("p1"))
 
+    def test_what_others_left_running_ends_it_when_it_is_done_meanwhile(self):
+        """Claude Code gives word of it within the turn that runs: that is not the user's message any more, nor is what
+        the turn starts from then on."""
+        def done(call):
+            return f"<task-notification>\n<task-id>b{call}</task-id>\n<tool-use-id>{call}</tool-use-id>\n"
+        event = "<task-notification>\n<task-id>m1</task-id>\n<summary>Monitor event</summary>\n"   # it names no call
+        self.everything()
+        self.wrote(dict(result("t0", "started"), promptId="p0"), dict(result("t1", "started"), promptId="p1"))
+        self.turn("p1", done("t1"))
+        self.assertTrue(self.goes())                          # its own
+        self.turn("p1", done("t0"))
+        self.assertFalse(self.goes())
+        self.wrote(dict(result("t2", "started"), promptId="p1"))
+        self.turn("p2", done("t2"))
+        self.assertFalse(self.goes("p2"))
+        for turn, text in (("p3", event), ("p5", done("t1") + event)):
+            self.everything(turn)
+            self.turn(turn, text)
+            self.assertFalse(self.goes(turn))
+        self.everything("p7")
+        self.turn("p7", "<task-notification>\n<summary>Stop hook feedback</summary>\n</task-notification>")   # the bell
+        self.assertTrue(self.goes("p7"))
+
     def test_pausing_or_leaving_ends_what_was_allowed(self):
         here = dict(group=self.gid)
         for turn, (action, values, back) in enumerate((
@@ -783,6 +869,18 @@ class RemoteLiveTests(RemoteGroupsFixture):
         if os.name == "nt":
             place = Path(data).as_posix()
             self.assertFalse(self.goes(command=f"echo x > /{place[0].lower()}{place[2:]}/state.json"))
+        # From in there no path need say it.
+        for cwd in (".claude", ".claude/hooks", ".git", ".git/hooks", str(self.home), data):
+            for given in (dict(command="echo x > a.json"), dict(command="make")):
+                self.assertFalse(self.goes(cwd=os.path.join(folder, cwd), **given), cwd)
+            self.assertFalse(self.goes(cwd=os.path.join(folder, cwd), tool="Write", file_path="a.json", content="x"), cwd)
+        for cwd in ("src", ".claude/worktrees/one", ".claude/worktrees/one/src"):
+            self.assertTrue(self.goes(cwd=os.path.join(folder, cwd), command="make"), cwd)
+            self.assertTrue(self.goes(cwd=os.path.join(folder, cwd), tool="Write", file_path="a.json", content="x"), cwd)
+        self.assertFalse(self.goes(cwd=os.path.join(folder, ".claude/worktrees/one/.claude"), command="make"))
+        for command in ("git.exe config x y", 'git -C "a b" config x y', "& 'C:/a b/git.exe' config --global x y",
+                        "git -C 'a b' -c x=y config z", "git" + " -c a=b" * 40 + " config x y", "git\\\n config x y"):
+            self.assertFalse(self.goes(command=command), command)
         for path in (".github/workflows/x.yml", ".gitignore", "docs/claude.md", folder + "/src/settings.py"):
             self.assertTrue(self.goes(tool="Write", file_path=path, content="see .claude/settings.json and rm -rf"), path)
         for command in ("git commit -m x", "git push", "claude --version", "cat .gitignore", "npm run config"):
@@ -922,6 +1020,17 @@ class RemoteLiveTests(RemoteGroupsFixture):
         here.write_text("{", "utf-8")   # nobody can tell what it wants
         self.assertFalse(allowed())
         self.assertTrue(allowed(suggestions=offers))
+        # One nobody can read hides no other, whichever comes first.
+        rule = dict(permissions=dict(ask=["Bash(git push *)"]))
+        for broken, whole in ((self.home / "settings.json", here), (here, folder / ".claude" / "settings.local.json"),
+                              (here, self.home / "settings.json")):
+            self.set_up(whole, **rule)
+            for text in ("{", "", "[]", '{"permissions": 1}', '{"permissions": {"ask": 1}}', '{"a": 1,}', "\xff"):
+                with self.subTest(broken=broken.name, text=text):
+                    broken.write_bytes(text.encode("latin-1"))
+                    self.assertFalse(allowed("npm install && git push origin main", suggestions=offers))
+                    self.assertTrue(allowed("npm install", suggestions=offers))
+            whole.unlink()
 
     def test_a_question_nobody_answers_is_left_out(self):
         self.say("Do it")

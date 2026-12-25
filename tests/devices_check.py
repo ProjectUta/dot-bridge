@@ -846,7 +846,9 @@ class DevicesJourney(unittest.TestCase):
         move.click()
         menu.get_by_text("Desk", exact=True).click()
         moved = chat.locator(".device-msg-card").last.locator(".device-delivery-pill")
-        expect(moved).to_have_text("等那台电脑确认还没开始，就改给「Desk」")
+        moving = chat.locator(".device-msg-card").last.locator(".remote-wait")
+        expect(moving.locator(".remote-wait-text")).to_have_text("等那台电脑确认还没开始，就改给「Desk」")
+        expect(moving.locator("button")).to_have_text(["撤回"])   # that computer may never come on again
         self.shot(chat, "r10-moving")
         self.assertFalse(remote_groups.run_due(self.a.api._config, self.a.store))
         self.fast_sync(self.a, outgoing=True)
@@ -880,6 +882,7 @@ class DevicesJourney(unittest.TestCase):
         last = chat.locator(".device-msg-card").last
         expect(last).to_contain_text("@Notebook")
         expect(last.locator(".remote-wait-text")).to_have_text("没开始：那台电脑退出了群组")
+        expect(last.locator(".remote-wait button")).to_have_text(["改给别处…", "撤回"])
         self.shot(chat, "r11-alone")
         page.evaluate("() => window.DotBridgeV2.refresh()")
         expect(row.locator(".device-unread-pill")).to_have_text("1")   # it shows, and nobody has seen it
@@ -900,6 +903,17 @@ class DevicesJourney(unittest.TestCase):
             expect(other.locator("#remote-permissions")).to_be_hidden()
             expect(other.locator("#remote-share")).to_be_hidden()
             self.shot(other, "r12-limits-" + str(len(able)))
+            other.locator(".device-modal-controls").get_by_text("取消", exact=True).click()
+        # With Claude's desktop app its open sessions take part: that is said, and can be turned off.
+        for able, said in ((["claude", "codex-cli"], "用 Codex"), (["claude"], "没有开着的会话时开不了新的")):
+            handoff.available_targets.return_value = able
+            other.evaluate("() => window.DotBridgeV2.refresh()")
+            joined.click()
+            expect(other.locator("#remote-limits")).to_contain_text("在桌面版里开着的会话能收到消息")
+            expect(other.locator("#remote-limits")).to_contain_text(said)
+            expect(other.locator("#remote-permissions")).to_be_visible()
+            expect(other.locator("#remote-share")).to_be_visible()
+            self.shot(other, "r12-desktop-" + str(len(able)))
             other.locator(".device-modal-controls").get_by_text("取消", exact=True).click()
 
     def test_remote_sessions(self):
@@ -988,6 +1002,7 @@ class DevicesJourney(unittest.TestCase):
             pass_time()
             thread.join(20)
             self.assertFalse(thread.is_alive())
+            chat.mouse.move(1, 1)   # while the pointer is on it, it stays
             pass_time()
             expect(chat.locator(".remote-ask")).to_have_count(0)
             return got[0]
@@ -1012,7 +1027,9 @@ class DevicesJourney(unittest.TestCase):
 
         # In a turn a message to the group started, nobody may be there: it does not wait for ever, and says so.
         session_inbox.write(session_ask._turn(self.b.store.data, "跑测试"), dict(prompts=["p"], away=True, passes=False))
-        waits = asks("跑测试", "Bash", dict(command="rm -r build"))
+        waits = asks("跑测试", "Bash", dict(command="rm -r build; TOKEN=abcd1234 make"))
+        expect(ask.locator(".remote-ask-text")).to_have_text("rm -r build; TOKEN=[…] make")
+        expect(ask).to_contain_text("有 1 处像密钥或密码，遮住了，拿不准就到那台电脑上看")
         expect(ask).to_contain_text(re.compile(r"\d\d:\d\d 前没人回答，就先跳过这一步"))
         self.shot(chat, "s03-until")
         ask.locator(".remote-ask-words").fill("先别删，看看里面有什么")
@@ -1032,8 +1049,8 @@ class DevicesJourney(unittest.TestCase):
         ask.get_by_text("回答", exact=True).click()
         self.assertEqual(answered(*waits)["updatedInput"]["answers"], {question: "换到第二行"})
 
-        # Several at once: a new one moves none that the user may be about to answer, in a feed with room and in one
-        # that is full. When one goes, a click that was meant for it does not answer the one in its place.
+        # Several at once: a new one goes below those there are and moves none; where it is out of sight, that is said.
+        # When one goes, a click that was meant for it does not answer the one in its place.
         first = asks("跑测试", "Bash", dict(command="make one"))
         expect(ask).to_have_count(1)
         allow = ask.get_by_text("允许", exact=True)
@@ -1046,20 +1063,28 @@ class DevicesJourney(unittest.TestCase):
         chat.evaluate("() => { const feed = document.getElementById('chat-feed'); feed.scrollTop = feed.scrollHeight; }")
         place = allow.last.bounding_box()
         third = asks("跑测试", "Bash", dict(command="make three"), count=3)
-        expect(ask.locator(".remote-ask-text")).to_have_text(["make three", "make one", "make two"])
-        self.assertEqual(allow.last.bounding_box(), place)
+        expect(ask.locator(".remote-ask-text")).to_have_text(["make one", "make two", "make three"])
+        self.assertEqual(allow.nth(1).bounding_box(), place)
+        below = chat.locator(".remote-below")
+        expect(below).to_have_text("下面还有 1 个问题等你回答")
         self.shot(chat, "s04-several")
-        chat.set_viewport_size(size)
+        below.click()
+        expect(allow.last).to_be_in_viewport()
+        expect(below).to_be_hidden()
         chat.wait_for_timeout(900)
-        allow.first.click()
+        allow.last.click()
         for _ in range(3):
             pass_time()
             third[0].join(5)
         self.assertEqual(third[1][0]["behavior"], "allow")
+        expect(ask.last).to_contain_text("这个问题不用再回答了")   # the pointer is still on it
+        chat.mouse.move(1, 1)
         expect(ask).to_have_count(2)
+        chat.set_viewport_size(size)
         chat.wait_for_timeout(900)
         allow.first.click()
         expect(ask.locator(".remote-ask-sent")).to_have_count(1)
+        chat.mouse.move(1, 1)
         chat.evaluate("""() => { const feed = document.getElementById("chat-feed"); window.clicked = 0;
             new MutationObserver((_, watch) => { const rows = feed.querySelectorAll(".remote-ask");
               if (rows.length !== 1) return;
@@ -1077,10 +1102,79 @@ class DevicesJourney(unittest.TestCase):
         allow.click()
         self.assertEqual(answered(*second)["behavior"], "allow")
 
+        # The same whatever the height of the window, how many there are, where in the feed the user is and where among
+        # them the new one is given: the one under the pointer stays there, its button too.
+        chat.evaluate("""() => { const real = DotBridgeData.remoteMessages; window.fake = [];
+            window.real = () => { DotBridgeData.remoteMessages = real; };
+            DotBridgeData.remoteMessages = gid => real.call(DotBridgeData, gid).then(got => Object.assign(got, {asks:
+              window.fake.map(n => ({id: "ask" + n, group: gid, session: "x", tool: "Bash", at: "2099-12-24T14:00:00Z", until: "",
+                text: Array(1 + n * 5 % 7).fill("make " + n).join("\\n"), cut: 0, more: [], left: 0, masked: 0, questions: [],
+                device: "d", name: "Notebook", title: "T", of: "x", answered: null}))})); }""")
+
+        def fake(*ids):
+            chat.evaluate("""ids => { window.fake = ids; return DotBridgeV2.refresh({kinds:['devices'],groups:[]}); }""", list(ids))
+            chat.wait_for_function("""ids => ids.every(n => document.querySelector(`[data-key="ask${n}"]`))
+                && [...document.querySelectorAll(".remote-ask:not(.is-answered)")].length === ids.length""", arg=list(ids))
+
+        def under(x, y):
+            return chat.evaluate("""([x, y]) => { const at = document.elementFromPoint(x, y), ask = at && at.closest(".remote-ask");
+                return ask && [ask.dataset.key, at.className, at.disabled, ask.classList.contains("is-answered")]; }""", [x, y])
+        tried = told = 0
+        for height in (400, 520, 640, 760, 900):
+            chat.set_viewport_size({"width": size["width"], "height": height})
+            for count in (1, 2, 3, 4):
+                for up in (0, 60, 200):
+                    there = list(range(1, count + 1))
+                    fake()
+                    fake(*there)
+                    chat.evaluate("""up => { const feed = document.getElementById('chat-feed');
+                        feed.scrollTop = feed.scrollHeight - feed.clientHeight - up; }""", up)
+                    feed = chat.locator("#chat-feed").bounding_box()
+                    for button in chat.locator(".remote-allow").all():
+                        box = button.bounding_box()
+                        x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+                        if not feed["y"] < y < feed["y"] + feed["height"]:
+                            continue
+                        chat.mouse.move(x, y)
+                        before = under(x, y)
+                        if before is None or "remote-allow" not in before[1]:
+                            continue   # what is told of the ones below lies over it
+                        with self.subTest(height=height, count=count, up=up, ask=before[0]):
+                            tried += 1
+                            for new in ([9, *there], [*there, 9]):
+                                fake(*new)
+                                self.assertIn(under(x, y), (before, None))
+                                self.assertEqual(button.bounding_box(), box)
+                                last = chat.locator(".remote-ask").last.bounding_box()
+                                hidden = last["y"] + last["height"] / 2 > feed["y"] + feed["height"]
+                                told += hidden
+                                self.assertEqual(below.is_visible(), hidden)
+                                fake(*there)
+                            # Answered elsewhere: none takes its place while the pointer is there.
+                            gone = int(before[0][3:])
+                            fake(*[n for n in there if n != gone])
+                            self.assertEqual(under(x, y)[0::2], [before[0], True])
+                            chat.mouse.move(1, 1)
+                            expect(chat.locator(f'[data-key="ask{gone}"]')).to_have_count(0)
+                            fake(*there)
+                        break
+        self.assertGreater(tried, 40)
+        self.assertGreater(told, 20)
+        chat.set_viewport_size(size)
+        fake()
+        chat.evaluate("() => window.real()")
+
         # Whom a message is for: chosen by @ in the text, on the session itself, or by the button; nobody is a note.
         field = chat.locator("#composer-input")
         aims = chat.locator(".remote-aim")
         expect(aims).to_have_text(["@Notebook✕"])
+        # A session and its computer are one place: both would do the same thing twice there.
+        rows.filter(has_text="跑测试").locator(".remote-at").click()
+        expect(aims).to_have_text(["@Notebook · 跑测试✕"])
+        chat.locator(".remote-add").click()
+        chat.locator("#remote-menu").get_by_text("Notebook", exact=True).click()
+        expect(aims).to_have_text(["@Notebook✕"])
+        chat.locator(".remote-add").click()
         aims.click()
         expect(aims).to_have_count(0)
         expect(chat.locator("#remote-to")).to_contain_text("没选谁：当留言")

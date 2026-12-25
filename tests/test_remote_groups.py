@@ -504,6 +504,16 @@ class RemoteGroupTests(RemoteGroupsFixture):
             groups.run_due(self.config, self.b._store)
         self.assertEqual([m["to"][0]["code"] for m in self.rows(self.b)], ["", "no_ai", "no_folder"])
 
+    def test_what_the_ai_here_can_do_is_said_before_joining(self):
+        for there, expected in ((["claude", "claude-cli", "codex-cli"], (True, "claude")), (["claude-cli"], (True, "claude")),
+                                (["claude", "codex", "codex-cli"], (True, "other")), (["claude"], (True, "none")),
+                                (["codex-cli"], (False, "other")), (["codex", "agy"], (False, "none")), ([], (False, "none"))):
+            with self.subTest(there), patch.object(handoff, "available_targets", return_value=there):
+                for gid in ("", self.gid):
+                    said = self.b.client_remote_sessions(gid)
+                    self.assertEqual((said["open"], said["ai"], len(said["names"])),
+                                     (*expected, sum(target.endswith("-cli") for target in there)))
+
     def test_the_first_opening_is_offered_while_the_ai_may_still_ask(self):
         home, folder = self.folder / "claude", str(self.folders["other"])
         home.mkdir()
