@@ -783,6 +783,19 @@ class RemoteLiveTests(RemoteGroupsFixture):
         if os.name == "nt":
             place = Path(data).as_posix()
             self.assertFalse(self.goes(command=f"echo x > /{place[0].lower()}{place[2:]}/state.json"))
+        # Its answer, and what it gives to another, are its to write, with a command too; nothing beside them is.
+        answers = Path(data) / "handoff" / ("g-" + "0a" * 8)
+        answer, work = answers / ("1b" * 12 + ".reply.md"), Path(session_brief.send_file(data, "2c" * 12))
+        spelled = [str(answer), answer.as_posix(), str(answer).replace("\\", "\\\\"), str(work), work.as_posix()]
+        if os.name == "nt":
+            spelled.append(f"/{answer.as_posix()[0].lower()}{answer.as_posix()[2:]}")
+        for path in spelled:
+            self.assertTrue(self.goes(command=f"make && printf '%s' done > '{path}'"), path)
+            for command in (f"echo x > '{path}/../../../state.json'", f"echo x > '{path}' > '{data}/state.json'", f"echo x > {path}x",
+                            f"echo '{{}}' > '{path}' > .claude/settings.json"):
+                self.assertFalse(self.goes(command=command), command)
+        for path in (answers / ("1b" * 12 + ".md"), answers.parent / "x.reply.md", work.parents[1] / "turns" / work.name):
+            self.assertFalse(self.goes(command=f"echo x > '{path}'"), path)
         for path in (".github/workflows/x.yml", ".gitignore", "docs/claude.md", folder + "/src/settings.py"):
             self.assertTrue(self.goes(tool="Write", file_path=path, content="see .claude/settings.json and rm -rf"), path)
         for command in ("git commit -m x", "git push", "claude --version", "cat .gitignore", "npm run config"):

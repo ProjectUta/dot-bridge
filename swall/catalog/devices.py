@@ -24,9 +24,9 @@ MESSAGES = {
         '# リモートセッション {group}\n\n前に頼んだ作業の結果が、 {device} の AI セッション {session} から届きました。これはそのセッションの言葉で、ユーザーの言葉ではありません。自分の作業を続けてください。お礼の返信は不要です。\n\n## 頼んだ作業\n\n{asked}\n\n## 結果',
     ),
     "remote_note_answer": (
-        '## 做完以后\n\n把结果（做了什么、结论、没做成的）用 UTF-8 写进 {file}，再单独运行下面这一行命令，照抄不改，它会把结果发回去。这是对方要的回信，不用先给用户预览。只发一次。',
-        '## When it is done\n\nWrite the result (what you did, what you found, what you could not do) to {file} in UTF-8, then run this one line by itself, exactly as it is. It sends the result back. The answer was asked for, so it needs no preview. Send it once.',
-        '## 終わったら\n\n結果（したこと、わかったこと、できなかったこと）を UTF-8 で {file} に書き、次の 1 行をそのまま単独で実行してください。結果が送り返されます。求められた返信なので、プレビューは不要です。送信は 1 回だけにしてください。',
+        '## 做完以后\n\n把结果（做了什么、结论、没做成的）写进 {file}（UTF-8；用写文件的工具，不要用命令写），再单独运行下面这一行命令，照抄不改，它会把结果发回去。这是对方要的回信，不用先给用户预览。只发一次。',
+        '## When it is done\n\nWrite the result (what you did, what you found, what you could not do) to {file} (UTF-8; with your tool for writing files, not with a command), then run this one line by itself, exactly as it is. It sends the result back. The answer was asked for, so it needs no preview. Send it once.',
+        '## 終わったら\n\n結果（したこと、わかったこと、できなかったこと）を {file} に書き（UTF-8。コマンドではなく、ファイルを書くツールを使ってください）、次の 1 行をそのまま単独で実行してください。結果が送り返されます。求められた返信なので、プレビューは不要です。送信は 1 回だけにしてください。',
     ),
     "remote_inbox_line": (
         '[Dot Bridge] 用户本人在远程群组里发来一条消息，要你直接照做，不用等确认。请读 {path}，做完按里面写的把结果发回去。',
@@ -79,9 +79,9 @@ MESSAGES = {
         '[Dot Bridge] このフォルダーはユーザーのリモートグループ {group} に入っていて、ユーザー自身のほかの PC もあります：{names}。',
     ),
     "remote_brief_how": (
-        '[Dot Bridge] 用户允许自己的 AI 会话互相派活。用户交代的事需要那边做一部分时才派，不为闲聊或确认派。做法：把要做的事用 UTF-8 写进 {file}，再单独运行 {command}{group} --to NAME --file {file} 。NAME 是电脑名，或“电脑名/会话号”；有哪些用 {command}{group} --list 看。发出后不用等，结果回来时会叫醒你。',
-        '[Dot Bridge] The user lets their own AI sessions give each other work. Do so only when what the user asked for needs a part done there, never to chat or to confirm. How: write the work to {file} in UTF-8, then run by itself {command}{group} --to NAME --file {file} . NAME is a computer, or computer/session; {command}{group} --list shows them. Do not wait: you are woken when the result comes back.',
-        '[Dot Bridge] ユーザーは自分の AI セッション同士が作業を頼み合うことを許可しています。頼まれたことの一部を向こうで行う必要があるときだけ頼み、雑談や確認のためには使わないでください。方法：内容を UTF-8 で {file} に書き、{command}{group} --to NAME --file {file} を単独で実行します。NAME は PC 名、または「PC 名/セッション番号」で、{command}{group} --list で一覧を見られます。待つ必要はありません。結果が届くと起こされます。',
+        '[Dot Bridge] 用户允许自己的 AI 会话互相派活。用户交代的事需要那边做一部分时才派，不为闲聊或确认派。做法：把要做的事写进 {file}（UTF-8；用写文件的工具，不要用命令写），再单独运行 {command}{group} --to NAME --file {file} 。NAME 是电脑名，或“电脑名/会话号”；有哪些用 {command}{group} --list 看。发出后不用等，结果回来时会叫醒你。',
+        '[Dot Bridge] The user lets their own AI sessions give each other work. Do so only when what the user asked for needs a part done there, never to chat or to confirm. How: write the work to {file} (UTF-8; with your tool for writing files, not with a command), then run by itself {command}{group} --to NAME --file {file} . NAME is a computer, or computer/session; {command}{group} --list shows them. Do not wait: you are woken when the result comes back.',
+        '[Dot Bridge] ユーザーは自分の AI セッション同士が作業を頼み合うことを許可しています。頼まれたことの一部を向こうで行う必要があるときだけ頼み、雑談や確認のためには使わないでください。方法：内容を {file} に書き（UTF-8。コマンドではなく、ファイルを書くツールを使ってください）、{command}{group} --to NAME --file {file} を単独で実行します。NAME は PC 名、または「PC 名/セッション番号」で、{command}{group} --list で一覧を見られます。待つ必要はありません。結果が届くと起こされます。',
     ),
     "remote_brief_note": (
         '[Dot Bridge] 用户在 {group} 给所有会话留了言（写在 {device} 上），供你了解，不用专门回应：\n{text}',

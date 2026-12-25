@@ -160,12 +160,25 @@ def _lasting(data, tool, given):
     if tool in READS:
         return False
     where = given.get("file_path") or given.get("notebook_path")
-    said = [where, os.path.realpath(where)] if isinstance(where, str) and where else [
-        text for text in _texts(given) for text in (text, _bare(text))]
+    said = [where, os.path.realpath(where)] if isinstance(where, str) and where else list(_texts(given))
     home = os.environ.get("CLAUDE_CONFIG_DIR")
     own = {_plain(place) for one in (os.fspath(data), *([home] if home else ()))
            for place in (os.path.abspath(one), os.path.realpath(one))}
-    return any(LASTING.search(text) or any(place in _plain(text) for place in own) for text in said)
+    told = _told_to_write(data)
+    return any(LASTING.search(text) or LASTING.search(_bare(text)) or any(
+        place in _plain(told.sub(" ", text)) for place in own) for text in said)
+
+
+def _told_to_write(data):
+    """The files of this program's that an AI is told to write, in a command: its answer, and what it gives to another.
+    Nothing they say allows anything."""
+    places = []
+    for place in {os.path.abspath(data), os.path.realpath(data)}:
+        drive, rest = os.path.splitdrive(place)
+        parts = r"[\\/]+".join(re.escape(part) for part in re.split(r"[\\/]+", rest))
+        places.append((f"(?:{re.escape(drive)}|/{re.escape(drive[0])})" if drive[1:] == ":" else re.escape(drive)) + parts)
+    return re.compile(rf"(?:{'|'.join(places)})[\\/]+(?:handoff[\\/]+g-[0-9a-f]{{16}}[\\/]+[0-9a-f]{{24}}\.reply"
+                      r"|remote[\\/]+send[\\/]+[0-9a-f]{24})\.md(?![\w.\\/-])", re.I if os.name == "nt" else 0)
 
 
 def _plain(place):
