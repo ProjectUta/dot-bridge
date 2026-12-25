@@ -970,11 +970,19 @@ def remember_status(state, repo, store, candidate):
     state.setdefault("own_status_commits", {})[_status_key(repo, store)] = candidate
 
 
+def _written_at(filename):
+    try:
+        return datetime.strptime(filename[:13], "%Y%m%d-%H%M")
+    except ValueError:
+        return datetime.now()
+
+
 def _status_update_at_sha(repo, git, store, sha, recipients, letter_type, filename, body, *, reply_to=None, now=None):
     """闲聊不改档案；其余返回本人档案路径、旧模式、新内容、记忆行和内容哈希。"""
     if letter_type == "闲聊":  # i18n: wire
         return None
-    now = now or datetime.now()
+    # The letter's own day: it may go out on a later one (sent at midnight, or offline overnight), as it was shown.
+    now = now or _written_at(filename)
     state = store.read()
     reviewed = state["repos"].get(group_key(repo), {}).get("checked_sha")
     published = state.get("own_status_commits", {}).get(_status_key(repo, store))

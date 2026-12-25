@@ -1,5 +1,6 @@
 """Outbox integration with private local origins and fictional members."""
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 import json
 from threading import Event
 import time
@@ -144,6 +145,24 @@ class OutboxTests(OutboxFixture):
                                                   None, preview["status_sha256"])
         self.assertTrue(result.get("queued"), result)
         return result["filename"]
+
+    def test_a_letter_goes_out_on_a_later_day_than_it_was_written(self):
+        for written, sent in ((datetime(2026, 12, 25, 23, 59), datetime(2026, 12, 26, 0, 0)),     # at midnight
+                              (datetime(2026, 12, 30, 9, 0), datetime(2027, 1, 2, 9, 0))):        # days offline
+            with self.subTest(written=written), patch.object(send, "datetime", Mock(wraps=datetime)) as clock:
+                clock.now.return_value = written
+                name = self.compose(kind="请求", subject=f"pears {written:%d}")
+                clock.now.return_value = sent
+                self.drain()
+                self.assertEqual(self.store.read()["outbox"], {})
+                self.assertIn(b"Review the pear harvest.", self.remote.blob("main", f"{INBOX}/{name}"))
+                status = self.remote.blob("main", ".bridge/status/Wren.md").decode()
+                self.assertIn(f"更新于 {written:%Y-%m-%d}", status)
+                self.assertIn(f"| {written:%m-%d} | Fern |", status)
+                self.reader.fetch("main")
+                self.sha = self.reader.pin("main")       # reviewed, so that the next one can be written
+                with self.store.edit() as state:
+                    state["repos"][GROUP] = dict(checked_sha=self.sha, approved_sha=self.sha)
 
     def test_batch_persists_optimism_then_one_candidate_and_push(self):
         keys = [self.queue_key(name) for name in (A, B)]
