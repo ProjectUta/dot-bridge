@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import os
 import re
 import shlex
@@ -25,6 +26,8 @@ class HandoffTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
+        # Not what Claude Code has noted of whoever runs this (handoff._browser_unanswered).
+        self.enterContext(patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(Path(directory.name) / "claude")}))
         self.store = Store(Path(directory.name) / "带 & # 空格" / "data")
         self.repo = {"key": "群", "branch": "review", "me": "Me", "path": str(Path(directory.name) / "仓库 ?&+#")}
         self.item = dict(repo="群", filename='20260101-0000-问候"和<.md', fingerprint="f" * 64,
@@ -287,6 +290,42 @@ class HandoffTests(unittest.TestCase):
                 launcher.assert_called_once_with(["/opt/ai/bin", "--x"] + args, folder,
                                                  path.resolve().with_suffix(".command"))
                 opener.assert_not_called()
+
+    def test_claude_code_is_not_left_at_its_question_about_the_browser(self):
+        path = write_handoff(self.store, self.item, self.repo)
+        prompt = f"安全墙交接：请读 {path.resolve()}，按其中说明处理。"
+        looked, answer = "cachedChromeExtensionInstalled", "claudeInChromeDefaultEnabled"
+        home = Path(os.environ["CLAUDE_CONFIG_DIR"])
+        home.mkdir()
+
+        def started(target="claude-cli"):
+            launcher = Mock()
+            with patch("swall.backends.command_prefix", return_value=["claude"]):
+                self.assertEqual(open_handoff(self.repo, path, target, config={}, data=self.store.data,
+                                              launcher=launcher, workspace=home, available=[target],
+                                              arguments=["--permission-mode", "acceptEdits"])["outcome"], "started")
+            argv = launcher.call_args.args[0]
+            self.assertEqual((argv[:3], argv[-1]), (["claude", "--permission-mode", "acceptEdits"], prompt))
+            return argv[3:-1]
+
+        self.assertEqual(started(), [])                          # no notes at all
+        for notes, more in (({looked: True}, ["--no-chrome"]), ({looked: False}, ["--no-chrome"]),
+                            ({looked: True, answer: True}, []), ({looked: True, answer: False}, []),
+                            ({answer: True}, []), ({}, []),      # an older version: it may not know the option
+                            ([looked], []), (looked, []), (None, [])):
+            with self.subTest(notes=notes):
+                (home / ".claude.json").write_text(json.dumps(notes), "utf-8")
+                self.assertEqual(started(), more)
+        for raw in (b"", b'{"cachedChromeExtensionInstalled": tr', b"\xff\xfe\x00"):
+            with self.subTest(raw=raw):
+                (home / ".claude.json").write_bytes(raw)
+                self.assertEqual(started(), [])
+        (home / ".claude.json").write_text(json.dumps({looked: True}), "utf-8")
+        self.assertEqual(started("codex-cli"), [])
+        # Without that variable the notes are in the home folder.
+        with patch.dict(os.environ), patch.object(Path, "home", return_value=home):
+            del os.environ["CLAUDE_CONFIG_DIR"]
+            self.assertEqual(started(), ["--no-chrome"])
 
     def test_file_opens_the_groups_folder_and_a_missing_cli_opens_nothing(self):
         path = write_handoff(self.store, self.item, self.repo)

@@ -184,7 +184,8 @@ def snapshot(git, repo, previous):
     me = repo["me"]
     if "pair" in previous and (not previous["pair"] or previous["tail"] not in roster.tails):
         snap.status, snap.warning = "rejected", UNPROVED
-    elif roster.reset != previous["epoch"] and "pair" not in previous:   # one that waits may be let in after a reset
+    elif (roster.reset != previous["epoch"] and "pair" not in previous   # one that waits may be let in after a reset
+          or roster.left.get(me, ("", ""))[1] == "reset"):
         snap.status = "reset"
         snap.warning = f"设备名单已被『{roster.reset_name}』重置，本机已不在名单内。如果不是你本人操作，请立即检查 GitHub 账号安全"
     elif me in roster.members:

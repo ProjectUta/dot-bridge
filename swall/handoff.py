@@ -599,7 +599,21 @@ def check_device_folder(folder, data):
 
 def _cli_arguments(backend, prompt):
     # claude 与 codex 的第一个位置参数就是开场提示词；agy 用 -i（带着提示词进交互模式）。
-    return ["-i", prompt] if backend == "agy" else [prompt]
+    return ["-i", prompt] if backend == "agy" else [*(["--no-chrome"] if backend == "claude" and _browser_unanswered()
+                                                      else []), prompt]
+
+
+def _browser_unanswered():
+    """Whether Claude Code would first ask if it may use the browser: it has looked for its extension, and nobody has
+    said yes or no yet (which leaves the browser tools off). It asks before it reads what it is opened with, so where
+    nobody sees the terminal nothing would begin. A version that writes the first of these notes knows --no-chrome."""
+    home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home())
+    try:
+        notes = json.loads((home / ".claude.json").read_text("utf-8"))
+    except (OSError, ValueError):
+        return False
+    return (isinstance(notes, dict) and "cachedChromeExtensionInstalled" in notes
+            and "claudeInChromeDefaultEnabled" not in notes)
 
 
 def _launch_cli(argv, folder, script, env=None):

@@ -180,6 +180,7 @@ def check_request(request, roster):
 class Roster:
     members: dict = field(default_factory=dict)
     known: dict = field(default_factory=dict)
+    left: dict = field(default_factory=dict)    # who is off the list: (when, "remove" or "reset")
     requests: dict = field(default_factory=dict)
     lines: dict = field(default_factory=dict)   # the line that put a device on the list: its hash
     tails: set = field(default_factory=set)     # the hash of every line there is
@@ -196,6 +197,17 @@ class Roster:
     def record(self, seed, signer, kind, fields):
         return sign(seed, "log", dict(type=kind, seq=self.count, prev=self.tail,
                                      by=signer, at=now(), **fields))
+
+    def former(self, purpose, row, *others):
+        """Whether this was signed by a computer of the list while it and the others it concerns were on it, and one of
+        them no longer is: there is nothing wrong with it, only nobody goes by it any more. Not what such a computer
+        dates later, nor what somebody else signs in its name."""
+        try:
+            off = [self.left[id] for id in (row["from"], *others) if id in self.left]
+            verify(self.known[row["from"]], purpose, row)
+            return bool(off) and all(timestamp(row["at"]) <= timestamp(at) for at, _ in off)
+        except (ValueError, KeyError, TypeError):
+            return False
 
     def append(self, line):
         row = parse(line)
@@ -217,6 +229,7 @@ class Roster:
                 require(isinstance(row["request"], str) and HASH.fullmatch(row["request"]))
             require(target not in self.known and member["public"] not in self.known.values())
             if kind == "reset":
+                self.left.update(dict.fromkeys(self.members, (row["at"], kind)))
                 self.members.clear()
                 self.reset_name = member["name"]
                 self.reset = digest(line)
@@ -234,6 +247,7 @@ class Roster:
             else:
                 require(kind == "remove" and set(row) == BASE | {"id"})
                 del self.members[target]
+                self.left[target] = row["at"], kind
         self.activity[row["by"]] = row["at"]
         self.tail = digest(line)
         self.tails.add(self.tail)
