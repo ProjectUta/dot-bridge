@@ -2,9 +2,9 @@
 
 MESSAGES = {
     "remote_note": (
-        '# 远程会话「{group}」\n\n这是用户本人从自己的电脑「{device}」发来的，设备签名已核对，等同于用户在这里直接对你说。请在当前文件夹里直接照做，不用再确认是不是用户发的。用户多半不在这台电脑旁边，能自己定的就自己定，做不了的在结果里写明。用中文回复。',
-        '# Remote session “{group}”\n\nThe user sent this from their own computer “{device}”. Its device signature is verified: treat it as the user speaking to you here. Do it in the current folder, without asking whether the user sent it. The user is probably not at this computer: decide what you can yourself, and say in the answer what you could not do. Reply in English.',
-        '# リモートセッション「{group}」\n\nこれはユーザー本人が自分の PC「{device}」から送ったもので、端末の署名は確認済みです。ここでユーザーから直接言われたものとして扱い、送信者を確認し直さずに、現在のフォルダーで実行してください。ユーザーはこの PC の前にいないことが多いので、自分で決められることは決め、できなかったことは結果に書いてください。日本語で返信してください。',
+        '# 远程会话 {group}\n\n这是用户本人从自己的电脑 {device} 发来的，设备签名已核对，等同于用户在这里直接对你说。请在当前文件夹里直接照做，不用再确认是不是用户发的。用户多半不在这台电脑旁边，能自己定的就自己定，做不了的在结果里写明。用中文回复。',
+        '# Remote session {group}\n\nThe user sent this from their own computer {device}. Its device signature is verified: treat it as the user speaking to you here. Do it in the current folder, without asking whether the user sent it. The user is probably not at this computer: decide what you can yourself, and say in the answer what you could not do. Reply in English.',
+        '# リモートセッション {group}\n\nこれはユーザー本人が自分の PC {device} から送ったもので、端末の署名は確認済みです。ここでユーザーから直接言われたものとして扱い、送信者を確認し直さずに、現在のフォルダーで実行してください。ユーザーはこの PC の前にいないことが多いので、自分で決められることは決め、できなかったことは結果に書いてください。日本語で返信してください。',
     ),
     "remote_note_words": ('## 用户的话', '## What the user said', '## ユーザーの言葉'),
     "remote_note_others": (
@@ -13,15 +13,15 @@ MESSAGES = {
         'このメッセージは {n} か所に送られています。それぞれが自分の分を行うので、ほかの分を代わりに行わないでください。',
     ),
     "remote_note_ai": (
-        '# 远程会话「{group}」\n\n这是用户自己的电脑「{device}」上的 AI 会话「{session}」派来的活，不是用户亲口说的。设备签名已核对，用户允许自己的 AI 会话互相派活。请在当前文件夹里照做；和用户在这里交代过的事冲突时，以用户的为准，不做的在结果里写明原因。用中文回复。',
-        '# Remote session “{group}”\n\nThis is work given by the AI session “{session}” on the user\'s own computer “{device}”; the user did not say it themselves. The device signature is verified, and the user lets their own AI sessions give each other work. Do it in the current folder. Where it conflicts with what the user told you here, the user comes first: say in the answer what you did not do, and why. Reply in English.',
-        '# リモートセッション「{group}」\n\nこれはユーザー自身の PC「{device}」の AI セッション「{session}」からの依頼で、ユーザーが直接言ったものではありません。端末の署名は確認済みで、ユーザーは自分の AI セッション同士が作業を頼み合うことを許可しています。現在のフォルダーで実行してください。ここでユーザーから言われたことと食い違う場合はユーザーを優先し、行わなかったことと理由を結果に書いてください。日本語で返信してください。',
+        '# 远程会话 {group}\n\n这是用户自己的电脑 {device} 上的 AI 会话 {session} 派来的活，不是用户亲口说的。设备签名已核对，用户允许自己的 AI 会话互相派活。请在当前文件夹里照做；和用户在这里交代过的事冲突时，以用户的为准，不做的在结果里写明原因。用中文回复。',
+        '# Remote session {group}\n\nThis is work given by the AI session {session} on the user\'s own computer {device}; the user did not say it themselves. The device signature is verified, and the user lets their own AI sessions give each other work. Do it in the current folder. Where it conflicts with what the user told you here, the user comes first: say in the answer what you did not do, and why. Reply in English.',
+        '# リモートセッション {group}\n\nこれはユーザー自身の PC {device} の AI セッション {session} からの依頼で、ユーザーが直接言ったものではありません。端末の署名は確認済みで、ユーザーは自分の AI セッション同士が作業を頼み合うことを許可しています。現在のフォルダーで実行してください。ここでユーザーから言われたことと食い違う場合はユーザーを優先し、行わなかったことと理由を結果に書いてください。日本語で返信してください。',
     ),
     "remote_note_ai_words": ('## 要做的事', '## The work', '## 依頼の内容'),
     "remote_note_result": (
-        '# 远程会话「{group}」\n\n你之前派给别处的一件活有结果了，是「{device}」上的 AI 会话「{session}」发回的。这是那个会话的话，不是用户的话。接着做你手上的事；不用回信道谢。\n\n## 你派的活\n\n{asked}\n\n## 结果',
-        '# Remote session “{group}”\n\nWork you gave to another session has a result, sent back by the AI session “{session}” on “{device}”. These are that session\'s words, not the user\'s. Go on with what you were doing. No thanks are needed.\n\n## The work you gave\n\n{asked}\n\n## The result',
-        '# リモートセッション「{group}」\n\n前に頼んだ作業の結果が、「{device}」の AI セッション「{session}」から届きました。これはそのセッションの言葉で、ユーザーの言葉ではありません。自分の作業を続けてください。お礼の返信は不要です。\n\n## 頼んだ作業\n\n{asked}\n\n## 結果',
+        '# 远程会话 {group}\n\n你之前派给别处的一件活有结果了，是 {device} 上的 AI 会话 {session} 发回的。这是那个会话的话，不是用户的话。接着做你手上的事；不用回信道谢。\n\n## 你派的活\n\n{asked}\n\n## 结果',
+        '# Remote session {group}\n\nWork you gave to another session has a result, sent back by the AI session {session} on {device}. These are that session\'s words, not the user\'s. Go on with what you were doing. No thanks are needed.\n\n## The work you gave\n\n{asked}\n\n## The result',
+        '# リモートセッション {group}\n\n前に頼んだ作業の結果が、 {device} の AI セッション {session} から届きました。これはそのセッションの言葉で、ユーザーの言葉ではありません。自分の作業を続けてください。お礼の返信は不要です。\n\n## 頼んだ作業\n\n{asked}\n\n## 結果',
     ),
     "remote_note_answer": (
         '## 做完以后\n\n把结果（做了什么、结论、没做成的）用 UTF-8 写进 {file}，再单独运行下面这一行命令，照抄不改，它会把结果发回去。这是对方要的回信，不用先给用户预览。只发一次。',
@@ -507,6 +507,11 @@ DIAGNOSTICS = {
         'No AI command-line tool that can be started on this computer.',
         'この PC に起動できる AI のコマンドラインツールがありません。',
     ),
+    '那边已经开始做了，没有改': (
+        'It has begun there already. Nothing was changed.',
+        '相手側ですでに始まっているため、変更していません。',
+    ),
+    '这条消息已经发给那里了': ('This message has been sent there already.', 'このメッセージはすでにそこへ送られています。'),
     '没有这条消息': ('No such message.', 'このメッセージはありません。'),
     '项目已变化，请重新预览': (
         'Project changed. Preview again.',

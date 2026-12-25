@@ -132,8 +132,11 @@ ALLOWED = {
     ("swall/scan.py", "root", "folder = settings_file.parent.parent.resolve()"):
         "not ours: the working folder a group's .claude/settings.json is in (hooks.settings_path)",
     ("swall/session_ask.py", "settings",
-     'for path in (os.path.join(home, "settings.json"), os.path.join(folder, ".claude", "settings.json"),'):
-        "not ours: Claude Code's own settings.json, the user's and the folder's, read only",
+     'paths, places = [os.path.join(home, "settings.json"), os.path.join(home, "remote-settings.json")], []'):
+        "not ours: Claude Code's own settings.json, the user's, read only",
+    ("swall/session_ask.py", "settings",
+     'paths += [os.path.join(place, ".claude", name) for place in places for name in ("settings.json", "settings.local.json")]'):
+        "as above, the folder's",
     ("swall/session_inbox.py", "handoff", 'return os.path.join(os.fspath(data), "handoff", "inbox")'):
         "the session hooks' smallest installation is main.py and this module, which keeps to the standard library "
         "and os.path (the UserPromptSubmit hook); tests.test_locations checks it is in locations.handoff_dir",

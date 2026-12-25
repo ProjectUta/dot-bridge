@@ -31,6 +31,14 @@ class Moved(Exception):
     """The ref is not where this computer left it."""
 
 
+class Slow(send.DeliveryOffline):
+    """GitHub wants fewer requests, or lets this login write no more for now. wait: seconds to leave it alone."""
+
+    def __init__(self, wait):
+        super().__init__(OFFLINE)
+        self.wait = wait
+
+
 def _object(kind, body):
     return hashlib.sha1(b"%s %d\0" % (kind, len(body)) + body, usedforsecurity=False).hexdigest()
 
@@ -82,6 +90,9 @@ class Wire:
                 self.token = None   # signed in again since, perhaps
             if error.code in (304, 404):
                 return None, error.headers
+            if error.code in (403, 429):
+                after = str((error.headers or {}).get("Retry-After") or "")
+                raise Slow(max(600, min(int(after), 7200) if after.isdigit() else 0)) from None
             raise send.DeliveryOffline(OFFLINE) from None
         except (OSError, RuntimeError, HTTPException, subprocess.SubprocessError, ValueError):
             raise send.DeliveryOffline(OFFLINE) from None

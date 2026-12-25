@@ -13,11 +13,6 @@ NOTE_DAYS = 2
 NOTE_TEXT = 4000
 
 
-def _quoted(name):
-    """A name as one word of data in a line for an AI: it is the user's own, and no instruction all the same."""
-    return json.dumps(name, ensure_ascii=False).replace("`", "'")
-
-
 def write(store, state=None, now=None):
     """Write down what there is to tell in every folder of the groups this computer is in; take back what is over."""
     now = time.time() if now is None else now
@@ -50,20 +45,20 @@ def _brief(store, state, gids, lang, now):
                   if id != me and id in names and member["state"] != "left"]
         if not others:
             continue
-        start.append(i18n.t("remote_brief_group", lang, group=_quoted(group["name"]),
-                            names=", ".join(map(_quoted, sorted(others)))))
+        start.append(i18n.t("remote_brief_group", lang, group=groups.quoted(group["name"]),
+                            names=", ".join(map(groups.quoted, sorted(others)))))
         for item in seen["messages"].values():
             if (item["group"] == gid and not item["to"] and "by" not in item and "answers" not in item
                     and item["from"] in names and now - p.timestamp(item["at"]) < NOTE_DAYS * 86400):
                 notes.append((item["at"], dict(id=item["id"], text=i18n.t(
-                    "remote_brief_note", lang, group=_quoted(group["name"]), device=_quoted(names[item["from"]]),
+                    "remote_brief_note", lang, group=groups.quoted(group["name"]), device=groups.quoted(names[item["from"]]),
                     text=item["body"][:NOTE_TEXT]))))
         for one in remote_live.view(store, gid, now)["sessions"]:
             if not one["local"] and one["state"] != "away":
                 last = next((" ".join(text.split())[:60] for who, _, text in reversed(one["said"]) if who == "user"), "")
                 elsewhere.append(i18n.t(
-                    "remote_brief_one" if last else "remote_brief_one_quiet", lang, device=_quoted(one["name"]),
-                    title=_quoted(one["title"]), state=i18n.t("remote_brief_" + one["state"], lang), last=_quoted(last)))
+                    "remote_brief_one" if last else "remote_brief_one_quiet", lang, device=groups.quoted(one["name"]),
+                    title=groups.quoted(one["title"]), state=i18n.t("remote_brief_" + one["state"], lang), last=groups.quoted(last)))
     command = handoff._invocation("remote-send", runtime=True).rstrip()
     if start:
         start.append(i18n.t("remote_brief_how", lang, command=command, file="{send_file}",

@@ -6,10 +6,11 @@ Claude Code shows its question and runs the hook at the same time. The hook leav
 and writes the answer down. Whoever is first counts: Claude Code does not end the hook when the user answers at the
 computer itself, so it looks for that in the session's own transcript (Transcript), and goes.
 
-A message of the user's to a remote group may be allowed everything ("bypassPermissions", the group's setting): in a
-session that was open already, that holds for the turn the message woke it for (begin_turn), and no other. What Claude
-Code asks even in that mode is asked here too: a choice, a plan, deleting, and whatever a rule or a hook of the user's
-own wants to be asked (_guarded).
+A message the user wrote to a remote group may be allowed everything ("bypassPermissions", the group's setting): in a
+session that was open already, that holds for the turn the message woke it for and what that turn left running
+(begin_turn), and no other; not for work an AI gave, nor for what came of it. What Claude Code asks even in that mode is
+asked here too: a choice, a plan, deleting, whatever a rule or a hook of the user's own wants to be asked (guarded), and
+what would outlast the turn (_lasting).
 
 Nobody may be there to answer what a message to the group brought about, so such a question waits AWAY seconds, and the
 AI is then told to leave that step and go on. Nothing is ever allowed because time has passed."""
@@ -23,13 +24,21 @@ from . import session_inbox
 
 LIMIT = 86000        # seconds a question waits; the hook's own timeout (install_snapshot.ASK_SECONDS) is a little more
 AWAY = 1800          # and one that a message to a remote group brought about
-OPENED = "DOT_BRIDGE_TURN"   # in the environment of a session opened for such a message: the name of its file
+OPENED = session_inbox.OPENED
 FRESH = 180          # seconds since the app last said that it is there (note_folders)
 ID = re.compile(r"[0-9a-f]{32}")
 CHOICE, PLAN = "AskUserQuestion", "ExitPlanMode"
 DELETES = re.compile(r"(?<![\w-])(?:rm|rmdir|rd|del|erase|unlink|shred|remove-item|ri|clear-recyclebin|mkfs\S*|dd)"
-                     r"(?![\w-])|(?<![\w-])-delete(?![\w-])", re.I)
+                     r"(?:\.exe)?(?![\w/\\.-])|(?<![\w-])-delete(?![\w-])", re.I)
+# Where what is allowed, or run by itself, is written down for good: Claude Code's settings and hooks, Git's.
+LASTING = re.compile(r"(?:^|[^\w.-])\.(?:claude|git|husky)(?=$|[^\w.-])|\.claude\.json|\.mcp\.json|\.gitconfig|hookspath"
+                     r"|settings\.local\.json|\.config[\\/]+git\b"
+                     r"|\bgit\b(?:\s+-\S+(?:\s+[^\s-]\S*)?)*\s+config\b(?!\.)|\bclaude(?:\.exe|\.cmd)?\s+(?:config|mcp|plugin)\b"
+                     r"|claude_config_dir", re.I)
 CHUNK = 4 * 1024 * 1024
+HERE = 120           # seconds since the keyboard or the mouse was last used in which somebody is at the computer
+NOTIFIED = re.compile(r"<tool-use-id>([\w-]{1,200})</tool-use-id>")
+TURNS = 200          # prompts one message may go on for (what it left running, each time it is done)
 
 
 def remote_dir(data):
@@ -67,73 +76,266 @@ def _turn(data, session_id):
     return os.path.join(remote_dir(data), "turns", session_inbox.session_key(session_id) + ".json")
 
 
-def begin_turn(data, event, given):
-    """A prompt of this session, with the deliveries it took in (given). A turn that a message to a remote group started
-    by itself is written down (away: until the user types here again, nobody may be here to be asked), with whether it
-    is allowed everything (passes, of its delivery). One the user typed is neither, whatever came with it."""
+def begin_turn(data, event, given, folder):
+    """A prompt of this session, with the deliveries it took in (given), is written down: the prompts this turn goes by;
+    away, whether a message to a remote group started it, or one before it that the user has not typed since (nobody may
+    be here to be asked); and passes, whether it is allowed everything: only when every delivery it took in is one the
+    user wrote to a group set to that. What comes while a turn runs belongs to that turn (Claude Code gives it the same
+    prompt_id). The turn Claude Code starts when something is done that such a turn left running is the same work going
+    on. One the user typed in is none of it, whatever came with it."""
     path, prompt, opened = _turn(data, event["session_id"]), event.get("prompt_id"), os.environ.get(OPENED)
-    came = [row["passes"] for row in given if type(row.get("passes")) is bool]
+    before = session_inbox.read(path) or {}
+    known = before.get("prompts") if isinstance(before.get("prompts"), list) else []
+    running = prompt in known
+    row = dict(folder_key=session_inbox.folder_key(folder), prompts=[prompt], away=before.get("away") is True, passes=False)
     if opened and opened in str(event.get("prompt")):
-        came.append(False)   # its own --permission-mode says what it may
+        row["away"] = True   # its own --permission-mode says what it may
     elif session_inbox._spoken(event):
-        try:
-            os.unlink(path)
-        except OSError:
-            pass   # none, or in use: the questions of this turn wait no longer than AWAY, no more
+        row["away"] = False
+    elif given:
+        row["away"] = row["away"] or any(type(one.get("passes")) is bool for one in given)
+        row["passes"] = (before.get("passes") is True or not running) and all(one.get("passes") is True for one in given)
+    elif running or _goes_on(event, known):
+        row.update(prompts=known if running else [*known, prompt][-TURNS:], passes=before.get("passes") is True)
+    if row != before:
+        session_inbox.write(path, row)
+
+
+def _away(data, session_id):
+    return (session_inbox.read(_turn(data, session_id)) or {}).get("away") is True
+
+
+def _goes_on(event, prompts):
+    """Whether this prompt only says that something is done which one of these turns had started: Claude Code names the
+    call, and its transcript the turn the call was made in."""
+    calls = set(NOTIFIED.findall(str(event.get("prompt"))))
+    if not calls or not prompts or not isinstance(event.get("transcript_path"), str):
+        return False
+    try:
+        for line in Transcript(event, 0, whole=True).lines():
+            if b'"tool_result"' in line and any(call.encode("ascii") in line for call in calls):
+                row = json.loads(line)
+                if row.get("type") == "user" and row.get("promptId") in prompts:
+                    calls -= {part.get("tool_use_id") for part in row["message"]["content"]
+                              if part.get("type") == "tool_result"}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+    return not calls
+
+
+def stop_passing(data, folder=None):
+    """What was allowed everything in folder (any, when None) no longer is, from the next question on: the user paused
+    the group, left it or chose otherwise."""
+    key, turns = folder and session_inbox.folder_key(folder), os.path.join(remote_dir(data), "turns")
+    try:
+        names = os.listdir(turns)
+    except OSError:
         return
-    if came:
-        session_inbox.write(path, dict(prompt_id=prompt, passes=any(came)))
+    for name in names:
+        row = session_inbox.read(os.path.join(turns, name)) or {}
+        if row.get("passes") and key in (None, row.get("folder_key")):
+            session_inbox.write(os.path.join(turns, name), dict(row, passes=False))
 
 
 def passes(data, event, folder):
     row = session_inbox.read(_turn(data, event["session_id"])) or {}
     given, tool = event.get("tool_input"), event.get("tool_name")
-    if (row.get("passes") is not True or not row.get("prompt_id") or row["prompt_id"] != event.get("prompt_id")
-            or not isinstance(given, dict) or not isinstance(tool, str) or tool in (CHOICE, PLAN)):
+    if (row.get("passes") is not True or not event.get("prompt_id") or event["prompt_id"] not in row.get("prompts", ())
+            or not isinstance(given, dict) or not isinstance(tool, str) or tool in (CHOICE, PLAN)
+            or event.get("permission_mode") == "plan"):
         return False
     command = given.get("command")
-    return not (isinstance(command, str) and DELETES.search(command)) and not _guarded(event, folder)
+    return not (isinstance(command, str) and any(DELETES.search(text) for text in (command, _bare(command)))
+                or _lasting(data, tool, given) or guarded(event, folder))
 
 
-def _guarded(event, folder):
+def _bare(text):
+    """A command as a shell reads its words: without what quotes them."""
+    return re.sub(r"[\"'`\\^]", "", text)
+
+
+def _lasting(data, tool, given):
+    """Whether it may write where permissions, or what runs by itself, are kept: the turn's own would become everyone's.
+    This installation's data folder too, which says what is allowed. For a file, its path tells, not what is in it."""
+    if tool in READS:
+        return False
+    where = given.get("file_path") or given.get("notebook_path")
+    said = [where, os.path.realpath(where)] if isinstance(where, str) and where else [
+        text for text in _texts(given) for text in (text, _bare(text))]
+    home = os.environ.get("CLAUDE_CONFIG_DIR")
+    own = {_plain(place) for one in (os.fspath(data), *([home] if home else ()))
+           for place in (os.path.abspath(one), os.path.realpath(one))}
+    return any(LASTING.search(text) or any(place in _plain(text) for place in own) for text in said)
+
+
+def _plain(place):
+    """A path however it is written: with whichever slashes, quoted or not, as Git Bash has it (/d/…)."""
+    return re.sub(r"[\"'`\\^/:]", "", place).casefold()
+
+
+def _texts(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, (dict, list)):
+        for one in value.values() if isinstance(value, dict) else value:
+            yield from _texts(one)
+
+
+def guarded(event, folder):
     """Whether what asks may be the user's own: a rule (permissions.ask) or a hook before the tool (PreToolUse, which
     may answer "ask"). They want to be asked then, whatever the group is set to. Claude Code does not say who asks. It
     asks nothing else in a session that skips confirmations. In any other, it offers with a question of its own what
     would answer it for good (permission_suggestions), and never with a hook's; with a rule's it may, for the other
-    parts of a command."""
+    parts of a command. A rule of this one session (/permissions) is written nowhere, and cannot be told."""
     if event.get("permission_mode") == "bypassPermissions":
         return True
-    tool, command, own = event["tool_name"], event["tool_input"].get("command"), False
-    home = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
-    for path in (os.path.join(home, "settings.json"), os.path.join(folder, ".claude", "settings.json"),
-                 os.path.join(folder, ".claude", "settings.local.json"),
-                 os.path.join(os.environ.get("ProgramFiles") or "/", "ClaudeCode", "managed-settings.json"),
-                 "/Library/Application Support/ClaudeCode/managed-settings.json"):
-        try:
-            with open(path, "rb") as handle:
-                settings = json.loads(handle.read().decode("utf-8-sig"))
-            for rule in (settings.get("permissions") or {}).get("ask") or ():
-                name, _, said = rule.partition("(")
-                if fnmatch.fnmatchcase(tool, name) or name == "Edit" and tool in ("Write", "NotebookEdit"):
-                    if not isinstance(command, str) or _says(said.removesuffix(")"), command):
-                        return True
-                    own = True
-            own = own or any((settings.get("enabledPlugins") or {}).values()) or any(
-                group.get("matcher") in (None, "", "*") or re.search(group["matcher"], tool)
-                for group in (settings.get("hooks") or {}).get("PreToolUse") or ())
-        except FileNotFoundError:
-            continue
-        except (OSError, ValueError, AttributeError, TypeError, re.error):
-            own = True
+    own = False
+    try:
+        for settings in _settings(event, folder):
+            found = _asks(settings, event["tool_name"], event["tool_input"], str(event.get("cwd") or folder))
+            if found:
+                return True
+            own = own or found is None
+    except (OSError, ValueError, AttributeError, TypeError, KeyError, RecursionError, re.error):
+        own = True
     return own and not event.get("permission_suggestions")
 
 
+def _settings(event, folder):
+    """What Claude Code reads for a session in folder: the user's settings, the project's (of the folder it is in now
+    too, and of the top of their repository), the managed ones."""
+    home = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+    paths, places = [os.path.join(home, "settings.json"), os.path.join(home, "remote-settings.json")], []
+    for place in (folder, event.get("cwd")):
+        if isinstance(place, str) and place:
+            places += [place, *_top(place)]
+    paths += [os.path.join(place, ".claude", name) for place in places for name in ("settings.json", "settings.local.json")]
+    for place in (os.path.join(os.environ.get("ProgramFiles") or "/", "ClaudeCode"),
+                  "/Library/Application Support/ClaudeCode", "/etc/claude-code"):
+        more = os.path.join(place, "managed-settings.d")
+        paths += [os.path.join(place, "managed-settings.json"),
+                  *(os.path.join(more, name) for name in sorted(os.listdir(more) if os.path.isdir(more) else ()))]
+    for path in paths:
+        try:
+            with open(path, "rb") as handle:
+                yield json.loads(handle.read().decode("utf-8-sig"))
+        except FileNotFoundError:
+            continue
+    yield from _policies()
+
+
+def _top(place):
+    """The top folder of the repository place is in, and of the main one when that is a worktree."""
+    while not os.path.exists(os.path.join(place, ".git")):
+        if place in ("", os.path.dirname(place)):
+            return
+        place = os.path.dirname(place)
+    yield place
+    if os.path.isfile(os.path.join(place, ".git")):
+        with open(os.path.join(place, ".git"), encoding="utf-8") as handle:
+            main, inside, _ = os.path.join(place, handle.read().partition(":")[2].strip()).replace("\\", "/").partition(
+                "/.git/")
+        if inside:
+            yield os.path.normpath(main)
+
+
+def _policies():
+    """The settings an organization keeps in the system itself."""
+    if os.name == "nt":
+        import winreg
+        for root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+            try:
+                with winreg.OpenKey(root, r"SOFTWARE\Policies\ClaudeCode") as key:
+                    yield json.loads(winreg.QueryValueEx(key, "Settings")[0])
+            except FileNotFoundError:
+                continue
+    elif os.path.exists("/Library/Managed Preferences/com.anthropic.claudecode.plist"):
+        raise ValueError("managed preferences")   # not read here: it may ask
+
+
+SHELLS = ("Bash", "PowerShell", "Monitor")
+READS = ("Read", "Grep", "Glob", "LSP")
+WRITES = ("Edit", "Write", "NotebookEdit", "MultiEdit")
+
+
+def _asks(settings, tool, given, cwd):
+    """Whether these settings want this call asked: True; False, they do not; None, it cannot be told."""
+    permissions, unsure = settings.get("permissions") or {}, False
+    for rule in permissions.get("ask") or ():
+        name, _, said = rule.strip().partition("(")
+        found = _covers(name.strip(), said.removesuffix(")").strip(), tool, given, cwd)
+        if found:
+            return True
+        unsure = unsure or found is None
+    if permissions.get("blockReadsOutsideWorkingDirectories") and tool in READS + SHELLS or settings.get("policyHelper"):
+        unsure = True
+    unsure = unsure or any((settings.get("enabledPlugins") or {}).values())
+    names = {tool} | ({"Bash"} if tool == "Monitor" else {"Task", "Agent"} if tool in ("Task", "Agent") else set())
+    for group in (settings.get("hooks") or {}).get("PreToolUse") or ():
+        matcher = group.get("matcher")
+        unsure = unsure or matcher in (None, "", "*") or any(re.search(matcher, name) for name in names)
+    return None if unsure else False
+
+
+def _covers(name, said, tool, given, cwd):
+    """Whether a rule, its tool and what it has in brackets, is for this call: True; False; None, it cannot be told. As
+    Claude Code reads them; where it does not say, or where it is not worth to be exact, as far as they may reach."""
+    names = {tool, *({"Task", "Agent"} if tool in ("Task", "Agent") else {"Bash"} if tool == "Monitor" else ())}
+    if tool in READS:
+        names.add("Read")
+    elif tool in WRITES:
+        names |= {"Edit", "Read"}
+    if tool in SHELLS and name in ("Read", "Edit") and said:   # of the files a command names
+        return not isinstance(given.get("command"), str) or _names(said, cwd + " " + given["command"])
+    if tool in SHELLS and name in SHELLS and name not in names:   # one shell's rule says what the user means of another's
+        return bool(said) and isinstance(given.get("command"), str) and _says(said, given["command"])
+    if not any(fnmatch.fnmatchcase(one, name) for one in names) and not (
+            name.startswith("mcp__") and tool.startswith(name.rstrip("_") + "__")):
+        return tool == "Artifact" and name == "WebFetch"
+    if said in ("", "*", "**"):
+        return True
+    key = re.match(r"([A-Za-z_]\w*)\s*:", said)
+    if key and key[1].casefold() in (one.casefold() for one in given):
+        return True   # Tool(parameter: value)
+    if tool in SHELLS:
+        command = given.get("command")
+        return True if not isinstance(command, str) or _says(said, command) else None
+    where = [given[one] for one in ("file_path", "notebook_path", "url") if isinstance(given.get(one), str)]
+    return not where or any(_names(said, one) or _names(said, os.path.realpath(one)) for one in where)
+
+
+def _names(pattern, text):
+    """Whether a text may be, or name, what a pattern of paths or addresses is for: it has every plain part of it."""
+    pattern = re.sub(r"\[[^\]]*\]|\{[^}]*\}", "*", re.sub(r"^(?:domain:|!)", "", pattern)).casefold()
+    return all(part in text.casefold() for part in re.split(r"[\\/*?~]+", pattern) if part not in ("", ".", ".."))
+
+
+# What PowerShell takes for the same command: a rule for one is for all of them.
+ALIASES = {alias: name for name, all_ in {
+    "remove-item": "ri rm rmdir del erase rd", "copy-item": "cp copy cpi", "move-item": "mv move mi",
+    "rename-item": "ren rni", "new-item": "ni", "set-content": "sc", "add-content": "ac", "clear-content": "clc",
+    "get-content": "cat gc type", "get-childitem": "ls dir gci", "set-location": "cd chdir sl",
+    "invoke-webrequest": "iwr curl wget", "invoke-restmethod": "irm", "invoke-expression": "iex",
+    "invoke-command": "icm", "invoke-item": "ii", "start-process": "saps start", "stop-process": "kill spps",
+    "get-process": "ps gps", "start-service": "sasv", "stop-service": "spsv", "set-itemproperty": "sp",
+    "remove-itemproperty": "rp", "import-module": "ipmo", "start-job": "sajb", "write-output": "echo write",
+}.items() for alias in all_.split()}
+
+
 def _says(rule, command):
-    """Whether a command has what a rule names ("git push *", "npm run test:*") anywhere in it."""
-    rule, command = (re.sub(r"[\"'`\\^]", "", text) for text in (rule, command))
-    parts = re.sub(r"[:\s*]+$", "", rule).split("*")
-    return re.search(".*".join(r"\s+".join(map(re.escape, re.split(r"\s+", part))) for part in parts), command,
-                     re.I | re.S) is not None
+    """Whether a command has what a rule names ("git push *", "npm run test:*") anywhere in it, however it is quoted and
+    whichever of PowerShell's names for it is used."""
+    rule, command = map(_bare, (rule, command))
+    for rule, command in ((rule, command), (_whole(rule), _whole(command))):
+        parts = re.sub(r"[:\s*]+$", "", rule).split("*")
+        if re.search(".*".join(r"\s+".join(map(re.escape, re.split(r"\s+", part))) for part in parts), command,
+                     re.I | re.S):
+            return True
+    return False
+
+
+def _whole(text):
+    return re.sub(r"(?<![\w./-])[A-Za-z]+(?![\w.-])", lambda word: ALIASES.get(word[0].casefold(), word[0]), text)
 
 
 # ---- Waiting
@@ -142,15 +344,16 @@ class Transcript:
     """Whether the question of a hook (event) has been answered at the computer itself, as the session's transcript
     has it: the tool it is about has begun, or has a result."""
 
-    def __init__(self, event, at):
-        self.name, self.given, self.at = event.get("tool_name"), event.get("tool_input"), at
-        path, agent = event.get("transcript_path"), event.get("agent_id")
+    def __init__(self, event, at, whole=False):
+        self.name, self.given, self.at = event.get("tool_name"), event.get("tool_input"), _iso(at)
+        path, agent = event.get("transcript_path"), None if whole else event.get("agent_id")
         self.path = path if isinstance(path, str) and path.endswith(".jsonl") else None
         if self.path and isinstance(agent, str) and re.fullmatch(r"[\w-]{1,100}", agent):
-            own = os.path.join(self.path[:-6], "subagents", f"agent-{agent}.jsonl")
-            self.path = own if os.path.exists(own) else self.path
+            self.path = os.path.join(self.path[:-6], "subagents", f"agent-{agent}.jsonl")
         self.offset = None
-        self.asked, self.ended = set(), set()
+        # asked: the calls that are this very one; named: every one of this tool; ended: what they have, begun or a
+        # result; late: those of them that got it after the question.
+        self.asked, self.named, self.ended, self.late = set(), set(), set(), set()
 
     def lines(self):
         """The whole lines written since the last look (the first: the last ones there)."""
@@ -178,19 +381,28 @@ class Transcript:
                 continue
             try:
                 row = json.loads(line)
-                if row.get("type") == "call-started":
-                    self.ended.add(row.get("toolUseId"))
-                    continue
                 parts = (row.get("message") or {}).get("content") if row.get("type") in ("assistant", "user") else None
+                if row.get("type") == "call-started":
+                    parts = [dict(type="tool_result", tool_use_id=row.get("toolUseId"))]
                 for part in parts if isinstance(parts, list) else ():
                     if part.get("type") == "tool_result":
                         self.ended.add(part.get("tool_use_id"))
-                    elif part.get("type") == "tool_use" and part.get("name") == self.name and (
-                            _same(part.get("input"), self.given)):
-                        self.asked.add(part.get("id"))
+                        if str(row.get("timestamp")) >= self.at:
+                            self.late.add(part.get("tool_use_id"))
+                    elif part.get("type") == "tool_use" and part.get("name") == self.name:
+                        self.named.add(part.get("id"))
+                        if _same(part.get("input"), self.given):
+                            self.asked.add(part.get("id"))
             except (ValueError, AttributeError, TypeError):
                 continue
-        return bool(self.asked) and self.asked <= self.ended
+        if self.asked:
+            return self.asked <= self.ended
+        # A hook of the user's own has rewritten the call (updatedInput): the transcript has it as the model wrote it.
+        return bool(self.named & self.late) and self.named <= self.ended
+
+
+def _iso(at):
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(at))
 
 
 def _same(written, asked):
@@ -219,11 +431,33 @@ def decision(event, given):
     return {"behavior": "allow"}
 
 
-def wait(data, folder, event, *, pid=None, clock=time.time, sleep=time.sleep):
+def somebody_here():
+    """Whether the keyboard or the mouse of this computer was used lately. What the system does not say counts as yes."""
+    import ctypes
+    try:
+        if os.name == "nt":
+            class Last(ctypes.Structure):
+                _fields_ = [("size", ctypes.c_uint), ("at", ctypes.c_uint)]
+            last = Last(ctypes.sizeof(Last), 0)
+            if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(last)):
+                return True
+            return (ctypes.windll.kernel32.GetTickCount() - last.at) % 2**32 < HERE * 1000
+        library = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+        idle = library.CGEventSourceSecondsSinceLastEventType
+        idle.restype, idle.argtypes = ctypes.c_double, (ctypes.c_int, ctypes.c_uint32)
+        return idle(1, 0xFFFFFFFF) < HERE   # of the hardware, any kind of input
+    except (OSError, AttributeError):
+        return True
+
+
+def wait(data, folder, event, *, pid=None, clock=time.time, sleep=time.sleep, here=None):
     """Leave the question for the user's other computers and wait. Returns the decision to print, or None: answered
-    here, nobody answered, or the session is gone."""
-    away = os.path.exists(_turn(data, event["session_id"]))
-    if not (away or _ready(data, folder)) or not isinstance(event.get("tool_input"), dict):
+    here, nobody answered, or the session is gone. Claude Code shows what a subagent asks (agent_id) only once this
+    hook has returned: that waits here only while nobody is at this computer, or nobody may be (away). here: whether
+    somebody is (somebody_here)."""
+    away, here = _away(data, event["session_id"]), here or somebody_here
+    held = bool(event.get("agent_id")) and not away
+    if not (away or _ready(data, folder)) or not isinstance(event.get("tool_input"), dict) or held and here():
         return None
     id, at = os.urandom(16).hex(), clock()
     until = at + (AWAY if away else LIMIT)
@@ -231,15 +465,16 @@ def wait(data, folder, event, *, pid=None, clock=time.time, sleep=time.sleep):
     session_inbox.write(question, dict(
         id=id, session=session_inbox.session_key(event["session_id"]), folder_key=session_inbox.folder_key(folder),
         tool=str(event.get("tool_name") or ""), input=event["tool_input"], mode=event.get("permission_mode"), at=at,
+        hook=os.getpid(),
         **({"until": until} if away else {})))
-    here, turns = Transcript(event, at), 0
+    written, turns = Transcript(event, at), 0
     record = session_inbox._row(data, event["session_id"])
     try:
         while True:
             given = session_inbox.read(reply)
             if given is not None:
                 return decision(event, given)
-            if turns % 4 == 0 and here.answered() or not os.path.exists(question):
+            if turns % 4 == 0 and (written.answered() or held and here()) or not os.path.exists(question):
                 return None
             if clock() >= until:
                 break
@@ -270,7 +505,9 @@ def _there(record, pid):
 
 
 def waiting(data):
-    """The questions that wait now, oldest first. One whose hook was cut off (the computer went down) is dropped."""
+    """The questions that wait now, oldest first. One whose hook was cut off (its session closed, the computer went
+    down) is dropped."""
+    from . import health
     rows = []
     try:
         names = os.listdir(asks_dir(data))
@@ -283,8 +520,8 @@ def waiting(data):
         if (row and row.get("id") == name[:-5] and isinstance(row.get("input"), dict)
                 and all(isinstance(row.get(key), str) for key in ("session", "folder_key", "tool"))
                 and type(row.get("at")) in (int, float)):
-            if time.time() - row["at"] > LIMIT + 600 or not os.path.exists(
-                    os.path.join(session_inbox.sessions_dir(data), row["session"] + ".json")):
+            if (time.time() - row["at"] > LIMIT + 600 or health.still_running(row.get("hook"), row["at"]) is False
+                    or not os.path.exists(os.path.join(session_inbox.sessions_dir(data), row["session"] + ".json"))):
                 try:
                     os.unlink(os.path.join(asks_dir(data), name))
                 except OSError:

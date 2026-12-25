@@ -409,7 +409,9 @@ def quiet_keys(state):
     back without the user doing it to this letter is news, and blinks: another version of it (another key), unread
     again on the remote, its receipt refused, no session took the handoff (or it was taken back as the uninstaller or a
     sync found its folder no longer linked; one unread here stays quiet then)."""
-    return queued_reads(state) | handed_keys(state) | known_keys(state)
+    remote = state.get("remote", {})   # what a session asks, seen in its remote group: it waits for an answer
+    return queued_reads(state) | handed_keys(state) | known_keys(state) | {
+        Store.key("devices", key) for key in remote.get("read", ()) if key in remote.get("asks", {})}
 
 
 def pending_keys(state, now=None):

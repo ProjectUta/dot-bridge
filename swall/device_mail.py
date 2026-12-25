@@ -102,7 +102,7 @@ def _receipt(row, snap, name):
 
 def collect(config, data, snap):
     messages = {}
-    snap.remote = remote_groups.collect(config, data["repo"], snap)
+    snap.remote = remote_groups.collect(config, data["repo"], snap, data.get("remote"))
     if snap.status != "active":
         return messages
     for name, entry, raw in _batch(snap, remote.LETTERS, config["max_letter_bytes"]):

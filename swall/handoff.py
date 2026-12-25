@@ -776,7 +776,8 @@ def open_sessions(store, folder, *, group=None, taking=True):
     gone, or has gone on in another session, is left out (over without its SessionEnd hook). can_wake: it watches the
     folder's bell, so that a delivery wakes it (push_to_session); any other takes it in at the next prompt there.
     default: at most one, where a letter goes unless the user chooses: among those known to be open, one that can be
-    woken before any other, then the one spoken in last. taking: whether the folder's hooks take handoffs in now
+    woken before any other, then the one spoken in last; never one that nobody need be watching and that asks nothing
+    (session_inbox.unasked). taking: whether the folder's hooks take handoffs in now
     (hooks.takes_handoffs); where they do not, no session can be woken and none is the default. Reads files only, and
     asks the system about each process."""
     try:
@@ -791,12 +792,12 @@ def open_sessions(store, folder, *, group=None, taking=True):
         born = health.started(row["pid"]) if there and made else None
         found.append(dict(row, folder=str(folder), group=group, tool=session_inbox.TOOL, open=there, default=False,
                           can_wake=taking and row["can_wake"] and not (born and born < made)))
-    best = max((row for row in found if taking and row["open"]), key=lambda r: (r["can_wake"], r["last_active"]),
-               default=None)
+    best = max((row for row in found if taking and row["open"] and not row["unasked"]),
+               key=lambda r: (r["can_wake"], r["last_active"]), default=None)
     if best is not None:
         best["default"] = True
     for row in found:
-        del row["pid"], row["pid_at"], row["left"]   # this device's business
+        del row["pid"], row["pid_at"], row["left"], row["unasked"], row["opened"]   # this device's business
     return sorted(found, key=lambda r: (not r["default"], -r["last_active"]))
 
 

@@ -74,7 +74,7 @@ def is_ours(data, folder, session_id, tool, given):
             os.path.normcase(os.path.realpath(asked)) == os.path.normcase(os.path.realpath(own))) and bool(brief)
     if tool not in ("Bash", "PowerShell") or not isinstance(brief.get("command"), str):
         return False
-    ours, words = session_inbox._words(brief["command"]), session_inbox._words(str(given.get("command")))
+    ours, words = session_inbox._words(brief["command"]), session_inbox._words(str(given.get("command")), tool)
     if not ours or words[:len(ours)] != ours:
         return False
     rest = words[len(ours):]

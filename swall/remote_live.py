@@ -4,13 +4,16 @@ in one signed file of its own (live_wire), replaced as a whole whenever somethin
     {"from", "at", "n", "groups": {<group>: [session, …]}, "asks": [ask, …], "replies": [reply, …], "sig"}
 
 - session: one open in the folder this computer chose for the group: {"id": its key, "title", "state", "at", "said":
-  [[who, at, text], …]}. said is what the user and the AI said in it, the last of it, and nothing else: no commands, no
-  files, nothing they gave back; tokens and keys are masked, and so is where the folder is on this computer. A group's
-  setting on a computer (share) leaves said out.
-- ask: what Claude Code asks there and waits for (session_ask): {"id", "group", "session", "tool", "at", "until" ("": as
-  long as it takes), "text", "cut", "questions"}.
+  [[who, at, text], …]}. said is what the user and the AI said in it since this computer joined, the last of it, and
+  nothing else: no commands, no files, nothing they gave back; tokens and keys are masked, and so is where the folder is
+  on this computer. A group's setting on a computer (share) leaves said out. Nothing of a group paused here goes out.
+- ask: what Claude Code asks there and waits for (session_ask), in every group of that folder: {"id", "group",
+  "session", "tool", "at", "until" ("": as long as it takes), "text": the command, the plan, the file and what is to be
+  written, "cut": how much of it is left out, "more": [[name, value], …] the rest of the call, "left": how much of that
+  is not shown, "questions"}. Whatever the command and the file have in them is shown, but for tokens and keys.
 - reply: the user's answer to the ask of another computer: {"ask", "of": the ask's digest, "to", "do", "text",
-  "answers"}. It counts for that one ask, as it was shown (of), and only from a computer on the signed list.
+  "answers"}. It counts for that one ask, as it was shown (of), and only from a computer in that group, by a list of
+  the user's computers that was checked lately (_fresh).
 
 It shows, and it answers questions: nothing said in it is ever given to an AI session. What starts work is in the
 signed messages of the group (remote_groups)."""
@@ -21,11 +24,10 @@ import re
 import time
 from datetime import datetime, timezone
 
-from . import (device_protocol as p, handoff, i18n, live_wire, project_archive, remote_groups as groups, session_ask,
-               session_inbox)
+from . import device_protocol as p, handoff, i18n, live_wire, remote_groups as groups, session_ask, session_inbox
 
 FIELDS = {"from", "at", "n", "groups", "asks", "replies", "sig"}
-SESSIONS, SAID, SAID_BYTES, TEXT, ASK_TEXT = 8, 30, 24 * 1024, 4000, 6000
+SESSIONS, SAID, SAID_BYTES, TEXT, ASK_TEXT, MORE, MORE_TEXT = 8, 30, 24 * 1024, 4000, 6000, 20, 600
 STATES = ("busy", "idle")
 # Seconds: between two looks at the sessions here; between two pushes that are not urgent (GitHub asks for no more than
 # six a minute in one repository, so every computer that is saying something takes its turn); between two looks at what
@@ -34,8 +36,28 @@ STATES = ("busy", "idle")
 LOOK, PUSH, SOON, SLOW, IDLE, AGAIN, AWAY = 2, 10, 2, 8, 20, 240, 600
 QUICK = 3            # seconds an ask is left to whoever may be sitting at the computer it is on
 KEEP_REPLY = 1800
+FRESH = 600          # how old the last look at the list of the user's computers may be for an answer to count
+NOTHING = dict(groups={}, asks=[], replies=[])
+GONE = b"{}"         # in place of what a computer no longer on the list had said
+CLEARED = live_wire.packed(GONE, 0)[0]
 HEAD = 4 * 1024 * 1024
 MASK = "[…]"
+# What is never shown of a text: a private key as a whole, tokens by their form, the password in an address or after its
+# name. Whatever else is secret cannot be told from the text around it.
+SECRETS = [(re.compile(pattern, flags), into) for pattern, flags, into in (
+    (r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\Z)", re.S, MASK),
+    (r"(?<![A-Za-z0-9])(?:(?:gh[pousr]_|github_pat_|sk-|gl[a-z]{2,5}-|xox[a-z]-|xapp-|hf_|npm_|pypi-|dckr_pat_|whsec_"
+     r"|GOCSPX-|ya29\.|do[opr]_v1_)[\w.-]{16,}|[rsp]k_(?:live|test)_\w{10,}|(?:AKIA|ASIA|AROA|AIDA)[A-Z0-9]{16}"
+     r"|AIza[\w-]{30,}|SG\.[\w-]{16,}\.[\w-]{16,}|AGE-SECRET-KEY-\w+|\d{8,10}:AA[\w-]{30,}"
+     r"|eyJ[\w-]{8,}\.eyJ[\w-]{8,}(?:\.[\w-]*)?)", 0, MASK),
+    (r"(hooks\.slack\.com/(?:services|workflows)/|discord(?:app)?\.com/api/webhooks/)[\w/-]+", re.I, r"\1" + MASK),
+    (r"(://[^\s/:@]{0,200}:)[^\s/@]{1,400}@", 0, r"\1" + MASK + "@"),
+    (r"\b(bearer|basic|digest)(\s+)[\w.~+/=-]{12,}", re.I, r"\1\2" + MASK),
+    (r"((?:api|access|account|private|secret|signing|encryption)[_-]?key|secret|token|passw(?:or)?d|passwd|passphrase|pwd"
+     r"|credentials?)((?:[_-][\w.-]{0,40}|s)?\\?[\"']?\s*(?:=>|[:=]=?)\s*\\?[\"']?)(?!\d{1,9}\b)[^\s\"',;\\]{6,}",
+     re.I, r"\1\2" + MASK),
+    (r"(--?[\w-]{0,40}(?:token|passw(?:or)?d|secret|api-?key)[\w-]{0,20}[ =]\s*[\"']?)[^\s\"'-][^\s\"']{3,}", re.I, r"\1" + MASK),
+)]
 
 
 def live_dir(data):
@@ -51,7 +73,9 @@ def _replies_dir(data):
 
 
 def masked(text):
-    return project_archive.SECRET.sub(MASK.encode("utf-8"), text.encode("utf-8", "replace")).decode("utf-8", "replace")
+    for pattern, into in SECRETS:
+        text = pattern.sub(into, text)
+    return text.encode("utf-8", "replace").decode("utf-8")
 
 
 def _clean(text, limit):
@@ -111,7 +135,9 @@ class Said:
 
     def take(self, row):
         kind, message = row.get("type"), row.get("message") or {}
-        if kind not in ("user", "assistant") or row.get("isSidechain") or row.get("isMeta"):
+        # What Claude Code writes itself is not the user's word: the summary a compacted session goes on from, too.
+        if kind not in ("user", "assistant") or any(row.get(name) for name in (
+                "isSidechain", "isMeta", "isCompactSummary", "isVisibleInTranscriptOnly")):
             return
         content = message.get("content")
         parts = [dict(type="text", text=content)] if isinstance(content, str) else content or []
@@ -134,10 +160,10 @@ class Said:
             text = self.folder.sub("…", self.data.sub("…", text))
             self.rows.append(["user" if kind == "user" else "ai", str(row.get("timestamp"))[:19] + "Z", text])
 
-    def last(self):
-        """What goes out of it: the last ones that fit."""
+    def last(self, since=""):
+        """What goes out of it: the last ones that fit, none from before since."""
         rows, size = [], 0
-        for who, at, text in reversed(self.rows):
+        for who, at, text in reversed([row for row in self.rows if row[1] >= since]):
             shown, cut = _clean(text, TEXT)
             size += len(shown.encode("utf-8"))
             if size > SAID_BYTES and rows:
@@ -150,29 +176,55 @@ class Said:
 
 def shown_ask(row, gid):
     """An ask as the user sees it on another computer, everything they decide about in it."""
-    given, tool = row["input"], row["tool"]
-    questions = []
-    if tool == session_ask.CHOICE:
-        for question in given.get("questions") or []:
-            questions.append(dict(
-                question=str(question["question"])[:TEXT], header=str(question.get("header") or "")[:80],
-                multi=question.get("multiSelect") is True,
-                options=[dict(label=str(option["label"])[:400], description=str(option.get("description") or "")[:TEXT])
-                         for option in question.get("options") or []][:12]))
-        text = ""
-    elif tool == session_ask.PLAN:
-        text = str(given.get("plan") or "")
+    given, tool = dict(row["input"]), row["tool"]
+    questions, asked, left = [], given.pop("questions", None) if tool == session_ask.CHOICE else None, 0
+    for question in asked or []:
+        options = question.get("options") or []
+        left += max(0, len(options) - 12)
+        questions.append(dict(
+            question=_clean(str(question["question"]), TEXT)[0], header=_clean(str(question.get("header") or ""), 80)[0],
+            multi=question.get("multiSelect") is True,
+            options=[dict(label=_clean(str(option["label"]), 400)[0], description=_clean("\n".join(
+                str(option[key]) for key in ("description", "preview") if option.get(key)), TEXT)[0])
+                for option in options[:12]]))
+    left += max(0, len(questions) - 8)
+    if tool == session_ask.PLAN:
+        text = str(given.pop("plan", None) or "")
     elif isinstance(given.get("command"), str):
-        text = given["command"]
+        text = given.pop("command")
     else:
-        path = given.get("file_path") or given.get("notebook_path")
-        rest = {key: value for key, value in given.items() if key not in ("file_path", "notebook_path")}
-        text = "\n".join([*([str(path)] if path else []),
-                          *(f"{key}: {value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)}"
-                            for key, value in rest.items())])
+        path = [str(given.pop(key)) for key in ("file_path", "notebook_path") if given.get(key)]
+        text = "\n".join(path + [f"{key}: {_said(given.pop(key))}" for key in (
+            "content", "old_string", "new_string", "new_source", "edits") if path and key in given])
+    more = []
+    for key, value in given.items():
+        shown, cut = _clean(_said(value), MORE_TEXT)
+        if len(more) == MORE:
+            left += 1
+        else:
+            more.append([_clean(str(key), 100)[0], shown + ("…" if cut else "")])
+            left += bool(cut)
     text, cut = _clean(text, ASK_TEXT)
     return dict(id=row["id"], group=gid, session=row["session"], tool=tool[:120], at=_iso(row["at"]),
-                until=_iso(row["until"]) if row.get("until") else "", text=text, cut=cut, questions=questions[:8])
+                until=_iso(row["until"]) if row.get("until") else "", text=text, cut=cut, more=more, left=left,
+                questions=questions[:8])
+
+
+def _said(value):
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+
+
+def _in_its_words(row, answers):
+    """The answers to a choice as the session asked it: what is masked in what the user was shown stands for itself."""
+    words = {}
+    for question, shown in zip(row["input"].get("questions") or [], shown_ask(row, "")["questions"]):
+        said = answers.get(shown["question"])
+        if said is not None:
+            labels = {one["label"]: str(option["label"])
+                      for option, one in zip(question.get("options") or [], shown["options"])}
+            words[question["question"]] = labels[said] if said in labels else ", ".join(
+                labels.get(one, one) for one in said.split(", ")) if shown["multi"] else said
+    return words
 
 
 def _iso(at):
@@ -194,11 +246,14 @@ def _rows(value, limit):
 
 
 def _check_ask(ask, gids):
-    p.require(isinstance(ask, dict)
-              and set(ask) == {"id", "group", "session", "tool", "at", "until", "text", "cut", "questions"})
+    p.require(isinstance(ask, dict) and set(ask) == {
+        "id", "group", "session", "tool", "at", "until", "text", "cut", "more", "left", "questions"})
     for key, pattern in (("id", p.ID), ("group", p.ID), ("session", session_inbox.SESSION)):
         p.require(isinstance(ask[key], str) and pattern.fullmatch(ask[key]))
-    p.require(ask["group"] in gids and type(ask["cut"]) is int)
+    p.require(ask["group"] in gids and type(ask["cut"]) is int and type(ask["left"]) is int)
+    for name, value in _rows(ask["more"], MORE):
+        _text(name, 100)
+        _text(value, MORE_TEXT + 1)
     _text(ask["tool"], 120)
     _text(ask["text"], ASK_TEXT)
     p.timestamp(ask["at"])
@@ -251,26 +306,48 @@ def verified(raw, device, member, gids, after):
 
 # ---- The windows' side: reads and writes files, whoever runs the exchange
 
-def _bound(state):
-    """{group: this computer's choice} of the groups it is in and does not pause."""
-    if state.get("devices", {}).get("status") != "active":
+def _bound(state, every=False):
+    """{group: this computer's choice} of the groups it is in and does not pause; every: the paused ones too."""
+    local = state.get("remote", {})
+    if state.get("devices", {}).get("status") != "active" or local.get("paused") and not every:
         return {}
     known = (state["devices"].get("remote") or {}).get("groups", {})
-    return {gid: binding for gid in state.get("remote", {}).get("bindings", {})
-            if gid in known and (binding := groups._binding(state, gid))}
+    return {gid: binding for gid in local.get("bindings", {}) if gid in known
+            and (binding := groups._binding(state, gid)) and (every or not binding.get("paused"))}
 
 
 def asks_here(store, state=None):
-    """[(the question, the ask as shown)] of the sessions of this computer's groups."""
+    """[(the question, the ask as shown)] of the sessions of this computer's groups: once for each group of a folder."""
     folders = {}
-    for gid, binding in sorted(_bound(state or store.read()).items(), reverse=True):
-        folders[session_inbox.folder_key(binding["folder"])] = gid
+    for gid, binding in sorted(_bound(state or store.read()).items()):
+        folders.setdefault(session_inbox.folder_key(binding["folder"]), []).append(gid)
     rows = []
     for row in session_ask.waiting(store.data):
-        if row["folder_key"] in folders:
+        for gid in folders.get(row["folder_key"], ()):
             with contextlib.suppress(KeyError, TypeError, AttributeError):
-                rows.append((row, shown_ask(row, folders[row["folder_key"]])))
+                rows.append((row, shown_ask(row, gid)))
     return rows
+
+
+def _checked(data):
+    return os.path.join(session_ask.remote_dir(data), "checked.json")
+
+
+def note_checked(store, pin):
+    """The device repository is where it was when the list of the user's computers was last read (devices.poll)."""
+    if os.path.isdir(session_ask.remote_dir(store.data)):
+        before = session_inbox.read(_checked(store.data)) or {}
+        if before.get("pin") != pin or time.time() - before.get("at", 0) > 60:
+            session_inbox.write(_checked(store.data), dict(pin=pin, at=time.time()))
+
+
+def _fresh(store, state):
+    """Whether that list was read, or found to be as it was, lately: a computer taken off it since must not answer."""
+    data = state.get("devices", {})
+    row = session_inbox.read(_checked(store.data)) or {}
+    at = max(p.timestamp(data["synced_at"]), row["at"] if row.get("pin") == data["pin"] else 0) if (
+        data.get("status") == "active" and data.get("synced_at")) else 0
+    return -60 < time.time() - at < FRESH
 
 
 def heard(store, state=None):
@@ -311,7 +388,7 @@ def view(store, gid, now=None):
             sent = session_inbox.read(os.path.join(_replies_dir(store.data), ask["id"] + ".json"))
             asks.append(dict(ask, device=device, name=names[device], local=device == me, of=of(ask),
                              title=next((r["title"] for r in rows if r["id"] == ask["session"]), ""),
-                             answered=sent["do"] if sent and sent.get("of") == of(ask) else None))
+                             answered=sent["do"] if sent else None))
     return dict(ok=True, sessions=rows, asks=sorted(asks, key=lambda ask: ask["at"]))
 
 
@@ -336,21 +413,41 @@ def reply(store, device, ask, shown, do, text, answers):
     return dict(ok=True, queued=True)
 
 
-def _obey(store, state, row):
-    """Give an answer to the hook that waits for it. Whether it still waited, for that very question."""
-    waits = next((shown for asked, shown in asks_here(store, state) if asked["id"] == row["ask"]), None)
-    if waits is None or of(waits) != row["of"]:
+def _obey(store, state, row, device=None):
+    """Give an answer to the hook that waits for it. device: the other computer it came from. Whether the question still
+    waited, that very one, in a group that computer is in."""
+    asked, waits = next(((asked, shown) for asked, shown in asks_here(store, state)
+                         if asked["id"] == row["ask"] and of(shown) == row["of"]), (None, None))
+    if waits is None:
         return False
+    if device is not None:
+        members = state["devices"]["remote"]["groups"][waits["group"]]["members"]
+        if members.get(device, {}).get("state") not in ("on", "paused"):
+            return False
     questions = {question["question"] for question in waits["questions"]}
     if row["do"] == "allow" and questions and not (row["answers"].keys() == questions):
         return False
     lang = i18n.current(store.data)
     message = i18n.t("remote_ask_denied_words" if row["text"] else "remote_ask_denied", lang, text=row["text"])
     return session_ask.answer(store.data, row["ask"], row["do"], message=message if row["do"] == "deny" else "",
-                              answers=row["answers"])
+                              answers=_in_its_words(asked, row["answers"]))
 
 
 # ---- The exchange
+
+class _Tries:
+    """When to try again what does not work: later each time until it does, and as late as GitHub wants."""
+
+    def __init__(self):
+        self.count = self.until = 0
+
+    def failed(self, now, error):
+        self.count = min(6, self.count + 1)
+        self.until = now + max(5 * 2 ** self.count, getattr(error, "wait", 0))
+
+
+FAILURES = (OSError, ValueError, RuntimeError, KeyError, TypeError, live_wire.Moved)
+
 
 class Live:
     """One computer's part. turn does what is due and says how long to wait; nothing it does starts a process."""
@@ -360,41 +457,59 @@ class Live:
         self.said = {}
         self.pushed = self.known = None    # what this computer said last, and as which commit
         self.next_push = self.next_look = self.pushed_at = 0
-        self.failures = 0
+        self.looks, self.pushes = _Tries(), _Tries()
         self.heads = {}
 
     def turn(self, *, watched=False, now=None):
         """watched: the user has a group open. Returns (seconds to wait, whether there is something new to show)."""
         now = time.time() if now is None else now
         state = self.store.read()
-        bound = _bound(state)
+        every, bound = _bound(state, every=True), _bound(state)
         together = self._others(state, bound)
         session_ask.note_folders(self.store.data, {session_inbox.folder_key(row["folder"]) for row in bound.values()}
                                  if together else ())
-        if not bound and not self.pushed:
+        out = self._out()
+        if not every and not out:   # it has nothing there to take back either
+            self.pushed = None
+            changed = self._news(state, every, now)
             self._brief(state, now)
-            return IDLE, False
-        together = together or not bound   # what was said is taken back on leaving the last group
-        body, talking = self._body(state, bound, now)
+            return IDLE, changed
+        body, talking = self._body(state, every, now)
         changed = self._show(body)
-        urgent = self.pushed is not None and any(body[key] != self.pushed[key] for key in ("asks", "replies"))
-        try:
-            if now >= self.next_look and (bound or self.heads):
-                changed = self._listen(state, bound, now) or changed
+        body = dict(NOTHING, replies=body["replies"], **(dict(
+            groups={gid: rows for gid, rows in body["groups"].items() if gid in bound}, asks=body["asks"])
+            if together else {}))
+        if every and now >= max(self.next_look, self.looks.until):
+            try:
+                changed = self._listen(state, every, now) or changed
                 asks = body["asks"] or any(row["asks"] for row in heard(self.store, state).values())
                 self.next_look = now + (SOON if watched or asks or body["replies"] else SLOW if talking else IDLE)
-            due = body != self.pushed or now - self.pushed_at > AGAIN and any(body["groups"].values())
-            if due and together and (urgent or now >= self.next_push):
+                self.looks.count = 0
+            except FAILURES as error:
+                self._failed(self.looks, now, error)
+        changed = self._obey(state) or changed
+        changed = self._news(state, every, now) or changed
+        if self.pushed is None and body == NOTHING and not out:
+            self.pushed = body
+        urgent = body == NOTHING or self.pushed is not None and any(
+            body[key] != self.pushed[key] for key in ("asks", "replies"))
+        due = body != self.pushed or now - self.pushed_at > AGAIN and any(body["groups"].values())
+        if due and now >= self.pushes.until and (urgent or now >= self.next_push):
+            try:
                 self._say(state, body, now)
                 busy = sum(now - row["got"] < 60 for row in heard(self.store, state).values())
                 self.next_push = now + PUSH * (1 + busy)
-            self.failures = 0
-        except (OSError, ValueError, RuntimeError, KeyError, TypeError, live_wire.Moved):
-            self.failures = min(5, self.failures + 1)
-            self.next_look = self.next_push = now + 5 * 2 ** self.failures
-            self.known = None
+                self.pushes.count = 0
+            except FAILURES as error:
+                self.known = None
+                self._failed(self.pushes, now, error)
         self._brief(state, now)
         return LOOK if talking or watched or body["asks"] or body["replies"] else 5, changed
+
+    def _failed(self, tries, now, error):
+        tries.failed(now, error)
+        if isinstance(error, live_wire.Slow):   # it means the login, whatever is asked for
+            self.looks.until = self.pushes.until = max(self.looks.until, self.pushes.until)
 
     def _brief(self, state, now):
         from . import remote_brief   # here only: it reads what this module writes
@@ -406,6 +521,18 @@ class Live:
         return any(id != state["devices"]["repo"]["me"] and member["state"] != "left"
                    for gid in bound for id, member in state["devices"]["remote"]["groups"][gid]["members"].items())
 
+    def _out(self, value=None):
+        """{"repo", "me"}: where this computer has something to be seen now, None when it has nothing there. value:
+        what to note; {}, nothing. It is taken back even when this computer was closed, or taken off the list, since."""
+        path = os.path.join(session_ask.remote_dir(self.store.data), "out.json")
+        if value is None:
+            return session_inbox.read(path)
+        if value:
+            session_inbox.write(path, value)
+        else:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(path)
+
     # -- What is said here
 
     def _body(self, state, bound, now):
@@ -414,7 +541,7 @@ class Live:
         recorded = session_inbox.recorded(self.store.data)
         by_folder = {}
         for gid, binding in bound.items():
-            folder, share = binding["folder"], binding.get("share", True)
+            folder, share, since = binding["folder"], binding.get("share", True), binding.get("since", "")
             if folder not in by_folder:
                 by_folder[folder] = [row for row in handoff.open_sessions(self.store, folder) if row["open"]]
             there = sorted(by_folder[folder], key=lambda row: -row["last_active"])[:SESSIONS]
@@ -431,17 +558,17 @@ class Live:
                     talking = talking or said.state == "busy"
                 rows[gid].append(dict(
                     # The name the session got by itself, and what was said first, say what it is about.
-                    id=row["id"], title=_title(row["title"] or share and self._named(said) or row["short"]),
+                    id=row["id"], title=_title(row["title"] or share and self._named(said, since) or row["short"]),
                     state=said.state if said else "idle",
                     at=said.rows[-1][1] if said and said.rows else _iso(row["last_active"]),
-                    said=said.last() if said and share else []))
+                    said=said.last(since) if said and share else []))
         self.said = {key: said for key, said in self.said.items() if key in seen}
         asks = [ask for row, ask in asks_here(self.store, state) if now - row["at"] >= QUICK]
         return dict(groups=rows, asks=asks[:40], replies=self._replies(state, now)), talking
 
     @staticmethod
-    def _named(said):
-        return said and (said.title or next((text for who, _, text in said.rows if who == "user"), ""))
+    def _named(said, since):
+        return said and (said.title or next((text for who, at, text in said.rows if who == "user" and at >= since), ""))
 
     def _replies(self, state, now):
         """The user's answers that the other computer has not acted on yet."""
@@ -477,19 +604,30 @@ class Live:
         return self.wire
 
     def _say(self, state, body, now):
-        data = state["devices"]
+        data, out = state.get("devices", {}), self._out()
+        if data.get("status") != "active":   # nobody takes this computer's word any more: only take back what it said
+            wire = live_wire.Wire(self.config, out["repo"]) if self.wire is None or self.wire.key != out["repo"] else self.wire
+            self._clear(wire, out["me"], wire.heads().get(out["me"]))
+            self._out({})
+            self.pushed, self.known = None, None
+            return
         me, wire = data["repo"]["me"], self._connect(state)
         if self.known is None:   # started anew, or the last push's answer was lost
             self.known = wire.heads().get(me, live_wire.NONE)
-        if self.known == live_wire.NONE and not any(body.values()):
+        if not any(body.values()) and self.known in (live_wire.NONE, CLEARED):
+            self._out({})
             self.pushed, self.pushed_at = body, now
             return
+        if any(body.values()):
+            self._out(dict(repo=data["repo"]["key"], me=me))
         path = os.path.join(session_ask.remote_dir(self.store.data), "number.json")
         number = max((session_inbox.read(path) or {}).get("n", 0) + 1, int(now * 1000))
         session_inbox.write(path, dict(n=number))
         row = p.sign(groups._seed(self.store, data), "remote-live", dict(body, **{"from": me, "at": _iso(now), "n": number}))
         self.known = wire.push(me, p.canonical(row), self.known, now)
         self.pushed, self.pushed_at = body, now
+        if not any(body.values()):
+            self._out({})
 
     def _listen(self, state, bound, now):
         """What the other computers say now. Whether it is something new."""
@@ -497,7 +635,11 @@ class Live:
         wire, changed = self._connect(state), False
         heads = wire.heads()
         for device, commit in heads.items():
-            if device not in members or self.heads.get(device) == commit:
+            if device not in members:
+                if device != state["devices"]["repo"]["me"] and _fresh(self.store, state):
+                    self._clear(wire, device, commit)   # of a computer that was taken off the list
+                continue
+            if self.heads.get(device) == commit:
                 continue
             path = os.path.join(live_dir(self.store.data), device + ".json")
             before = session_inbox.read(path) or {}
@@ -513,23 +655,37 @@ class Live:
                 continue   # not what that computer writes: nothing of it counts
             session_inbox.write(path, dict(commit=commit, got=now, said=row))
             changed = True
-            for one in row["replies"]:
-                if one["to"] == state["devices"]["repo"]["me"]:
-                    _obey(self.store, state, one)
-        if changed:
-            self._news(state, bound)
         return changed
 
-    def _news(self, state, bound):
+    @staticmethod
+    def _clear(wire, device, commit):
+        if commit not in (None, CLEARED):
+            with contextlib.suppress(live_wire.Moved):   # said anew meanwhile, or cleared by another computer
+                wire.push(device, GONE, commit, 0)
+
+    def _obey(self, state):
+        """What the user has answered on the other computers. It waits while the list of these is not known to be right."""
+        me = state.get("devices", {}).get("repo", {}).get("me")
+        rows = [(device, one) for device, row in heard(self.store, state).items() for one in row["replies"]
+                if one["to"] == me]
+        return bool(rows) and _fresh(self.store, state) and any(
+            [_obey(self.store, state, one, device) for device, one in rows])
+
+    def _news(self, state, every, now):
         """The tray tells the user of what waits for their answer on another computer (remote_groups.news)."""
-        asks = {ask["id"]: ask["group"] for row in heard(self.store, state).values() for ask in row["asks"]
-                if ask["group"] in bound}
-        if asks != state.get("remote", {}).get("asks", {}):
-            with self.store.edit() as live:
-                groups._local(live)["asks"] = asks
+        asks = {}
+        for row in heard(self.store, state).values():
+            for ask in row["asks"] if now - row["got"] <= AWAY else ():
+                if ask["group"] in every:
+                    asks.setdefault(ask["id"], []).append(ask["group"])
+        if asks == state.get("remote", {}).get("asks", {}):
+            return False
+        with self.store.edit() as live:
+            groups._local(live)["asks"] = asks
+        return True
 
     def close(self):
         """Dot Bridge quits: the sessions here are not shown as if they were watched."""
-        if self.pushed and any(self.pushed.values()):
+        if self._out():
             with contextlib.suppress(Exception):
-                self._say(self.store.read(), dict(groups={}, asks=[], replies=[]), time.time())
+                self._say(self.store.read(), NOTHING, time.time())

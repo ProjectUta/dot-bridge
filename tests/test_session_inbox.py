@@ -345,7 +345,7 @@ class ShellTests(_Shells):
         source = (ROOT / "swall/session_inbox.py").read_text("utf-8")
         for old, new in (('raw = stream.buffer.read(INPUT_MAX + 1) if hasattr(stream, "buffer") else '
                           'stream.read().encode("utf-8")', 'raw = stream.read().encode("utf-8")'),
-                         ("given = claim(data, folder, session_id)",
+                         ("given = claim(data, folder, session_id, own=unasked(dict(opened=opened, mode=mode)))",
                           "given = claim(data, event.get('cwd') or folder, session_id)")):
             self.assertIn(old, source)
             source = source.replace(old, new)

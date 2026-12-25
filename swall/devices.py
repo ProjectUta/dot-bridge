@@ -351,7 +351,11 @@ def drain(config, store, state=None):
 
 def poll(config, store, data, runner=None):
     """A ref probe holds no device locks. Only a change warrants a verified fetch."""
-    if data.get("status") not in ("active", "waiting") or not remote.changed(config, data, runner):
+    if data.get("status") not in ("active", "waiting"):
+        return False
+    if not remote.changed(config, data, runner):
+        from .remote_live import note_checked
+        note_checked(store, data["pin"])
         return False
     live = store.read().get("devices", {})
     if (live.get("repo") != data["repo"] or live.get("pin") != data["pin"]

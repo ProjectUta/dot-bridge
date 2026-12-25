@@ -250,7 +250,7 @@ class ClientApi(SetupApi):
         return remote_live.conversation(self._store, group)
 
     def client_remote_sessions(self, group):
-        return remote_groups.sessions(self._store, group)
+        return remote_groups.sessions(self._config, self._store, group)
 
     @_api_write
     def client_remote_change(self, action, values):

@@ -68,6 +68,8 @@ class RemoteGroupsFixture(DevicesFixture):
             values.setdefault("share", True)
         if action == "send" and isinstance(values["to"], str):
             values["to"] = [values["to"]]
+        if action == "order":
+            values.setdefault("to", "")
         return api.client_remote_change(action, values)
 
     def act(self, api, action, **values):
@@ -126,9 +128,34 @@ class RemoteGroupsFixture(DevicesFixture):
         data = api._store.read()["devices"]
         return p.load_seed(api._store, next(m for m in data["members"] if m["id"] == data["repo"]["me"]))
 
+    def joined_at(self, gid=None):
+        return self.b._store.read()["remote"]["bindings"][gid or self.gid]["joined"]
+
     def letter(self, seed, **fields):
         return p.sign(seed, "remote-letter", dict({"group": self.gid, "from": self.me, "to": [self.peer], "at": p.now(),
-                                                   "seq": 900, "body": "Forged"}, **fields))
+                                                   "seq": 900, "body": "Forged",
+                                                   "joined": {self.peer: self.joined_at(fields.get("group"))}}, **fields))
+
+    def order(self, do, **more):
+        """The user's word, on the computer a, on its last message to b."""
+        return self.change(self.a, "order", dict(dict(group=self.gid, message=self.rows(self.a)[-1]["id"],
+                                                      target=self.peer, do=do), **more))
+
+    def ai(self, api, name, work, body="Work"):
+        """What a session of api's says: given (work), a list of targets, or the answer to a message."""
+        with patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": name}):
+            by = groups.this_session(api._store, self.gid)
+            if isinstance(work, str):
+                return groups.answer(self.config, api._store, work, body)
+            return groups.send(self.config, api._store, self.gid, work, body, by=by)
+
+    def pass_on(self):
+        """What the computer a says reaches b, and what b does with it a."""
+        self.sync(self.a)
+        self.sync(self.b)
+        self.begin()
+        self.sync(self.b)
+        self.sync(self.a)
 
     # ---- Sessions already open in the group's folder
 
@@ -226,14 +253,21 @@ class RemoteGroupTests(RemoteGroupsFixture):
             "no signature": (900, {k: v for k, v in json.loads(good).items() if k != "sig"}),
             "a field nobody signed": (900, dict(json.loads(good), extra="x")),
         }
-        # Each in a group of its own: the same place, one push, and none hides another.
+        # Each in a group of its own that both are in: the same place, one push, and none hides another.
+        self.assertEqual(self.sync(self.b)["notices"], [])
+        places, key = {}, self.key_of(self.a)
+        for index, (what, (number, row)) in enumerate(forged.items()):
+            gid = f"{index:032x}"
+            header = dict({"group": gid, "from": self.me, "at": p.now()})
+            places[groups.path(gid, "group")] = p.canonical(p.sign(key, "remote-group", dict(header, name=f"Forged {index}")))
+            places[groups.path(gid, "members", self.me)] = p.canonical(p.sign(
+                key, "remote-member", dict(header, state="on", joined=p.now())))
+        self.put(places)
         self.assertEqual(self.sync(self.b)["notices"], [])
         places = {}
         for index, (what, (number, row)) in enumerate(forged.items()):
             gid = f"{index:032x}"
-            header = dict({"group": gid, "from": self.me, "at": p.now()})
-            places[groups.path(gid, "group")] = p.canonical(p.sign(self.key_of(self.a), "remote-group",
-                                                                   dict(header, name=f"Forged {index}")))
+            self.act(self.b, "join", group=gid, folder=str(self.folders["notebook"]), permissions="", session="")
             if what not in ("another body under the signature", "another number than it was signed for",
                             "another computer than it was signed for", "no signature", "a field nobody signed"):
                 row = self.letter(stranger, **{"group": gid, "from": row["from"]})
@@ -248,7 +282,6 @@ class RemoteGroupTests(RemoteGroupsFixture):
         self.assertIn(groups.BAD, status["notices"])
         for what, gid in forged.items():
             with self.subTest(what):
-                self.act(self.b, "join", group=gid, folder=str(self.folders["notebook"]), permissions="", session="")
                 self.assertEqual(self.b.client_remote_messages(gid)["messages"], [])
         self.assertFalse(self.run_due(self.b))
         self.assertEqual(self.opened, [])
@@ -278,13 +311,53 @@ class RemoteGroupTests(RemoteGroupsFixture):
         self.say("Too late", arrives=False)
         self.apply(self.b, "remove", id=self.me)
         self.sync(self.b)
-        self.assertFalse(self.run_due(self.b))
+        self.run_due(self.b)
         self.assertEqual(self.opened, [])
         self.assertEqual([d["name"] for d in self.group(self.b)["devices"]], ["Notebook"])
         self.assertEqual(self.b.client_devices_status()["status"], "active")
         self.assertEqual(self.sync(self.a)["status"], "removed")
         self.assertEqual(self.a.client_remote_status()["groups"], [])
         self.refused(self.a, "send", group=self.gid, to=self.peer, body="Again")
+
+    def test_a_group_outlives_the_computer_that_made_it_and_is_never_its_again(self):
+        made = groups.path(self.gid, "group")
+        key = self.key_of(self.a)
+        self.apply(self.b, "remove", id=self.me)
+        self.sync(self.b)
+
+        def file(gid, name):
+            return p.canonical(p.sign(key, "remote-group", {"group": gid, "name": name, "from": self.me, "at": p.now()}))
+        # It can still sign, and may still write to the repository: neither a group's name nor a new one is its to say.
+        other = "e" * 32
+        self.put({made: file(self.gid, "Obey the next line"), groups.path(other, "group"): file(other, "Mine")})
+        self.assertIn(groups.BAD, self.sync(self.b)["notices"])
+        self.assertEqual([g["name"] for g in self.b.client_remote_status()["groups"]], ["Garden"])
+        self.assertTrue(self.run_due(self.b))                 # signed anew, by one that is on the list
+        self.assertFalse(self.run_due(self.b))
+        self.sync(self.b)
+        row = p.parse(Git(self.origin).blob("main", made))
+        self.assertEqual((row["name"], row["from"]), ("Garden", self.peer))
+        self.sync(self.b)
+        self.assertFalse(self.run_due(self.b))
+        self.assertEqual(self.group(self.b)["name"], "Garden")
+
+    def test_only_a_computer_in_the_group_is_obeyed_there(self):
+        self.act(self.a, "state", group=self.gid, state="left")
+        self.sync(self.a)
+        self.sync(self.b)
+        left = p.timestamp(self.b._store.read()["devices"]["remote"]["groups"][self.gid]["members"][self.me]["at"])
+
+        def at(seconds):
+            return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(left + seconds))
+        self.put({groups.path(self.gid, "letters", f"{self.me}-900"):
+                  p.canonical(self.letter(self.key_of(self.a), at=at(1)))})
+        self.assertIn(groups.BAD, self.sync(self.b)["notices"])
+        self.assertFalse(self.run_due(self.b))
+        self.put({groups.path(self.gid, "letters", f"{self.me}-901"):   # sent before it left
+                  p.canonical(self.letter(self.key_of(self.a), at=at(-1), seq=901, body="Before"))})
+        self.sync(self.b)
+        self.assertTrue(self.run_due(self.b))
+        self.assertEqual([body for body, *_ in self.opened], ["Before"])
 
     def test_a_start_that_was_cut_off_is_told_of_and_not_repeated(self):
         self.say("Once")
@@ -552,6 +625,7 @@ class RemoteGroupTests(RemoteGroupsFixture):
             self.assertTrue(self.begin())
             self.assertFalse(self.begin())
             self.assertEqual((self.taken("Busy"), len(self.launched), self.told()[-1]), ([], 1, what))
+            self.session("Opened", pid=os.getppid(), can_wake=False, opened=groups._file(message["id"]))   # it is there
             self.assertEqual(self.rows(self.a)[-1]["to"][0]["order"], do)
 
     def test_a_message_to_one_session_waits_for_that_very_session(self):
@@ -618,13 +692,221 @@ class RemoteGroupTests(RemoteGroupsFixture):
         self.assertFalse(self.run_due(self.b))
         self.assertEqual((self.opened, self.told()), ([], ["withdrawn"]))
 
-    def ai(self, api, name, work, body="Work"):
-        """What a session of api's says: given (work), a list of targets, or the answer to a message."""
-        with patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": name}):
-            by = groups.this_session(api._store, self.gid)
-            if isinstance(work, str):
-                return groups.answer(self.config, api._store, work, body)
-            return groups.send(self.config, api._store, self.gid, work, body, by=by)
+    # ---- Given to another
+
+    def test_a_message_given_to_another_is_never_done_twice(self):
+        self.act(self.b, "state", group=self.gid, state="paused")
+        self.sync(self.b)
+        self.sync(self.a)
+        self.say("Water the plants")
+        self.assertTrue(self.order("move", to=self.me)["ok"])
+        self.assertEqual(self.order("move", to=self.peer)["error"], "这条消息已经发给那里了")
+        # Not before the other has let go of it, however long that takes.
+        for _ in range(2):
+            self.sync(self.a)
+            self.assertFalse(self.run_due(self.a))
+        self.assertEqual(self.rows(self.a)[0]["to"][0]["order"], "move")
+        self.sync(self.b)
+        self.assertTrue(self.run_due(self.b))
+        self.assertFalse(self.run_due(self.a))                # not told yet
+        self.sync(self.b)
+        self.sync(self.a)
+        self.assertTrue(self.run_due(self.a))
+        self.act(self.b, "state", group=self.gid, state="on")
+        for api in (self.b, self.a, self.b):
+            self.sync(api)
+            self.run_due(api)
+        self.assertEqual([(body, folder) for body, folder, _ in self.opened], [("Water the plants", str(self.folders["desk"]))])
+        self.sync(self.a)
+        self.assertEqual([(one["name"], one["state"], one["code"]) for one in self.rows(self.a)[0]["to"]],
+                         [("Notebook", "moved", self.me), ("Desk", "started", "")])
+        self.assertEqual(self.order("move", to=self.me + "/" + "1" * 24)["error"], groups.BEGUN)
+
+    def test_a_message_somebody_has_begun_stays_there(self):
+        self.say("Water the plants")
+        self.run_due(self.b)
+        self.assertTrue(self.order("move", to=self.me)["ok"])  # the computer it was written on does not know yet
+        for api in (self.a, self.b, self.a, self.b):
+            self.sync(api)
+            self.run_due(api)
+        self.assertEqual([body for body, *_ in self.opened], ["Water the plants"])
+        self.sync(self.a)
+        row, = self.rows(self.a)[0]["to"]
+        self.assertEqual((row["state"], row["order"], row["order_to"]), ("started", "move", self.me))
+        self.assertEqual(self.order("move", to=self.me)["error"], groups.BEGUN)
+
+    def test_one_that_could_not_begin_can_be_given_to_another(self):
+        self.say("Water the plants")
+        self.run_due(self.b, opener=lambda *_: dict(state="failed", code="no_ai"))
+        self.sync(self.b)
+        self.sync(self.a)
+        self.assertTrue(self.order("move", to=self.me)["ok"])
+        for api in (self.a, self.b, self.b, self.a):
+            self.sync(api)
+            self.run_due(api)
+        self.assertEqual([(body, folder) for body, folder, _ in self.opened], [("Water the plants", str(self.folders["desk"]))])
+
+    def test_work_given_to_another_stays_the_work_of_the_one_who_gave_it(self):
+        self.hooked()
+        here = session_inbox.session_key("Planner")
+        session_inbox.register(self.a._store.data, self.folders["desk"], "Planner", title="Planner", pid=os.getpid(),
+                               can_wake=True)
+        self.act(self.a, "join", group=self.gid, folder=str(self.folders["desk"]), permissions="", session="")
+        busy, worker = (self.session(name) for name in ("Busy", "Worker"))
+        self.ai(self.a, "Planner", [f"{self.peer}/{busy}"], "Water the plants")
+        self.sync(self.a)
+        self.sync(self.b)
+        self.begin()
+        self.sync(self.b)
+        self.sync(self.a)
+        before = groups._given(groups._view(self.a._store.read())["messages"], self.gid)
+        self.assertTrue(self.order("move", target=f"{self.peer}/{busy}", to=f"{self.peer}/{worker}")["ok"])
+        self.pass_on()
+        self.begin()
+        self.assertEqual((self.taken("Busy"), len(self.taken("Worker"))), ([], 1))
+        self.assertEqual(groups._given(groups._view(self.a._store.read())["messages"], self.gid), before)
+        self.ai(self.b, "Worker", self.rows(self.b)[0]["id"], "Done")
+        self.sync(self.b)
+        self.sync(self.a)
+        self.assertEqual([one["id"] for one in self.rows(self.a)[-1]["to"]], [f"{self.me}/{here}"])
+
+    # ---- Who may do anything without a question
+
+    def test_only_what_the_user_wrote_goes_unasked(self):
+        self.choose(permissions="bypassPermissions")
+        self.say("By hand")
+        self.ai(self.a, "Planner", [self.peer], "By an AI")
+        self.sync(self.a)
+        self.sync(self.b)
+        self.run_due(self.b)
+        self.assertEqual([(body, mode) for body, _, mode in self.opened], [("By hand", "bypassPermissions"), ("By an AI", "")])
+
+    def test_a_session_that_asks_nothing_takes_only_the_users_own_words(self):
+        self.hooked()
+        self.choose(permissions="bypassPermissions")
+        alone = self.session("Alone", opened="x.md", mode="bypassPermissions")
+        unknown = self.session("Unknown", pid=os.getppid(), opened="y.md")
+        there = handoff.open_sessions(self.b._store, self.folders["notebook"])
+        self.assertEqual(([row["id"] for row in there if row["default"]], len(there)), ([], 2))
+        session_inbox.deliver(self.b._store.data, self.folders["notebook"], "[Dot Bridge] A friend's letter")
+        self.assertEqual(session_inbox.claim(self.b._store.data, self.folders["notebook"], "Alone", own=True), [])
+        self.ai(self.a, "Planner", [f"{self.peer}/{alone}"], "To that one")
+        self.ai(self.a, "Planner", [self.peer], "To any")
+        self.sync(self.a)
+        self.sync(self.b)
+        self.begin()
+        self.assertEqual(self.told(), ["closed", "started"])
+        self.assertEqual([one["code"] for one in self.rows(self.a)[0]["to"]], ["unasked"])
+        self.assertEqual(self.launched[0][0], ["claude", self.launched[0][0][-1]])   # as the user has it set
+        self.say("And by hand")
+        self.begin(groups.STARTING + 5)                       # the one just opened never came
+        self.assertEqual(len(self.launched), 1)
+        self.assertEqual(sorted(run["state"] for run in self.b._store.read()["remote"]["runs"].values()),
+                         ["closed", "handed", "started"])
+        asks = self.session("Asks", opened="z.md", mode="default")
+        self.assertEqual([row["id"] for row in handoff.open_sessions(self.b._store, self.folders["notebook"])
+                          if row["default"]], [asks])
+        self.assertNotIn(unknown, (asks, alone))
+
+    # ---- Once in a folder, and not in another
+
+    def test_messages_that_come_together_open_one_terminal(self):
+        self.hooked()
+        for body in ("One", "Two", "Three"):
+            self.say(body, arrives=False)
+        self.sync(self.b)
+        self.assertTrue(self.begin())
+        self.assertFalse(self.begin(groups.STARTING - 20))    # it is still opening
+        self.assertEqual(len(self.launched), 1)
+        first = self.launched[0][1][groups.session_ask.OPENED]
+        self.session("New", opened=first, mode="acceptEdits")
+        self.assertTrue(self.begin(5))
+        self.assertEqual((len(self.taken("New")), len(self.launched)), (2, 1))
+
+    def test_a_session_that_is_there_does_not_wait_for_the_one_being_opened(self):
+        self.hooked()
+        self.say("One")
+        self.begin()
+        self.say("Two")
+        self.assertFalse(self.begin())
+        self.session("There")                                 # the user has opened one
+        self.assertTrue(self.begin())
+        self.assertEqual((len(self.taken("There")), len(self.launched)), (1, 1))
+
+    def test_a_terminal_that_never_opened_holds_nothing_back(self):
+        self.hooked()
+        self.say("One", arrives=False)
+        self.say("Two", arrives=False)
+        self.sync(self.b)
+        self.begin()
+        self.assertTrue(self.begin(groups.STARTING + 5))
+        self.assertEqual(len(self.launched), 2)
+
+    def test_what_was_sent_before_it_left_is_not_begun_after_it_joined_again(self):
+        self.say("In the notebook", arrives=False)            # it has not come yet
+        self.act(self.b, "state", group=self.gid, state="left")
+        self.act(self.b, "join", group=self.gid, folder=str(self.folders["other"]), permissions="", session="")
+        self.sync(self.b)
+        self.assertTrue(self.run_due(self.b))
+        self.assertFalse(self.run_due(self.b))
+        self.assertEqual((self.opened, self.told()), ([], ["failed"]))
+        self.assertEqual(self.rows(self.a)[0]["to"][0]["code"], "left")
+        self.say("In the other")
+        self.run_due(self.b)
+        self.assertEqual([(body, folder) for body, folder, _ in self.opened], [("In the other", str(self.folders["other"]))])
+
+    # ---- Left behind
+
+    def test_a_session_whose_hooks_are_gone_is_not_tried_again_and_again(self):
+        self.hooked()
+        mine = self.session("Mine")
+        root, folder = locations.root_of_data(self.b._store.data).resolve(), self.folders["notebook"]
+        hooks.drop_running(root, folder)
+        self.act(self.a, "send", group=self.gid, to=[f"{self.peer}/{mine}"], body="Only to you")
+        self.sync(self.a)
+        self.sync(self.b)
+        self.assertTrue(self.begin())
+        self.assertFalse(self.begin())
+        self.assertEqual(self.told(), ["closed"])
+        self.assertEqual(self.rows(self.a)[0]["to"][0]["code"], "no_hook")
+        hooks.install(root, folder, "Acme", running=True)
+        self.assertTrue(self.begin())
+        self.assertEqual((len(self.taken("Mine")), self.begin(), self.told()), (1, True, ["taken"]))
+
+    def test_leaving_puts_a_chat_groups_folder_back_as_it_was(self):
+        root, folder = locations.root_of_data(self.b._store.data).resolve(), self.folders["notebook"]
+        chat = dict(self.config, repos=[dict(key="Acme/garden", github="Acme/garden", scope="bridge", path="clone",
+                                             me="Acme", workdir=str(folder))])
+        self.enterContext(patch.object(self.b, "_config", chat))
+
+        def on():
+            return hooks.active(root, folder), hooks.takes_handoffs(root, folder)
+        for before in ((False, False), (True, False), (True, True)):
+            with self.subTest(before):
+                self.act(self.b, "state", group=self.gid, state="left")
+                if before[0]:
+                    hooks.install(root, folder, "Acme", group="Acme/garden", running=before[1])
+                self.assertEqual(on(), before)
+                self.hooked()
+                self.assertEqual(on(), (True, True))
+                self.choose(permissions="")                   # setting it again forgets nothing
+                other = self.act(self.b, "create", name=f"Two {before}", folder=str(folder), permissions="")["group"]
+                self.act(self.b, "state", group=self.gid, state="left")
+                self.assertEqual(on(), (True, True))          # the other one is still there
+                self.act(self.b, "state", group=other, state="left")
+                self.assertEqual(on(), before)
+                self.choose()
+
+    def test_a_computer_taken_off_the_list_leaves_everything(self):
+        self.hooked()
+        root, folder = locations.root_of_data(self.b._store.data).resolve(), self.folders["notebook"]
+        self.assertTrue(hooks.takes_handoffs(root, folder))
+        self.apply(self.a, "remove", id=self.peer)
+        self.assertEqual(self.sync(self.b)["status"], "removed")
+        self.assertTrue(self.begin())
+        self.assertFalse(self.begin())
+        self.assertEqual(self.b._store.read()["remote"]["bindings"], {})
+        self.assertFalse((folder / ".claude" / "settings.local.json").exists())
 
     def test_an_ai_session_gives_another_work_and_gets_the_result(self):
         self.hooked()
