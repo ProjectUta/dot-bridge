@@ -16,7 +16,10 @@
     started: ["read", "remote.state_started"], taken: ["read", "remote.state_taken"],
     withdrawn: ["read", "remote.state_withdrawn"], unsure: ["failed", "remote.state_unsure"] };
   var FAILURES = { no_ai: "remote.state_failed_no_ai", no_folder: "remote.state_failed_no_folder",
-    open_failed: "remote.state_failed_open_failed", left: "remote.state_failed_left" };
+    open_failed: "remote.state_failed_open_failed", left: "remote.state_failed_left", gone: "remote.state_failed_gone" };
+  // What the dialog says of a computer without Claude Code's command, by what there is.
+  var LIMITS = { other: "remote.ai_other", none: "remote.ai_none" };
+  var LIMITS_OPEN = { other: "remote.ai_other_desktop", none: "remote.ai_none_desktop" };
   var CLOSED = { no_hook: "remote.state_closed_no_hook", unasked: "remote.state_closed_unasked" };
   // What Claude Code's own command tools call the rest of a call; any other tool's names are shown as they are.
   var PARTS = { description: "remote.part_description", run_in_background: "remote.part_background",
@@ -91,7 +94,7 @@
     // there: remoteSessions, or null.
     function openWith(group, there) {
       var joined = Boolean(group && group.joined);
-      var able = !there || there.ai === "claude";
+      var able = !there || there.open;
       var fields = {};
       var modal = host.modalHost.open({
         title: !group ? T("remote.new_title") : T(joined ? "remote.settings_title" : "remote.join_title", { name: group.name }),
@@ -109,9 +112,9 @@
           }
 
           if (!joined) body.appendChild(el("div", "device-banner device-banner--info", T("remote.obey_note")));
-          if (!able) {
-            var limits = el("div", "device-banner device-banner--warn", there.ai === "none" ? T("remote.ai_none")
-              : T("remote.ai_other", { names: there.names.join(DotBridgeI18n.listSep()) }));
+          if (there && there.ai !== "claude") {
+            var limits = el("div", "device-banner device-banner--warn", T((able ? LIMITS_OPEN : LIMITS)[there.ai],
+              { names: there.names.join(DotBridgeI18n.listSep()) }));
             limits.id = "remote-limits";
             body.appendChild(limits);
           }
@@ -431,10 +434,25 @@
     var dialogs = createDialogs({ modalHost: modalHost, toast: host.onToast, changed: function () { refresh(st.id); } });
     // By group: drafts, what was being written; targets, whom it is for (none chosen yet: aim). names: what a target
     // was called, for one that is gone since. only: the session whose words alone are shown. words, picks: what is
-    // being answered to a question, by its ID. asked: the IDs of the questions as they stand in the feed. open: the
-    // long texts the user has opened.
+    // being answered to a question, by its ID. asked: the questions as they stand in the feed. open: the long texts the
+    // user has opened.
     var st = { id: null, group: null, messages: [], sessions: [], asks: [], asked: [], error: "", serial: 0, sending: false,
       drafts: {}, targets: {}, names: {}, only: null, words: {}, picks: {}, open: {}, toLatest: false, menu: null };
+    var below = el("button", "btn-soft remote-below is-hidden-el");
+    below.addEventListener("click", function () {
+      var next = belowSight()[0];
+      if (next) host.chatFeedEl.scrollTop = next.offsetTop;
+      st.asked.forEach(function (ask) { moved(nodeOf(ask)); });
+      showBelow();
+    });
+    host.chatFeedEl.parentNode.appendChild(below);
+    host.chatFeedEl.addEventListener("scroll", showBelow);
+    // What stayed for the pointer goes with it. A node drawn anew under a pointer at rest is not told when that leaves.
+    ["mousemove", "mouseleave"].forEach(function (name) {
+      document.documentElement.addEventListener(name, function () {
+        if (st.asked.some(function (ask) { return ask.over && !nodeOf(ask).matches(":hover"); })) render();
+      });
+    });
 
     function others() {
       return st.group ? st.group.devices.filter(function (one) { return !one.local; }) : [];
@@ -470,7 +488,9 @@
 
     function toggle(id) {
       var now = aim();
-      st.targets[st.id] = now.indexOf(id) >= 0 ? now.filter(function (one) { return one !== id; }) : now.concat([id]);
+      // A session and the computer it is on are one place: for both, the same thing would be done there twice.
+      st.targets[st.id] = now.indexOf(id) >= 0 ? now.filter(function (one) { return one !== id; })
+        : now.filter(function (one) { return one.split("/")[0] !== id && one !== id.split("/")[0]; }).concat([id]);
       renderComposer();
       renderSide();
     }
@@ -501,6 +521,8 @@
       closeMenu();
       modalHost.dismiss();
       clear(host.chatFeedEl);
+      st.asked = [];
+      showBelow();
     }
 
     function exit() {
@@ -634,13 +656,14 @@
         return [RECEIPTS[to.state][0], to.order === "move" || to.order === "withdraw" && to.state !== "withdrawn"
           ? T("remote.state_kept", { state: said }) : said];
       }
+      if (to.lost && to.state !== "failed") return ["failed", T("remote.state_lost")];
       if (to.order === "move") return ["pending", T("remote.state_moving", { name: placeName(msg, to.order_to) })];
+      if (to.order === "withdraw") return ["pending", T("remote.state_withdrawing")];
       if (to.state === "failed") return ["failed", T(FAILURES[to.code] || "remote.state_failed")];
-      if (to.order) return ["pending", T(to.order === "withdraw" ? "remote.state_withdrawing" : "remote.state_opening")];
+      if (to.order) return ["pending", T("remote.state_opening")];
       if (to.state) return [RECEIPTS[to.state][0], T(CLOSED[to.code] || RECEIPTS[to.state][1])];
       var there = st.group && st.group.devices.find(function (one) { return one.id === to.device; });
       if (there && there.local) return ["pending", T(to.run ? "remote.state_starting" : "remote.state_waiting_here")];
-      if (st.group && !there) return ["failed", T("remote.state_failed_left")];
       return ["sent", T(there && there.state === "paused" ? "remote.state_paused_there" : "remote.state_waiting")];
     }
 
@@ -654,14 +677,22 @@
       return Math.max(0, new Date(msg.at).getTime() + UNHEARD - Date.now());
     }
 
-    function undecided(msg, to) {
-      return !msg.answers && (to.state === "failed" ? to.order !== "move" : !to.order && (waits(to)
-        || !to.state && !to.run && msg.delivery === "published" && !soon(msg)));
+    // What the user can still decide about a message at one place, in the order of the buttons; nothing about one that
+    // has begun, that they took back, or that is on its way. While it waits to go somewhere else they can take it back.
+    function choices(msg, to) {
+      if (msg.answers || msg.delivery !== "published" || to.order === "withdraw"
+          || to.state && to.state !== "failed" && !waits(to)) return [];
+      if (to.order === "move") return ["withdraw"];
+      if (to.state === "failed") return to.lost ? ["move", "withdraw"] : ["move"];
+      if (!to.state && !to.lost && !to.order && (to.run || soon(msg))) return [];
+      return (waits(to) && !to.lost && !to.order ? ["open"] : []).concat(["move", "withdraw"]);
     }
 
+    // A computer that has been taken off the list has no name any more.
     function targetName(to) {
       var one = to.session && st.sessions.find(function (row) { return row.target === to.id; });
-      return one ? sessionName(one) : to.session ? st.names[to.id] || to.name + " · " + to.session.slice(0, 8) : to.name;
+      var name = to.name || T("remote.place_gone");
+      return one ? sessionName(one) : to.session ? st.names[to.id] || name + " · " + to.session.slice(0, 8) : name;
     }
 
     // The name of a place a message has been given to, or is to be.
@@ -677,6 +708,7 @@
 
     // What the user can do with a message that waits: nothing is done with it by itself.
     function buildWait(msg, to) {
+      var able = choices(msg, to);
       var box = el("div", "remote-wait");
       var state = stateOf(msg, to);
       box.appendChild(el("span", "remote-wait-text", msg.to.length > 1 ? targetName(to) + DotBridgeI18n.listSep() + state[1] : state[1]));
@@ -692,8 +724,8 @@
       function elsewhere() {
         return places().filter(function (row) { return !msg.to.some(function (one) { return one.id === row.id; }); });
       }
-      if (waits(to)) button(T("remote.wait_open"), function (node) { order("open", node); });
-      if (elsewhere().length) {
+      if (able.indexOf("open") >= 0) button(T("remote.wait_open"), function (node) { order("open", node); });
+      if (able.indexOf("move") >= 0 && elsewhere().length) {
         button(T("remote.wait_move"), function (node) {
           openMenu(node, elsewhere(), function (id) {
             closeMenu();
@@ -701,7 +733,7 @@
           });
         });
       }
-      if (to.state !== "failed") button(T("remote.wait_withdraw"), function (node) { order("withdraw", node); });
+      if (able.indexOf("withdraw") >= 0) button(T("remote.wait_withdraw"), function (node) { order("withdraw", node); });
       return box;
     }
 
@@ -746,7 +778,7 @@
         msg.to.forEach(function (to) {
           var one = el("span", "remote-target");
           one.appendChild(el("bdi", "remote-target-name", "@" + targetName(to)));
-          if (!undecided(msg, to)) one.appendChild(pill(stateOf(msg, to)));   // the box below says it
+          if (!choices(msg, to).length) one.appendChild(pill(stateOf(msg, to)));   // else the box below says it
           line.appendChild(one);
         });
         if (!msg.to.length) line.appendChild(el("span", "remote-note", T("remote.note_tag")));
@@ -754,7 +786,7 @@
       }
       card.appendChild(longText(msg.id, msg.body, "device-msg-body"));
       msg.to.forEach(function (to) {
-        if (undecided(msg, to)) card.appendChild(buildWait(msg, to));
+        if (choices(msg, to).length) card.appendChild(buildWait(msg, to));
       });
       return card;
     }
@@ -796,23 +828,23 @@
         box.appendChild(more);
       }
       if (ask.left) box.appendChild(el("div", "remote-ask-cut", T("remote.ask_left", { n: ask.left })));
+      if (ask.masked) box.appendChild(el("div", "remote-ask-cut", T("remote.ask_masked", { n: ask.masked })));
       if (ask.until) box.appendChild(el("div", "remote-ask-until", T("remote.ask_until",
         { time: window.DotBridgeDevices.formatMessageTime(ask.until) })));
       var picks = st.picks[id] = st.picks[id] || {};
       ask.questions.forEach(function (question, n) {
         var part = el("fieldset", "remote-question");
         part.appendChild(el("legend", "", question.question));
-        var chosen = picks[n] = picks[n] || { labels: [], own: "" };
-        question.options.forEach(function (option) {
+        var chosen = picks[n] = picks[n] || { picked: [], own: "" };
+        question.options.forEach(function (option, place) {
           var label = el("label", "remote-option");
           var input = el("input");
           input.type = question.multi ? "checkbox" : "radio";
           input.name = id + n;
-          input.checked = chosen.labels.indexOf(option.label) >= 0;
+          input.checked = chosen.picked.indexOf(place) >= 0;
           input.addEventListener("change", function () {
-            if (!question.multi) chosen.labels = [];
-            chosen.labels = chosen.labels.filter(function (one) { return one !== option.label; });
-            if (input.checked) chosen.labels.push(option.label);
+            chosen.picked = question.multi ? chosen.picked.filter(function (one) { return one !== place; }) : [];
+            if (input.checked) chosen.picked = chosen.picked.concat([place]).sort(function (a, b) { return a - b; });
             settle();
           });
           label.appendChild(input);
@@ -851,27 +883,24 @@
       foot.appendChild(buttons);
       box.appendChild(foot);
 
-      // The answer to each question, null while one has none.
+      // The answer to each question, null while one has none: which options, by their place, and the user's own words,
+      // which stand instead of the one option.
       function answers() {
-        var all = {};
-        return ask.questions.every(function (question, n) {
-          var chosen = picks[n];
-          var said = question.options.map(function (option) { return option.label; })
-            .filter(function (label) { return chosen.labels.indexOf(label) >= 0; });
-          if (chosen.own.trim()) said = question.multi ? said.concat([chosen.own.trim()]) : [chosen.own.trim()];
-          all[question.question] = said.join(", ");
-          return said.length > 0;
-        }) ? all : null;
+        var all = ask.questions.map(function (question, n) {
+          var own = picks[n].own.trim();
+          return { picked: own && !question.multi ? [] : picks[n].picked, own: own };
+        });
+        return all.every(function (one) { return one.picked.length || one.own; }) ? all : null;
       }
 
       function settle() {
-        var over = Boolean(ask.answered);
+        var over = Boolean(ask.answered || ask.over);
         allow.disabled = over || !answers();
         deny.disabled = words.disabled = over;
       }
 
       function reply(what) {
-        var said = what === "allow" ? answers() : {};
+        var said = what === "allow" ? answers() : [];
         allow.disabled = deny.disabled = true;   // one answer
         act("reply", { device: ask.device, ask: id, of: ask.of, do: what, text: what === "deny" ? words.value : "",
           answers: said }).then(function (ok) { if (!ok) settle(); });
@@ -887,13 +916,52 @@
       answering(deny, "deny");
       answering(allow, "allow");
       settle();
-      if (ask.answered) {
+      if (ask.answered || ask.over) {
         box.classList.add("is-answered");
-        foot.insertBefore(el("span", "remote-ask-sent", T(ask.answered === "allow" ? "remote.ask_allowed" : "remote.ask_denied",
-          { name: ask.name })), words);
+        foot.insertBefore(el("span", "remote-ask-sent", T(ask.over ? "remote.ask_over" : ask.answered === "allow"
+          ? "remote.ask_allowed" : "remote.ask_denied", { name: ask.name })), words);
         words.classList.add("is-hidden-el");
       }
       return box;
+    }
+
+    function nodeOf(ask) {
+      return Array.prototype.find.call(host.chatFeedEl.children, function (node) { return node.getAttribute("data-key") === ask.id; });
+    }
+
+    // The questions as they stand in the feed. A new one goes below those there are, so that none of them moves; one
+    // that needs no answer any more stays while the pointer is on it, or the next would come to be under it.
+    function askedNow() {
+      var rows = st.asked.map(function (was) {
+        var node = nodeOf(was);
+        return st.asks.find(function (ask) { return ask.id === was.id; })
+          || (node && node.matches(":hover") ? Object.assign({}, was, { over: true }) : null);
+      }).filter(Boolean);
+      return rows.concat(st.asks.filter(function (ask) { return !rows.some(function (one) { return one.id === ask.id; }); }));
+    }
+
+    function unanswered(ask) {
+      return !ask.answered && !ask.over;
+    }
+
+    function moved(node) {
+      if (!node) return;
+      node.dotBridgeMoved = Date.now();
+      node.querySelector(".remote-ask-buttons").animate([{ opacity: 0.4 }, { opacity: 1 }], MOVED);
+    }
+
+    // The questions that wait below what is in sight.
+    function belowSight() {
+      var end = host.chatFeedEl.scrollTop + host.chatFeedEl.clientHeight;
+      return st.asked.filter(unanswered).map(nodeOf).filter(function (node) {
+        return node && node.offsetTop + node.offsetHeight / 2 > end;
+      });
+    }
+
+    function showBelow() {
+      var n = belowSight().length;
+      below.classList.toggle("is-hidden-el", !n);
+      if (n) below.textContent = T("remote.asks_below", { n: n });
     }
 
     /* ---- The composer: whom it is for ---- */
@@ -1054,7 +1122,7 @@
       var rows = [];
       st.messages.filter(about).forEach(function (msg) {
         rows.push({ at: msg.at, key: msg.id, sig: JSON.stringify([lang, msg, st.group && st.group.devices, msg.to.map(targetName),
-          msg.to.map(function (to) { return undecided(msg, to); })]),
+          msg.to.map(function (to) { return choices(msg, to); })]),
           build: function () { return buildMessage(msg); } });
       });
       st.sessions.forEach(function (one) {
@@ -1102,8 +1170,9 @@
       renderSide();
       renderComposer();
 
-      var rows = [];
+      var rows = [], waited = [];
       if (st.error) {
+        st.asked = [];
         rows.push({ key: "error", sig: st.error, build: function () {
           var banner = el("div", "device-feed-banner device-feed-banner--danger", st.error);
           banner.setAttribute("role", "alert");
@@ -1131,37 +1200,38 @@
             return box;
           } });
         }
-        // A new one goes where it does not move the one the user may be about to answer: below it while there is
-        // room, above it in a feed that is full and at its end.
-        var fresh = st.asks.filter(function (ask) { return st.asked.indexOf(ask.id) < 0; }).map(function (ask) { return ask.id; });
-        var known = st.asked.filter(function (id) { return st.asks.some(function (ask) { return ask.id === id; }); });
-        st.asked = host.chatFeedEl.scrollHeight > host.chatFeedEl.clientHeight ? fresh.reverse().concat(known) : known.concat(fresh);
-        st.asked.forEach(function (id) {
-          var ask = st.asks.find(function (one) { return one.id === id; });
+        waited = st.asked;
+        st.asked = askedNow();
+        st.asked.forEach(function (ask) {
           rows.push({ key: ask.id, sig: JSON.stringify([lang, ask]), build: function () { return buildAsk(ask); } });
         });
       }
       var feed = host.chatFeedEl;
       var top = feed.scrollTop;
       var atEnd = feed.scrollHeight - top - feed.clientHeight < 40;
-      var before = {}, inSight = [];
+      var before = {}, inSight = [], under = null;
       Array.prototype.forEach.call(feed.children, function (node) {
         var key = node.getAttribute("data-key");
         before[key] = node.offsetTop - top;
-        if (before[key] + node.offsetHeight > 0) inSight.push(key);
+        if (before[key] + node.offsetHeight > 0 && before[key] < feed.clientHeight) inSight.push(key);
+        if (node.matches(":hover")) under = key;
       });
+      // The question the user may be about to answer: the one under the pointer, else the first in sight.
+      var asks = inSight.filter(function (key) { return waited.some(function (ask) { return ask.id === key && unanswered(ask); }); });
+      var held = asks.indexOf(under) >= 0 ? under : asks[0];
       draw(feed, rows);
       var after = {};
       Array.prototype.forEach.call(feed.children, function (node) { after[node.getAttribute("data-key")] = node; });
-      // What the user reads stays where it was, though something above it is gone or new.
-      var kept = inSight.find(function (key) { return after[key]; });
-      feed.scrollTop = st.toLatest || atEnd ? feed.scrollHeight : kept ? after[kept].offsetTop - before[kept] : top;
-      st.asks.forEach(function (ask) {
+      // What the user reads stays where it was, though something above it is gone or new; at the end of the feed what
+      // comes shows, but for a question there: it stays, and what comes below it is only told of (showBelow).
+      var kept = after[held] ? held : atEnd ? null : inSight.find(function (key) { return after[key]; });
+      feed.scrollTop = st.toLatest ? feed.scrollHeight : kept ? after[kept].offsetTop - before[kept]
+        : atEnd ? feed.scrollHeight : top;
+      st.asked.forEach(function (ask) {
         var node = after[ask.id];
-        if (!node || Math.abs(node.offsetTop - feed.scrollTop - before[ask.id]) < 2) return;
-        node.dotBridgeMoved = Date.now();
-        node.querySelector(".remote-ask-buttons").animate([{ opacity: 0.4 }, { opacity: 1 }], MOVED);
+        if (node && Math.abs(node.offsetTop - feed.scrollTop - before[ask.id]) >= 2) moved(node);
       });
+      showBelow();
       if (st.messages.length || st.sessions.length) st.toLatest = false;
       // The next one that will have waited long enough by then.
       clearTimeout(st.timer);

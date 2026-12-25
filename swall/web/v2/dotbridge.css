@@ -8647,6 +8647,19 @@ html[data-theme="dark"] .device-nav-item.is-active .device-sys-icon {
   border: var(--df-bw-1) solid var(--amber-text);
 }
 
+/* Over the feed: nothing in it moves when one more comes. */
+.remote-below {
+  position: absolute;
+  left: 50%;
+  bottom: var(--df-size-14);
+  z-index: var(--df-z-jump);
+  transform: translateX(-50%);
+  white-space: nowrap;
+  background: var(--surface-solid);
+  color: var(--amber-text);
+  box-shadow: var(--df-shadow-jump);
+}
+
 .remote-ask.is-answered {
   border-color: var(--hairline);
 }
