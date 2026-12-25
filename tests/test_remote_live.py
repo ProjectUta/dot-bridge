@@ -541,11 +541,11 @@ class RemoteLiveTests(RemoteGroupsFixture):
         self.pass_time()
         self.answered(thread)
         self.pass_time()
-        many = dict({f"p{n:02}": n for n in range(25)}, a_text="x" * 700, api_key="abcdef123456")
+        many = dict(a_text="x" * 700, **{f"p{n:02}": n for n in range(25)}, api_key="abcdef123456")
         thread = self.ask("mcp__x__y", **many)
         self.pass_time()
         asked, = self.seen()["asks"]
-        self.assertEqual((asked["text"], len(asked["more"]), asked["left"]), ("", 20, 7))
+        self.assertEqual((asked["text"], len(asked["more"]), asked["left"]), ("", 20, 8))   # one of those shown is cut
         self.act(self.a, "reply", **self.reply(self.a, "deny"))
         self.pass_time()
         self.pass_time()
@@ -664,7 +664,8 @@ class RemoteLiveTests(RemoteGroupsFixture):
 
     def test_what_a_subagent_asks_does_not_keep_the_user_waiting(self):
         self.pass_time()
-        self.assertEqual(self.waited([True], agent_id="a1")[:2], (None, 1))      # Claude Code asks them right away
+        with patch.object(session_inbox, "write", side_effect=AssertionError("it shows in the group for a moment")):
+            self.assertEqual(self.waited([True], agent_id="a1")[:2], (None, 1))      # Claude Code asks them right away
         self.assertEqual(self.waited([False, False, True], agent_id="a1")[:2], (None, 3))   # they are back
         self.assertEqual(self.waited([True])[1], 0)           # the session's own: both at once, nobody is kept waiting
         # What a message to the group brought about waits for its answer, whoever moves the mouse.
@@ -792,6 +793,12 @@ class RemoteLiveTests(RemoteGroupsFixture):
         self.begin()
         self.turn("p1")
         self.assertFalse(self.goes())                         # the letter is still in that turn
+        self.everything("p2")
+        session_inbox.deliver(self.b._store.data, self.folders["notebook"], "[Dot Bridge] Another letter")
+        self.say("Both at once")
+        self.begin()
+        self.turn("p3")
+        self.assertFalse(self.goes("p3"))
 
     def test_what_a_turn_left_running_is_the_same_work(self):
         self.everything()
@@ -828,7 +835,8 @@ class RemoteLiveTests(RemoteGroupsFixture):
         self.wrote(dict(result("t2", "started"), promptId="p1"))
         self.turn("p2", done("t2"))
         self.assertFalse(self.goes("p2"))
-        for turn, text in (("p3", event), ("p5", done("t1") + event)):
+        self.wrote(dict(result("t5", "started"), promptId="p5"))
+        for turn, text in (("p3", event), ("p5", done("t5") + event)):
             self.everything(turn)
             self.turn(turn, text)
             self.assertFalse(self.goes(turn))

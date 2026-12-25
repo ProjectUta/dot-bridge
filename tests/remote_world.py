@@ -142,16 +142,24 @@ class World:
             devices.sync(self.config, self.box[name].store)
 
     def step(self, *names):
-        """What webui._watch_devices does in one turn, on each. Time that a retry waits for has passed."""
+        """What webui._watch_devices does in one turn, on each."""
         for name in names:
-            store = self.box[name].store
-            with store.edit() as state:
-                for task in state["outbox"].values():
-                    task.pop("next_attempt", None)
-            with contextlib.suppress(RuntimeError, OSError):
-                if not devices.drain(self.config, store):
-                    devices.poll(self.config, store, store.read()["devices"])
-            groups.run_due(self.config, store, now=time.time() + self.ahead)
+            self.exchange(name)
+            self.begin(name)
+
+    def exchange(self, name):
+        """What is new is read, and what waits goes out. Time that a retry waits for has passed."""
+        store = self.box[name].store
+        with store.edit() as state:
+            for task in state["outbox"].values():
+                task.pop("next_attempt", None)
+        with contextlib.suppress(RuntimeError, OSError):
+            if not devices.drain(self.config, store):
+                devices.poll(self.config, store, store.read()["devices"])
+
+    def begin(self, name):
+        """What is due there is begun; nobody else knows of it yet."""
+        groups.run_due(self.config, self.box[name].store, now=time.time() + self.ahead)
 
     def rounds(self, count, *names):
         """The commits these computers make in so many turns when nobody does anything."""
@@ -202,8 +210,10 @@ class World:
             self.begun.append((NOTE.search(json.dumps(given))[1], who, title))
 
     def say(self, who, to, body="Work"):
+        before = {row["id"] for row in self.shown(who)}   # not the last one: another may be of the same second
         self.change(who, "send", group=self.gid, to=list(to), body=body)
-        return self.shown(who)[-1]["id"]
+        new, = {row["id"] for row in self.shown(who)} - before
+        return new
 
     def order(self, who, message, target, do, to=""):
         """None, or why not."""

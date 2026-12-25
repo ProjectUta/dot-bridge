@@ -3,8 +3,10 @@ gone for good, what they push late or lost. By whatever way it goes: it is never
 same, and one that nobody will do is shown to who wrote it."""
 import os
 import random
+import time
 import traceback
 import unittest
+from unittest.mock import patch
 
 from swall import device_protocol as p, remote_groups as groups, send
 from tests.remote_world import World
@@ -19,7 +21,7 @@ class Walk:
         self.test, self.draw, self.world = test, random.Random(number), World(test, "ABC")
         self.world.together()
         self.listed, self.off, self.paused, self.within = set("ABC"), set(), set(), False
-        self.open, self.said, self.did = {}, {}, []
+        self.open, self.said, self.did, self.races = {}, {}, [], 0
         self.places = [self.world.box[name].id for name in "ABC"]
         for name in "ABC":
             self.places += [self.world.session(name, name + title) for title in "12"]
@@ -51,12 +53,14 @@ class Walk:
     def once(self):
         """One thing somebody does."""
         world, draw = self.world, self.draw
-        what = draw.choices(("turn", "say", "order", "take", "session", "off", "pause", "again", "remove"),
-                            (50, 9, 13, 8, 5, 6, 3, 2, 1))[0]
+        what = draw.choices(("turn", "begin", "exchange", "race", "say", "order", "take", "session", "off", "pause",
+                             "again", "remove"), (22, 14, 14, 6, 9, 13, 8, 5, 6, 3, 2, 1))[0]
         who = self.user()
         self.did.append((what, who))
-        if what == "turn":
-            world.step(draw.choice(self.on() or ["A"]))
+        if what in ("turn", "begin", "exchange"):
+            dict(turn=world.step, begin=world.begin, exchange=world.exchange)[what](draw.choice(self.on() or ["A"]))
+        elif what == "race":
+            self.race()
         elif what == "say" and world.binding(who):
             to = draw.sample(self.places, draw.choice((1, 1, 1, 2)))
             if len({target[:32] for target in to}) == len(to):
@@ -98,11 +102,36 @@ class Walk:
             if self.open[who, who + title]:
                 world.session(who, who + title)
 
+    def race(self):
+        """A message is given to another just when one has begun it and nobody knows."""
+        world, draw = self.world, self.draw
+        on = [name for name in self.on() if name in self.listed and world.binding(name)]
+        if len(on) < 2:
+            return
+        there, giver = draw.sample(on, 2)
+        target = draw.choice([one for one in self.places if world.name(one)[0] == there])
+        message = self.say(giver, [target])
+        if message is None:
+            return
+        world.exchange(giver)
+        world.exchange(there)
+        world.begin(there)
+        self.take(there)
+        self.races += bool(world.times(message))
+        other = draw.choice([one for one in self.places if one != target])
+        world.order(giver, message, target, "move", other)
+        world.exchange(giver)
+        if world.name(other)[0] in on:
+            world.step(world.name(other)[0])
+            self.take(world.name(other)[0])
+
     def say(self, who, to):
         try:
-            self.said[self.world.say(who, to)] = who, to
+            message = self.world.say(who, to)
         except ValueError:
-            pass   # that computer is not in the group
+            return None   # that computer is not in the group
+        self.said[message] = who, to
+        return message
 
     def take(self, who):
         for (name, title), there in self.open.items():
@@ -111,7 +140,21 @@ class Walk:
 
     def check_once(self):
         for message, (_, to) in self.said.items():
-            self.test.assertLessEqual(self.world.times(message), len(to), "begun twice")
+            if self.world.times(message) > len(to):
+                self.test.assertLessEqual(self.world.times(message), len(to) + self.unsaid(message),
+                                          ("begun twice", self.did[-5:], self.world.begun[-5:]))
+
+    def unsaid(self, message):
+        """How often it was begun by a computer that was taken off the list before it could say so. Then the user may
+        have it done by another: they could wait for ever for one that is gone."""
+        world, count = self.world, 0
+        for id, name, _ in world.begun:
+            if id == message[:24] and name not in self.listed:
+                raw = world.hub.trees[world.hub.head].get(
+                    groups.path(world.gid, "receipts", f"{message}-{world.box[name].id}"))
+                said = p.parse(raw)["states"].values() if raw else ()
+                count += not any(state in ("started", "taken", "unsure") for state, *_ in said)
+        return count
 
     def settle(self, names):
         """Nobody does anything more but these computers and the sessions there, and in the end they are quiet."""
@@ -170,7 +213,7 @@ class Walk:
 
 class RemoteCourseTests(unittest.TestCase):
     def test_whatever_happens(self):
-        first = int(os.environ.get("REMOTE_WALK") or 1)
+        first, races = int(os.environ.get("REMOTE_WALK") or 1), 0
         for number in range(first, first + WALKS):
             with self.subTest(number=number):
                 walk = Walk(self, number)
@@ -179,6 +222,9 @@ class RemoteCourseTests(unittest.TestCase):
                 except Exception:
                     print("walk", number, walk.did[-30:], traceback.format_exc()[-1500:])
                     raise
+                finally:
+                    races += walk.races
+        self.assertGreater(races, WALKS // 2, "a message is hardly ever given away just when it has been begun")
 
     # ---- One by one
 
@@ -235,14 +281,23 @@ class RemoteCourseTests(unittest.TestCase):
         self.assertEqual(world.rounds(4, *"AC"), 0)
 
     def test_one_that_had_begun_keeps_it_though_it_is_taken_off_the_list(self):
-        world, _, b, c = self.world()
-        message = world.say("A", [b])
-        world.step(*"AABB")
-        world.order("A", message, b, "move", c)               # A does not know yet
-        world.remove("C", "B")
-        world.step(*"AACCAA")
-        self.assertEqual((world.states("A", message), world.times(message)), ([("B", "started", "", None, False)], 1))
-        self.assertEqual(world.order("A", message, b, "move", c), groups.BEGUN)
+        for order in ("does not go out", "is there before anybody knows"):
+            with self.subTest(order):
+                world, _, b, c = self.world()
+                message = world.say("A", [b])
+                world.exchange("A")
+                world.exchange("B")
+                world.begin("B")
+                if order == "does not go out":
+                    world.exchange("B")
+                self.assertIsNone(world.order("A", message, b, "move", c))   # A does not know yet
+                world.exchange("A")
+                world.exchange("B")
+                world.remove("C", "B")
+                world.step(*"AACCAA")
+                self.assertEqual(([row[:3] for row in world.states("A", message)], world.times(message)),
+                                 ([("B", "started", "")], 1))
+                self.assertEqual(world.order("A", message, b, "move", c), groups.BEGUN)
 
     def test_the_computer_it_is_given_to_is_gone(self):
         for how in ("off the list first", "off the list after", "left first", "sent straight there"):
@@ -282,6 +337,16 @@ class RemoteCourseTests(unittest.TestCase):
         world.step(*"AABB")
         self.assertEqual((world.states("A", message), world.news("A")),
                          ([("C", "withdrawn", "", "withdraw", False)], []))
+        # It has only left the group, and has not said yet that it was taken back.
+        world, _, b, c = self.world()
+        message = world.say("A", [c])
+        world.change("C", "state", group=world.gid, state="left")
+        world.exchange("C")
+        world.step(*"AABB")
+        self.assertEqual((world.states("A", message), len(world.news("A"))), ([("C", None, "", None, True)], 1))
+        world.order("A", message, c, "withdraw")
+        world.step(*"AABB")
+        self.assertEqual((world.states("A", message), world.news("A")), ([("C", None, "", "withdraw", False)], []))
 
     def test_taken_back_wherever_it_has_gone_meanwhile(self):
         world, _, b, c = self.world()
@@ -307,6 +372,41 @@ class RemoteCourseTests(unittest.TestCase):
         world.step(*"ACACAC")
         self.assertEqual((world.times(message), world.begun[-1][1]), (1, "C"))
         self.assertEqual(world.states("A", message), world.states("C", message))
+
+    def at(self, seconds):
+        """The time is so much later."""
+        return patch.object(p, "now", lambda: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + seconds)))
+
+    def test_the_way_that_is_there_first_counts_whatever_the_clocks_say(self):
+        world, a, b, c = self.world()
+        message = world.say("A", [b])
+        world.sync(*"AC")
+        with self.at(-60):
+            self.assertIsNone(world.order("A", message, b, "move", a))
+        self.assertIsNone(world.order("C", message, b, "move", c))
+        world.exchange("C")
+        world.remove("A", "B")
+        world.step(*"CC")
+        self.assertEqual(world.begun[-1][1], "C")
+        world.step(*"AAACCAA")
+        self.assertEqual((world.times(message), world.rounds(3, *"AC")), (1, 0))
+        self.assertEqual(world.states("A", message), world.states("C", message))
+
+    def test_two_ways_that_are_both_there_are_read_the_same_by_all(self):
+        world, a, b, c = self.world()
+        messages = {name: world.say("A", [b]) for name in "AC"}   # by who is to do it
+        for earlier, message in messages.items():
+            for name, to in (("A", a), ("C", c)):
+                with self.at(-60 if name == earlier else 0):
+                    row = dict(group=world.gid, seq=900 + ord(earlier), do="move", message=message, target=b, to=to,
+                               joined=world.binding(name)["joined"], **{"from": to, "at": p.now()})
+                world.hub.commit({groups.path(world.gid, "orders", f"{to}-{row['seq']}"):
+                                  p.canonical(p.sign(world.box[name].seed, "remote-order", row))})
+        world.remove("A", "B")
+        world.step(*"ACACAC")
+        for name, message in messages.items():
+            self.assertEqual([who for id, who, _ in world.begun if id == message[:24]], [name])
+            self.assertEqual(world.states("A", message), world.states("C", message))
 
     def test_the_one_who_gave_it_away_is_taken_off_the_list(self):
         for first in ("C lets go", "B lets go"):
@@ -352,36 +452,58 @@ class RemoteCourseTests(unittest.TestCase):
         world.step(*"BBA")
         self.assertEqual(world.states("A", message), [("B", "started", "", None, False)])
         self.assertEqual(world.rounds(3, *"AB"), 0)
-        # Its own check says no: it is not said again and again, nor taken as said.
+
+    def test_a_receipt_that_its_own_check_refuses_is_not_taken_as_said(self):
+        world, _, b, _ = self.world()
         message = world.say("A", [b])
         world.sync(*"AB")
         name = groups.path(world.gid, "receipts", f"{message}-{b}")
         row = dict(group=world.gid, message=message, states={b: ["withdrawn", ""]}, **{"from": b, "at": p.now()})
         world.hub.commit({name: p.canonical(p.sign(world.box["B"].seed, "remote-receipt", row))})
-        world.step(*"B")
-        with world.box["B"].store.edit() as state:
-            state["devices"]["remote"]["messages"][message]["receipts"].clear()
-        world.step(*"BBBB")
+        world.step("B")
+        store = world.box["B"].store
+        for _ in range(2):   # as if it had not seen that, and later once more: nor is it said again and again
+            with store.edit() as state:
+                state["devices"]["remote"]["messages"][message]["receipts"].clear()
+            world.step(*"BBBB")
+            task, = store.read()["outbox"].values()
+            self.assertEqual((task["status"], task["envelope"]["states"]), ("failed", {b: ["started", ""]}))
         self.assertEqual(world.rounds(3, *"AB"), 0)
+        with store.edit() as state:
+            state["devices"]["remote"]["messages"][message]["receipts"] = {b: dict(state="withdrawn", code="")}
+        for name in "AB":
+            self.assertEqual(world.states(name, message), [("B", "withdrawn", "", None, False)])
 
     def test_what_is_there_already_is_not_pushed_again(self):
         world, _, b, _ = self.world()
-        world.say("A", [b])
+        message = world.say("A", [b])
         world.step(*"AABBA")
         store = world.box["B"].store
-        for _ in range(3):
-            with store.edit() as state:   # as if it had never heard of its own receipt
+
+        def again(seconds):
+            """The commits it makes when it says so once more, as if it had never heard of its own receipt."""
+            with store.edit() as state:
                 for item in state["devices"]["remote"]["messages"].values():
                     item["receipts"].clear()
             before = world.hub.count
-            groups.run_due(world.config, store)
+            with self.at(seconds):
+                groups.run_due(world.config, store)
             self.assertTrue(store.read()["outbox"])
             world.step("B")
-            self.assertEqual((world.hub.count, store.read()["outbox"]), (before, {}))
+            self.assertEqual(store.read()["outbox"], {})
+            return world.hub.count - before
+        self.assertEqual([again(seconds) for seconds in (0, 60, 120)], [0, 0, 0])
+        # The same words, but not signed by it: nobody believes them.
+        name = groups.path(world.gid, "receipts", f"{message}-{b}")
+        there = world.hub.trees[world.hub.head][name]
+        world.hub.commit({name: p.canonical(dict(p.parse(there), sig="0" * 128))})
+        self.assertEqual((again(60), again(120)), (1, 0))
+        world.step("A")
+        self.assertEqual(world.states("A", message), [("B", "started", "", None, False)])
 
     def test_what_waits_for_a_closed_session_ends_when_its_computer_leaves(self):
-        for do in ("", "open"):
-            with self.subTest(do):
+        for do, then in (("", "opened again"), ("open", "opened again"), ("", "joined again"), ("", "left")):
+            with self.subTest(do=do, then=then):
                 world, _, b, _ = self.world()
                 target = world.session("B", "First")
                 world.close("B", "First")
@@ -391,8 +513,10 @@ class RemoteCourseTests(unittest.TestCase):
                 if do:
                     world.order("A", message, target, do)
                 world.change("B", "state", group=world.gid, state="left")
-                world.change("B", "join", group=world.gid)
-                world.session("B", "First")
+                if then != "left":
+                    world.change("B", "join", group=world.gid)
+                if then == "opened again":
+                    world.session("B", "First")
                 world.step(*"AABBBBAA")
                 self.assertEqual((world.states("A", message), len(world.news("A"))),
                                  ([("B/First", "failed", "left", do or None, True)], 1))
