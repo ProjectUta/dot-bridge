@@ -104,8 +104,7 @@ class DevicesFixture(RepositoryFixture):
         self.assertFalse(self.b.client_devices_messages(repo["devices"][0]["id"])["ok"])
         request, = self.sync(self.a)["requests"]
         self.assertEqual(len(device_keys(self.a._store.read())), 1)
-        self.assertEqual(waiting["code"], request["code"])
-        return dict(id=request["id"], request_hash=request["request_hash"])
+        return dict(id=request["id"], request_hash=request["request_hash"], code=waiting["code"])
 
     def pair(self):
         self.apply(self.a, "approve", **self.start())
@@ -184,8 +183,10 @@ class DevicesTests(DevicesFixture):
 
     def test_dismiss_removed_device_mail_until_rejected_entries_change(self):
         a, b = self.pair()
+        self.assertEqual(set(Git(self.origin).objects("main", remote.PAIR)), {b + ".json"})
         self.apply(self.b, "send", to=a, body="Before removal")
         self.sync(self.b)
+        self.assertFalse(Git(self.origin).objects("main", remote.PAIR))   # read, and of no use any more
         removed = self.apply(self.a, "remove", id=b)
         notice, = removed["notices"]
         first, = removed["notice_ids"]
@@ -220,7 +221,8 @@ class DevicesTests(DevicesFixture):
         self.edit(path, p.canonical(forged))
         self.assertFalse(self.a.client_devices_confirm("approve", request, preview["preview_hash"], True)["ok"])
         new, = self.sync(self.a)["requests"]
-        self.assertNotEqual(new["code"], self.b.client_devices_status()["code"])
+        refused = self.a.client_devices_preview("approve", dict(request, request_hash=new["request_hash"]))
+        self.assertEqual((refused["ok"], refused["error"]), (False, p.WRONG_CODE))
         self.apply(self.a, "reject", id=new["id"], request_hash=new["request_hash"])
         self.assertEqual(self.a.client_devices_status()["tail"], tail)
         self.assertEqual(self.sync(self.b)["status"], "rejected")

@@ -2527,7 +2527,8 @@
   var desk = {id: "1".repeat(32), name: "书房台式", system: "Windows", public: "a".repeat(64)};
   var laptop = {id: "2".repeat(32), name: "笔记本", system: "Darwin", public: "b".repeat(64)};
   var deviceRequest = {id: "3".repeat(32), name: "小电脑", system: "Linux", public: "c".repeat(64),
-    at: new Date().toISOString().split(".")[0] + "Z", code: "482 913", request_hash: "d".repeat(64)};
+    at: new Date().toISOString().split(".")[0] + "Z", proof: "f".repeat(64), request_hash: "d".repeat(64)};
+  var deviceCode = "7K3M Q9TX";   // what the other computer shows
   var deviceTail = "e".repeat(64);
   var deviceMembers = deviceMode === "active" || deviceMode === "alarm" ? [desk, laptop] : [desk];
   var deviceRequests = [deviceRequest];
@@ -2640,7 +2641,7 @@
       project_instructions_status: DotBridgeI18n.message("transfer", "project_rules", null, setupMock.language),
       project_instructions_files: instructionFiles(),
       default_repository: "dot-bridge-remote-control", key: list.length ? deviceKey : null, me: list.length ? laptop.id : null,
-      code: deviceMode === "waiting" ? "482 913" : null, tail: list.length ? deviceTail : null,
+      code: deviceMode === "waiting" ? deviceCode : null, tail: list.length ? deviceTail : null,
       requests: active ? deviceRequests : [], synced_at: list.length ? deviceRequest.at : null,
       notices: active && !deviceNoticeDismissed ? [previewText("preview.device_dropped_notice")] : [],
       notice_ids: active && !deviceNoticeDismissed ? ["mock-notice"] : [],
@@ -2666,6 +2667,8 @@
     var request = deviceRequests.find(function (m) { return m.id === values.id; });
     if (["approve", "reject"].includes(action) && (!request || request.request_hash !== values.request_hash))
       return Promise.resolve({ok: false, error: previewText("preview.preview_again")});
+    if (action === "approve" && values.code !== deviceCode.replace(" ", ""))
+      return Promise.resolve({ok: false, error: previewText("preview.device_code_wrong")});
     var identity = JSON.stringify([action, values]);
     if (!confirm) {
       var token = (++previewCounter).toString(16).padStart(64, "0");
@@ -2683,7 +2686,6 @@
           workspace: mockDeviceFolder, workspace_state: mockDeviceFolder ? "linked" : "missing" });
       }
       if (action === "reset") result.warning = previewText("preview.device_reset_all_warning");
-      if (request) result.warning = previewText("preview.device_pair_check");
       if (action === "send") {
         result.warnings = [];
         result.recipient = deviceMembers.find(function (m) { return m.id === values.to; });
@@ -6140,7 +6142,7 @@
     }
   };
 
-  // Keep preview result codes aligned with the native bridge. Pairing owns its six-digit code.
+  // Keep preview result codes aligned with the native bridge. Pairing owns its code.
   Object.keys(DotBridgeData).forEach(function (name) {
     if (!/^(device[A-Z]|devices(Messages|Send|Choose)|projects?([A-Z])|openProjectFolder|openSetupWizard)/.test(name)) return;
     var call = DotBridgeData[name];

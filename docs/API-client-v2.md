@@ -2331,14 +2331,14 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 #### `client_devices_status()`
 
 ```json
-{"args":[],"result":{"ok":true,"status":"active","key":"Fern/dot-bridge-remote-control","me":"<本机 ID>","default_name":"Desk","default_repository":"dot-bridge-remote-control","tail":"<尾哈希>","synced_at":"2026-01-02T12:00:00Z","code":null,"warning":"","notices":[],"notice_ids":[],"devices":[{"id":"<本机 ID>","name":"Desk","system":"Windows","public":"<公钥>","local":true,"unread":0,"last_activity":"2026-01-02T12:00:00Z"}],"requests":[{"id":"<新机 ID>","name":"Notebook","system":"Darwin","public":"<公钥>","nonce":"<随机数>","at":"2026-01-02T11:59:00Z","sig":"<签名>","code":"482 913","request_hash":"<申请哈希>"}]}}
+{"args":[],"result":{"ok":true,"status":"active","key":"Fern/dot-bridge-remote-control","me":"<本机 ID>","default_name":"Desk","default_repository":"dot-bridge-remote-control","tail":"<尾哈希>","synced_at":"2026-01-02T12:00:00Z","code":null,"warning":"","notices":[],"notice_ids":[],"devices":[{"id":"<本机 ID>","name":"Desk","system":"Windows","public":"<公钥>","local":true,"unread":0,"last_activity":"2026-01-02T12:00:00Z"}],"requests":[{"id":"<新机 ID>","name":"Notebook","system":"Darwin","public":"<公钥>","nonce":"<随机数>","at":"2026-01-02T11:59:00Z","v":2,"seen":"<尾哈希>","proof":"<核对值>","sig":"<签名>","request_hash":"<申请哈希>","listed":true}]}}
 ```
 
 另返回与偏好设置一致的 `project_instructions_status` 和 `project_instructions_files`。
 
-状态的 `devices` 和 `requests` 就是设备列表和有效申请列表。设备 ID 是 32 个十六进制字符。`synced_at` 是本机同步时间，`last_activity` 是对端最近一次可核实的签名活动时间，未知时为 null。不要用它推断在线状态。申请卡显示 `code`，并提醒两台电脑的码一致再允许。新机显示连接请求已发送、等待另一台电脑扫描的提示和本机保存的配对码。连接后自动关闭配对窗口。已移除、拒绝或过期时可重新连接。
+状态的 `devices` 和 `requests` 就是设备列表和有效申请列表。设备 ID 是 32 个十六进制字符。`synced_at` 是本机同步时间，`last_activity` 是对端最近一次可核实的签名活动时间，未知时为 null。不要用它推断在线状态。申请卡给一个输入框，用户照新机屏幕输入配对码，输对了才能点允许；申请里不带码。没有 `proof` 的申请来自旧版，只能拒绝，并提示先更新那台电脑。`listed` 表示新机看到的名单就是本机这份。新机的 `code` 是要到另一台电脑上输入的配对码（8 个字符，中间有空格），只在 `waiting` 时有。连接后自动关闭配对窗口。已移除、拒绝或过期时可重新连接。
 
-仅 `active` 可收发。`waiting` 等待批准，`rejected` 表示申请被拒绝、删除或替换，`expired` 已满 24 小时，`removed` 本机已移除。`reset` 表示别的设备重置，`alarm` 表示无法确认名单或身份，两者都应突出显示 `warning`。告警期间保留上次可信名单供查看。`notices` 在模块内显示，不弹窗。
+仅 `active` 可收发。`waiting` 等待批准，`rejected` 表示申请被拒绝、删除或替换，或者无法确认名单是输入了配对码的那台电脑写的，`expired` 已满 24 小时，`removed` 本机已移除。`reset` 表示别的设备重置，`alarm` 表示无法确认名单或身份，两者都应突出显示 `warning`。告警期间保留上次可信名单供查看。`notices` 在模块内显示，不弹窗。
 
 #### `client_devices_dismiss_notice(notice_id)`
 
@@ -2414,7 +2414,8 @@ create 和 join 成功时返回 `group` 和 `open_once`。`open_once` 为 true �
 | --- | --- | --- |
 | enable | `{name,repository?}` | 新建私库，默认 dot-bridge-remote-control，已有仓库不会覆盖 |
 | join、reset | `{name,key,tail}` | 用发现或状态结果的仓库和尾哈希，首次操作可省略 name 使用电脑名 |
-| approve、reject | `{id,request_hash}` | 核对预览的 request 及其六位码 |
+| approve | `{id,request_hash,code}` | `code` 是用户照新机屏幕输入的配对码，大小写、空格、O 与 0、I/L 与 1 都不分。预览就会核对，不对则失败 |
+| reject | `{id,request_hash}` | 核对预览的 request |
 | rename | `{id,name}` | 名字可显示、1 至 40 字符、不区分大小写去重 |
 | remove | `{id}` | 对照 target 二次确认，可移除自己 |
 | send | `{to,body}` | 兼容旧客户端的预览和确认流程。新版会话使用下面的直接发送方法 |

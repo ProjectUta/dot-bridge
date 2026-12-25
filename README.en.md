@@ -154,7 +154,7 @@ Handing messages to a running session needs five more hooks (SessionStart record
 ## Remote Sessions (optional)
 
 1. On your first computer, choose **Remote Sessions → Enable** in the sidebar. Name the computer and check the GitHub account and repository name in the preview. Select **Confirm & enable** to create a private repository. Its default name is `dot-bridge-remote-control`.
-2. Sign in to the same GitHub account on your other computer. Select **Connect this computer**, then **Send connection request**. Check the six digits on both screens. On the first computer, select **Allow** and confirm only if the codes match. The pairing window closes automatically once connected.
+2. Sign in to the same GitHub account on your other computer. Select **Connect this computer**, then **Send connection request**. It then shows an 8-character pairing code. On the first computer, enter that code in **Remote Sessions** and select **Allow**. Both computers need the latest Dot Bridge; those already connected stay connected. The pairing window closes automatically once connected.
 3. Select the other computer by name, write a message and select **Send** or press Ctrl + Enter (Cmd + Enter on Mac). Messages appear as **Sending** until published. To let the assistant on the other computer carry on with a project, ask the one on this computer to hand it off there: it writes a handoff card, which goes out only after you approve the preview. Messages and cards never run automatically. To pass one to an assistant, select **Hand off to AI…** on the receiving computer, check the original message and the destination, then confirm. With a default destination set, one click hands it off there.
 
 ### Remote groups: let the AI on another computer do the work
@@ -177,7 +177,7 @@ Messages in a group are carried out on arrival, without asking each time. Dot Br
 
 Only each computer knows where its project folder is, and the path is hidden where a session mentions it. Only what you are asked to confirm shows the command, the path and what is to be written as they are, still with tokens and keys hidden, and it says how many are; a character you could not see is written as its number, such as `⟨U+200B⟩`. Dot Bridge must be running on both computers, with the command-line tool of Claude Code, Codex or Antigravity installed. Handing messages to open sessions, choosing permissions, seeing what sessions say and answering their questions from afar work with Claude Code only. Before going back to a version without remote groups, leave each group under its **Settings** and wait until no message is still sending.
 
-While pairing or chatting, the client checks for device updates between scheduled scans. To reconnect a removed computer, select **Reconnect** in **Remote Sessions** and verify a new pairing code.
+While pairing or chatting, the client checks for device updates between scheduled scans. To reconnect a removed computer, select **Reconnect** in **Remote Sessions** and enter the new pairing code.
 
 Repository collaborators can read your messages. Keep keys, verification codes and other sensitive information out of them. Removing a computer under **Manage devices** leaves the repository’s commit history intact.
 

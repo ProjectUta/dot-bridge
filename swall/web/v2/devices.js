@@ -62,13 +62,12 @@
       kv_files: "写入文件",
       kv_device_name: "设备名称",
       kv_system: "系统",
-      kv_code: "6 位配对码",
       kv_old_name: "原名称",
       kv_new_name: "新名称",
       kv_sender: "发送设备",
       join_title: "重新连接这台电脑",
       join_preview_title: "连接这台电脑",
-      join_preview_note: "发送连接请求后，两台电脑将显示同一个 6 位配对码。",
+      join_preview_note: "发送连接请求后，这台电脑会显示一个 8 位配对码，请到已连好的电脑上输入。",
       join_existing_devices: "已有设备",
       join_sending: "正在发送连接请求…",
       connected: "已连接，可以互发消息了",
@@ -139,13 +138,12 @@
       kv_files: "Files to write",
       kv_device_name: "Device name",
       kv_system: "System",
-      kv_code: "Pairing code",
       kv_old_name: "Current name",
       kv_new_name: "New name",
       kv_sender: "Sender device",
       join_title: "Reconnect this computer",
       join_preview_title: "Connect this computer",
-      join_preview_note: "After you send the request, both computers will show a six-digit pairing code.",
+      join_preview_note: "After you send the request, this computer shows an 8-character pairing code. Enter it on a computer that is already connected.",
       join_existing_devices: "Existing devices",
       join_sending: "Sending connection request…",
       connected: "Connected. You can send messages now.",
@@ -216,13 +214,12 @@
       kv_files: "作成ファイル",
       kv_device_name: "端末名",
       kv_system: "システム",
-      kv_code: "6 桁コード",
       kv_old_name: "現在の名前",
       kv_new_name: "新しい名前",
       kv_sender: "送信端末",
       join_title: "この PC を再接続",
       join_preview_title: "この PC を接続",
-      join_preview_note: "リクエストを送信すると、両方の PC に 6 桁のペアリングコードが表示されます。",
+      join_preview_note: "リクエストを送信すると、この PC に 8 文字のペアリングコードが表示されます。接続済みの PC で入力してください。",
       join_existing_devices: "既存の端末",
       join_sending: "接続リクエストを送信中…",
       connected: "接続しました。メッセージを送信できます。",
@@ -1685,6 +1682,12 @@
       return noticeList;
     }
 
+    // As the backend reads a pairing code (device_protocol.typed_code).
+    function tidyCode(text) {
+      return text.normalize("NFKC").toUpperCase().replace(/O/g, "0").replace(/[IL]/g, "1")
+        .replace(/[^0-9A-Z]/g, "").slice(0, 8);
+    }
+
     function buildRequestCard(req) {
       var card = el("div", "device-request-card");
       var title = el("div", "device-request-title");
@@ -1692,24 +1695,92 @@
       title.appendChild(el("bdi", "", t("req_title", { name: req.name || "" })));
       card.appendChild(title);
 
-      card.appendChild(el("div", "device-request-code", req.code || ""));
-      card.appendChild(el("div", "device-request-hint", t("req_hint")));
-
       var actions = el("div", "device-request-actions");
-      var approveBtn = el("button", "device-btn-approve", t("approve_btn"));
       var rejectBtn = el("button", "device-btn-reject", t("reject_btn"));
-
-      approveBtn.addEventListener("click", function () {
-        promptRequestDecision("approve", req, approveBtn, rejectBtn);
-      });
-      rejectBtn.addEventListener("click", function () {
-        promptRequestDecision("reject", req, rejectBtn, approveBtn);
-      });
-
-      actions.appendChild(approveBtn);
+      rejectBtn.addEventListener("click", function () { promptReject(req, rejectBtn); });
+      if (req.proof) {
+        card.appendChild(codeField(req, actions, rejectBtn));
+      } else {
+        card.appendChild(el("div", "device-request-hint", t("req_old")));
+      }
       actions.appendChild(rejectBtn);
       card.appendChild(actions);
       return card;
+    }
+
+    // The code the other computer shows, and the button that lets it in: of use once the code is right.
+    function codeField(req, actions, rejectBtn) {
+      var part = document.createDocumentFragment();
+      var input = el("input", "device-request-code");
+      input.type = "text";
+      input.autocomplete = "off";
+      input.spellcheck = false;
+      input.placeholder = t("req_code_label");
+      input.setAttribute("aria-label", t("req_code_label"));
+      var hint = el("div", "device-request-hint", t("req_hint"));
+      hint.setAttribute("role", "status");
+      var approveBtn = el("button", "device-btn-approve", t("approve_btn"));
+      approveBtn.disabled = true;
+      var code = "";
+
+      function say(text, wrong) {
+        hint.textContent = text;
+        hint.classList.toggle("is-error", Boolean(wrong));
+      }
+
+      function ask() { return { id: req.id, request_hash: req.request_hash, code: code }; }
+
+      function failed(res) {
+        say((res && res.error) || t("op_failed"), true);
+        refresh();
+      }
+
+      function typed(event) {
+        if (event.isComposing) return;
+        var before = tidyCode(input.value.slice(0, input.selectionStart)).length;
+        var now = tidyCode(input.value);
+        input.value = now.length > 4 ? now.slice(0, 4) + " " + now.slice(4) : now;
+        before = Math.min(before, now.length);
+        input.setSelectionRange(before + (before > 4 ? 1 : 0), before + (before > 4 ? 1 : 0));
+        if (now === code) return;
+        code = now;
+        approveBtn.disabled = true;
+        say(t("req_hint"));
+        if (now.length < 8) return;
+        window.DotBridgeData.devicesPreview("approve", ask()).then(function (preview) {
+          if (now !== code) return;   // typed on meanwhile
+          if (preview && preview.ok) approveBtn.disabled = false;
+          else failed(preview);
+        }).catch(function () { if (now === code) failed(); });
+      }
+      input.addEventListener("input", typed);
+      input.addEventListener("compositionend", typed);
+
+      approveBtn.addEventListener("click", function () {
+        var values = ask();
+        function busy(on) {
+          input.disabled = approveBtn.disabled = rejectBtn.disabled = on;
+          approveBtn.textContent = t(on ? "processing" : "approve_btn");
+        }
+        busy(true);
+        // Looked at anew: since the code was typed, the user may have had a preview of something else.
+        window.DotBridgeData.devicesPreview("approve", values).then(function (preview) {
+          if (!preview || preview.ok === false) return preview;
+          return window.DotBridgeData.devicesConfirm("approve", values, preview.preview_hash, true);
+        }).then(function (res) {
+          busy(false);
+          if (res && res.ok) applyStatus(res);
+          else failed(res);
+        }).catch(function () {
+          busy(false);
+          failed();
+        });
+      });
+
+      part.appendChild(input);
+      part.appendChild(hint);
+      actions.appendChild(approveBtn);
+      return part;
     }
 
     function buildDeviceRow(dev, statusKind, activeDeviceId) {
@@ -1771,15 +1842,13 @@
       return row;
     }
 
-    /* ====== Request Approve / Reject Two-Step Flow ====== */
+    /* ====== Request Reject Two-Step Flow ====== */
 
-    function promptRequestDecision(action, req, btn, otherBtn) {
+    function promptReject(req, btn) {
       var values = { id: req.id, request_hash: req.request_hash };
       btn.disabled = true;
-      if (otherBtn) otherBtn.disabled = true;
-      window.DotBridgeData.devicesPreview(action, values).then(function (preview) {
+      window.DotBridgeData.devicesPreview("reject", values).then(function (preview) {
         btn.disabled = false;
-        if (otherBtn) otherBtn.disabled = false;
         if (!preview || preview.ok === false) {
           toast((preview && preview.error) || t("op_failed"));
           refresh();
@@ -1787,29 +1856,21 @@
         }
         var shownReq = preview.request || req;
         modalHost.open({
-          title: t(action === "approve" ? "approve_preview_title" : "reject_preview_title", { name: shownReq.name || req.name || "" }),
-          confirmLabel: action === "approve" ? t("approve_confirm_btn") : t("reject_confirm_btn"),
-          danger: action === "reject",
+          title: t("reject_preview_title", { name: shownReq.name || req.name || "" }),
+          confirmLabel: t("reject_confirm_btn"),
+          danger: true,
           blockEnter: true,
           build: function (body) {
-            if (action === "approve") {
-              body.appendChild(el("div", "device-code-large", shownReq.code || req.code || ""));
-            }
-            // The backend's warning tells how to check the codes before allowing: not what rejecting means.
-            var warnText = action === "approve" ? (preview.warning || t("req_hint")) : t("reject_note");
-            if (warnText) {
-              body.appendChild(el("div", "device-banner " + (action === "approve" ? "device-banner--warn" : "device-banner--info"), warnText));
-            }
+            body.appendChild(el("div", "device-banner device-banner--info", t("reject_note")));
             var grid = el("div", "device-kv-grid");
             addKv(grid, t("kv_device_name"), shownReq.name || req.name);
             addKv(grid, t("kv_system"), systemLabel(shownReq.system || req.system));
-            if (action === "reject" && shownReq.code) addKv(grid, t("kv_code"), shownReq.code, { mono: true });
             if (shownReq.public) addKv(grid, t("kv_pubkey"), shownReq.public.slice(0, 16) + "…", { mono: true, full: true });
             body.appendChild(grid);
           },
           onConfirm: function (modal) {
             modal.setBusy(true, t("processing"));
-            window.DotBridgeData.devicesConfirm(action, values, preview.preview_hash, true).then(function (res) {
+            window.DotBridgeData.devicesConfirm("reject", values, preview.preview_hash, true).then(function (res) {
               modal.close();
               if (!res || res.ok === false) {
                 toast((res && res.error) || t("op_failed"));
@@ -1826,7 +1887,6 @@
         });
       }).catch(function () {
         btn.disabled = false;
-        if (otherBtn) otherBtn.disabled = false;
         toast(t("op_failed"));
       });
     }

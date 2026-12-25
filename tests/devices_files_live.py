@@ -177,7 +177,7 @@ def pair(gh, a, b):
         first = change(a, "enable", gh.enable_runner, name=DESK, repository=gh.device.split("/")[1])
         check(first["status"] == "active" and first["key"] == gh.device
               and a.read()["devices"]["repo"]["repo_id"] == gh.created[gh.device], "wrong binding")
-    with step("2 discover, compare pairing codes, approve and verify both rosters"):
+    with step("2 discover, enter the pairing code, approve and verify both rosters"):
         for attempt in range(5):
             found = devices.discover(CONFIG, b, gh.discovery_runner)["repositories"]
             if found:
@@ -188,11 +188,9 @@ def pair(gh, a, b):
         check(waiting["status"] == "waiting", "B did not enter waiting state")
         devices.sync(CONFIG, a)
         request, = devices.status(a)["requests"]
-        codes = request["code"], waiting["code"]
-        check(all(re.fullmatch(r"[0-9]{3} [0-9]{3}", code) for code in codes), "invalid code format")
-        print(f"Pairing codes A={codes[0]}  B={codes[1]}", flush=True)
-        check(codes[0] == codes[1] and request["id"] == waiting["me"], "pairing mismatch")
-        change(a, "approve", id=request["id"], request_hash=request["request_hash"])
+        check(re.fullmatch(r"[0-9A-Z]{4} [0-9A-Z]{4}", waiting["code"]), "invalid code format")
+        check("code" not in request and request["id"] == waiting["me"], "pairing mismatch")
+        change(a, "approve", id=request["id"], request_hash=request["request_hash"], code=waiting["code"])
         devices.sync(CONFIG, b)
         expected = {first["me"]: DESK, waiting["me"]: LAPTOP}
         for store in (a, b):

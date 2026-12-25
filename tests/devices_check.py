@@ -170,7 +170,8 @@ class DevicesJourney(unittest.TestCase):
         page.evaluate("() => { DotBridgeData.hasBackend = () => true; }")
         page.locator("#setup-dialog-confirm").click()
         expect(page.locator("#gh-devices-code-box")).to_be_visible()
-        expect(page.locator("#gh-devices-code-heading")).to_contain_text("等待另一台电脑收到")
+        expect(page.locator("#gh-devices-code-heading")).to_have_text("连接请求已发送")
+        expect(page.locator("#gh-devices-code-hint")).to_contain_text("请到已连好的电脑上，在「远程会话」里输入这个配对码")
         expect(page.locator("#gh-devices-copy-btn")).to_have_count(0)
         page.evaluate("""async () => {
             const waiting = await DotBridgeData.devicesStatus();
@@ -193,8 +194,8 @@ class DevicesJourney(unittest.TestCase):
         button.click()
         expect(page.locator("#setup-dialog-confirm")).to_have_text("发送连接请求")
         page.locator("#setup-dialog-confirm").click()
-        expect(page.locator("#gh-devices-code-heading")).to_contain_text("等待另一台电脑收到")
-        expect(page.locator("#gh-devices-code")).to_have_text("482 913")
+        expect(page.locator("#gh-devices-code-heading")).to_have_text("连接请求已发送")
+        expect(page.locator("#gh-devices-code")).to_have_text("7K3M Q9TX")
 
     def start_installs(self, *, paired=False):
         stack = self.stack
@@ -380,14 +381,18 @@ class DevicesJourney(unittest.TestCase):
         expect(page.locator(".device-kv-grid")).to_contain_text(LAPTOP)
         self.confirm(page, "发送连接请求")
         code = page.locator(".device-code-large").inner_text()
-        self.assertRegex(code, r"^[0-9]{3} [0-9]{3}$")
+        self.assertRegex(code, r"^[0-9A-HJKMNP-TV-Z]{4} [0-9A-HJKMNP-TV-Z]{4}$")
         expect(page.locator(".device-modal-title")).to_have_text("连接请求已发送")
-        expect(page.locator(".device-modal-body")).to_contain_text("等待另一台电脑收到请求")
+        expect(page.locator(".device-modal-body")).to_contain_text("请到已连好的电脑上，在「远程会话」里输入这个配对码")
         expect(page.get_by_text("复制配对码", exact=True)).to_have_count(0)
         expect(page.locator(".device-banner-code")).to_have_text(code)
         self.assertEqual(self.status(self.b, "waiting")["code"], code)
         self.shot(page, shot)
         return code
+
+    def refused_code(self):
+        self.assertEqual(self.errors, [("client_devices_preview", protocol.WRONG_CODE)])
+        self.errors.clear()
 
     def approve(self, code, shot):
         page = self.a.drawer
@@ -398,13 +403,27 @@ class DevicesJourney(unittest.TestCase):
         expect(page.locator(".device-modal")).to_have_count(0)
         card = page.locator(".device-request-card")
         expect(card).to_contain_text(LAPTOP)
-        expect(card).to_contain_text("两台电脑上的码一致再点允许")
-        expect(card.locator(".device-request-code")).to_have_text(code)
+        expect(card).to_contain_text("输入那台电脑上显示的配对码，再点「允许」")
+        field, allow = card.locator("input"), card.locator(".device-btn-approve")
+        self.assertNotIn(code, page.locator("body").inner_text())   # it is to be read off the other computer
+        expect(field).to_have_value("")
+        expect(allow).to_be_disabled()
+        wrong = code[:-1] + ("0" if code[-1] != "0" else "2")
+        field.press_sequentially(wrong.replace(" ", "").lower())
+        expect(field).to_have_value(wrong)
+        expect(card.locator(".is-error")).to_have_text("配对码不对，请照那台电脑上显示的再输一次", timeout=30000)
+        expect(allow).to_be_disabled()
+        self.refused_code()
+        self.shot(page, shot + "-wrong")
+        field.press("Backspace")
+        expect(card.locator(".is-error")).to_have_count(0)
+        field.press_sequentially(code[-1].lower())
+        expect(field).to_have_value(code)
+        expect(allow).to_be_enabled(timeout=30000)
         self.shot(page, shot)
-        card.get_by_text("允许", exact=True).click()
-        expect(page.locator(".device-code-large")).to_have_text(code, timeout=30000)
-        self.confirm(page, "确认允许")
+        allow.click()
         expect(card).to_have_count(0, timeout=30000)
+        expect(page.locator(".device-modal")).to_have_count(0)
         expect(page.locator(".device-list .device-row-name")).to_have_text([OWN, LAPTOP])
         state = self.fast_sync(self.b)
         expect(self.b.drawer.locator(".device-modal")).to_have_count(0)
@@ -540,24 +559,19 @@ class DevicesJourney(unittest.TestCase):
         path = device_repo.REQUESTS + "/" + pending["me"] + ".json"
         original = protocol.parse(self.origin.blob("main", path))
         del original["sig"]
-        # A replacement must be self-signed to reach the comparison screen.
-        # Avoid a chance collision in the six displayed digits.
-        for _ in range(3):
-            seed, key = protocol.ed25519.ed25519_keygen()
-            replacement = protocol.sign(seed, "request", dict(original, public=key.hex()))
-            if protocol.pairing_code(replacement) != code:
-                break
-        else:
-            self.fail("Three distinct replacement keys produced B's original pairing code")
-        self.host.edit(path, protocol.canonical(replacement))
+        # Signed by itself, as one that wants to be let in instead would do it.
+        seed, key = protocol.ed25519.ed25519_keygen()
+        self.host.edit(path, protocol.canonical(protocol.sign(seed, "request", dict(original, public=key.hex()))))
         self.sync(self.a)
         page = self.a.drawer
         card = page.locator(".device-request-card")
         expect(card).to_contain_text(LAPTOP)
-        shown = card.locator(".device-request-code").inner_text()
-        self.assertEqual(shown, protocol.pairing_code(replacement))
-        self.assertNotEqual(shown, self.b.drawer.locator(".device-banner-code").inner_text())
-        self.shot(page, "20-substituted-code")
+        expect(self.b.drawer.locator(".device-banner-code")).to_have_text(code)
+        card.locator("input").fill(code)   # the right one, for a request that is not from where it is shown
+        expect(card.locator(".is-error")).to_have_text("配对码不对，请照那台电脑上显示的再输一次", timeout=30000)
+        expect(card.locator(".device-btn-approve")).to_be_disabled()
+        self.refused_code()
+        self.shot(page, "20-substituted-request")
         card.get_by_text("拒绝", exact=True).click()
         self.confirm(page, "确认拒绝")
         expect(card).to_have_count(0, timeout=30000)
@@ -623,9 +637,9 @@ class DevicesJourney(unittest.TestCase):
             code = self.join("28-auto-waiting", first=True)
             request = self.a.drawer.locator(".device-request-card")
             pump(request.is_visible)
-            expect(request.locator(".device-request-code")).to_have_text(code)
-            request.get_by_text("允许", exact=True).click()
-            self.confirm(self.a.drawer, "确认允许")
+            request.locator("input").press_sequentially(code)
+            expect(request.locator(".device-btn-approve")).to_be_enabled(timeout=30000)
+            request.locator(".device-btn-approve").click()
             expect(request).to_have_count(0, timeout=30000)
             pump(lambda: self.b.drawer.locator(".device-modal").count() == 0)
             laptop = self.status(self.b)["me"]
@@ -1225,7 +1239,7 @@ class DevicesJourney(unittest.TestCase):
     def test_my_devices(self):
         self.start_installs()
         desk = self.enable()
-        laptop = self.approve(self.join("05-waiting", first=True), "06-matching-code")
+        laptop = self.approve(self.join("05-waiting", first=True), "06-code-typed")
         self.shot(self.b.drawer, "07-active")
         self.open_chat(self.a, laptop, LAPTOP)
         self.open_chat(self.b, desk, DESK)

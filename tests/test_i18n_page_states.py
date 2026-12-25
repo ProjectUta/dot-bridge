@@ -1193,8 +1193,8 @@ for (const [lang, [says, wrong]] of Object.entries(WORDS)) {
     client_handshake: () => ({ok: true, language: lang}), client_chat_target: () => ({ok: true, group: null}),
     drawer_data: () => ({ok: true, language: lang, groups: [{group: "o/a"}], pending: [], starred: [], status: {}}),
     client_devices_status: () => ({ok: true, status: "active", key: "o/d", me: "a", devices: [{id: "a", name: "Here", local: true}, {id: "b", name: "Desk"}],
-      requests: [{id: "r", name: "Laptop", code: "123456", request_hash: "q"}]}),
-    client_devices_preview: action => ({ok: true, preview_hash: "h", warning: "backend advice on the codes", target: {id: "b", name: "Desk"}})}});
+      requests: [{id: "r", name: "Laptop", proof: "p", request_hash: "q"}]}),
+    client_devices_preview: action => ({ok: true, preview_hash: "h", target: {id: "b", name: "Desk"}})}});
   await page.ready;
   const dialog = () => document.querySelector(".device-modal");
   page.fire(document.querySelector(".devices-menu-btn"), "click");
@@ -1208,7 +1208,6 @@ for (const [lang, [says, wrong]] of Object.entries(WORDS)) {
   page.fire(document.querySelector(".device-btn-reject"), "click");
   await page.settle();
   assert.ok(dialog().querySelector(".device-modal-title").textContent.includes("Laptop"));
-  assert.ok(!dialog().textContent.includes("backend advice"));       // it says when to allow, not what rejecting does
   page.fire(dialog().querySelector(".icon-close"), "click");
 }
 """)

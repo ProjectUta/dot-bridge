@@ -938,7 +938,16 @@ _DIAGNOSTICS = {
         "“{name}” reset the device list. This device is no longer on the list. If you did not do this, check your GitHub account security now.",
         "「{name}」が端末リストをリセットし、この端末はリストから外れました。心当たりがない場合は、すぐに GitHub アカウントの安全を確認してください。"),
     "所有旧设备都会失效": ("All previous devices will lose access.", "既存の端末はすべて無効になります。"),
-    "两台电脑上的码一致再点允许": ("Allow only if both computers show the same code.", "2 台の PC のコードが一致することを確認してから許可してください。"),
+    "配对码不对，请照那台电脑上显示的再输一次": ("Wrong pairing code. Enter it again as shown on that computer.", "ペアリングコードが違います。相手の PC の表示どおりに入力し直してください。"),
+    "那台电脑的 Dot Bridge 版本太旧，请先更新，再在那边重新连接": (
+        "Dot Bridge on that computer is too old. Update it there, then connect again.",
+        "相手の PC の Dot Bridge が古いため接続できません。更新してから、もう一度接続してください。"),
+    "配对码是对的，但那台电脑看到的设备名单和这台的不一样，仓库可能被人改过。请拒绝，并检查 GitHub 账号的安全": (
+        "The code is right, but that computer was shown a different device list. Someone may have changed the repository. Reject the request and check your GitHub account security.",
+        "コードは正しいものの、相手の PC が読んだ端末リストはこの PC のものと異なります。リポジトリが書き換えられた可能性があります。拒否して、GitHub アカウントの安全を確認してください。"),
+    "无法确认这份设备名单是真的，仓库可能被人改过。请重新连接，还是这样就检查一下 GitHub 账号的安全": (
+        "Could not confirm that this device list is genuine. Someone may have changed the repository. Reconnect; if this happens again, check your GitHub account security.",
+        "この端末リストが本物か確認できません。リポジトリが書き換えられた可能性があります。再接続してください。繰り返す場合は、GitHub アカウントの安全を確認してください。"),
     "仅本人及仓库协作者可见": ("Visible to you and repository collaborators.", "自分とリポジトリの共同作業者に表示されます。"),
     "已忽略无法核对的回执": ("Ignored an unverifiable receipt.", "検証できない既読確認を無視しました。"),
     "已丢弃未知设备或无法验证的消息": ("Dropped an unknown or unverifiable device message.", "不明な端末または検証できないメッセージを破棄しました。"),

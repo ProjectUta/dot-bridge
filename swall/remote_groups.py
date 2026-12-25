@@ -79,8 +79,9 @@ def path(group, *parts):
 
 
 def owns(name):
-    """Whether device_repo.publish may write this path for a remote group."""
-    return name.startswith(ROOT + "/") and FILE.fullmatch(name.removeprefix(ROOT + "/")) is not None
+    """Whether device_repo.publish may write this path beside .bridge/: for a remote group, or a computer that is being
+    connected."""
+    return remote.owns(name) or name.startswith(ROOT + "/") and FILE.fullmatch(name.removeprefix(ROOT + "/")) is not None
 
 
 def _signed(members, purpose, row, fields, group):
@@ -214,6 +215,8 @@ def collect(config, repo, snap, before=None):
                                    if directory == TOP or directory.startswith(TOP + "/")
                                    for leaf, entry in entries.items() if entry[0] != b"040000"]:
         whole = directory + "/" + leaf
+        if remote.owns(whole):
+            continue   # of a computer that is being connected
         match = FILE.fullmatch(whole.removeprefix(ROOT + "/")) if whole.startswith(ROOT + "/") else None
         limit = config["max_letter_bytes"] if match and match[2] == "letters" else SMALL
         if match is None or entry[0] != b"100644" or entry[1] > limit:

@@ -3,11 +3,13 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from functools import lru_cache
 import hashlib
+import hmac
 import json
 import os
 import platform
 import re
 import secrets
+import unicodedata
 
 from . import ed25519, private_dir
 from .state import safe_child
@@ -15,9 +17,13 @@ from .state import safe_child
 ID = re.compile("[0-9a-f]{32}")
 HASH = re.compile("[0-9a-f]{64}")
 PROFILE = {"id", "name", "system", "public"}
+# What a request to connect says. seen: the last line of the list as that computer has read it. proof: prove.
+REQUEST = PROFILE | {"nonce", "at", "v", "seen", "proof", "sig"}
 BASE = {"type", "seq", "prev", "at", "by", "sig"}
 ALARM = "设备名单有无法验证的改动"
 PREFIX = b"dot-bridge-devices/v1/"
+CODE = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"   # what a pairing code is made of: no I, L, O or U, that are read as others
+WRONG_CODE = "配对码不对，请照那台电脑上显示的再输一次"
 
 
 def require(ok, reason="设备数据无效"):
@@ -65,10 +71,46 @@ def verify(public, purpose, value):
     require(check(bytes.fromhex(public), message, bytes.fromhex(signature)), "无法核对设备签名")
 
 
-def pairing_code(request):
-    number = int.from_bytes(hashlib.sha256(payload("pair", request)).digest()[:8], "big")
-    digits = f"{number % 1000000:06}"
-    return digits[:3] + " " + digits[3:]
+def new_code():
+    """What a computer that wants to connect shows, for the user to type on one that is connected. It never goes into
+    the repository, and is made anew for each request: whoever can write there would have to guess it within the day a
+    request lasts, at the price of one pairing_key each time."""
+    return "".join(secrets.choice(CODE) for _ in range(8))
+
+
+def shown_code(code):
+    return code[:4] + " " + code[4:]
+
+
+def typed_code(text):
+    """The code as it was typed: in small letters, with or without the space, O for 0, I or L for 1, or full width."""
+    require(isinstance(text, str) and len(text) <= 100, WRONG_CODE)
+    code = "".join(unicodedata.normalize("NFKC", text).upper().split()).translate(str.maketrans("OIL", "011", "-"))
+    require(len(code) == 8 and set(code) <= set(CODE), WRONG_CODE)
+    return code
+
+
+@lru_cache(maxsize=8)
+def pairing_key(code, nonce):
+    """What both computers can work out from the code and the request's number; slow, against guessing."""
+    return hashlib.scrypt(code.encode(), salt=bytes.fromhex(nonce), n=2 ** 15, r=8, p=1, maxmem=2 ** 26, dklen=32)
+
+
+def prove(key, purpose, value):
+    """That who wrote this knows the code. purpose: "pair-new", the request of the computer that wants to connect;
+    "pair-old", the line by which one that is connected put it on the list."""
+    return hmac.new(key, payload(purpose, value), hashlib.sha256).hexdigest()
+
+
+def proves(key, purpose, value, proof):
+    return isinstance(proof, str) and HASH.fullmatch(proof) is not None and hmac.compare_digest(
+        prove(key, purpose, value), proof)
+
+
+def knows(request, code):
+    """Whether a request was written by the computer that shows this code."""
+    return proves(pairing_key(code, request["nonce"]), "pair-new",
+                  {key: request[key] for key in REQUEST if key not in ("proof", "sig")}, request["proof"])
 
 
 def now():
@@ -119,7 +161,12 @@ def load_seed(store, member):
 
 
 def check_request(request, roster):
-    require(set(request) == PROFILE | {"nonce", "at", "sig"})
+    # One of a version before there was a code to type has none of the three. It is shown, and cannot be allowed.
+    require(set(request) in (REQUEST, REQUEST - {"v", "seen", "proof"}))
+    if "v" in request:
+        require(type(request["v"]) is int and request["v"] == 2)
+        for key in ("seen", "proof"):
+            require(isinstance(request[key], str) and HASH.fullmatch(request[key]))
     member = profile(request)
     require(isinstance(request["nonce"], str) and ID.fullmatch(request["nonce"]))
     at = timestamp(request["at"])
@@ -133,6 +180,8 @@ class Roster:
     members: dict = field(default_factory=dict)
     known: dict = field(default_factory=dict)
     requests: dict = field(default_factory=dict)
+    lines: dict = field(default_factory=dict)   # the line that put a device on the list: its hash
+    tails: set = field(default_factory=set)     # the hash of every line there is
     count: int = 0
     tail: str = ""
     reset: str = ""
@@ -186,6 +235,9 @@ class Roster:
                 del self.members[target]
         self.activity[row["by"]] = row["at"]
         self.tail = digest(line)
+        self.tails.add(self.tail)
+        if kind == "add":
+            self.lines[target] = self.tail
         self.count += 1
 
 

@@ -8064,6 +8064,9 @@ html[data-theme="dark"] .devices-head-badge.is-alert {
 }
 
 .device-request-code {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
   font-family: var(--font-mono);
   font-size: var(--df-fs-px-22);
   font-weight: 750;
@@ -8074,13 +8077,24 @@ html[data-theme="dark"] .devices-head-badge.is-alert {
   background: var(--multi-sel-bg);
   border: var(--df-bw-1) solid var(--multi-sel-border);
   color: var(--ink);
-  user-select: all;
+}
+
+.device-request-code::placeholder {
+  font-family: var(--font-sans);
+  font-size: var(--df-fs-md);
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--ink-secondary);
 }
 
 .device-request-hint {
   font-size: var(--df-fs-sm);
   line-height: 1.45;
   color: var(--ink-secondary);
+}
+
+.device-request-hint.is-error {
+  color: var(--danger);
 }
 
 .device-request-actions {
