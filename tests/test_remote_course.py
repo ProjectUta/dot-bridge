@@ -138,7 +138,9 @@ class Walk:
                 begun = begun or state in ("started", "taken")
                 if state in ("started", "taken", "withdrawn", "moved"):
                     continue
-                if to["lost"] or state in ("failed", "unsure") or state == "closed" and not to["order"]:
+                # One that failed, and that the user has given to another since, goes there once its computer is on.
+                if (to["lost"] or state == "unsure" or state == "failed" and to["order"] != "move"
+                        or state == "closed" and not to["order"]):
                     self.test.assertTrue(any(key.startswith(message + "/" + to["id"]) for key in seen[who]),
                                          ("not said to its writer", world.states(who, message)))
                 else:   # it still waits: only for one that is off or paused
