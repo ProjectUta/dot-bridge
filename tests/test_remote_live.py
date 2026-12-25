@@ -362,11 +362,12 @@ class RemoteLiveTests(RemoteGroupsFixture):
             session_inbox.run(["handoff-permit", "--repo", str(self.folders["notebook"])], self.b._store.data,
                               stdin=io.StringIO(json.dumps(event)), stdout=out)
             thread.said = json.loads(out.getvalue())["hookSpecificOutput"]["decision"] if out.getvalue() else None
+        before = len(session_ask.waiting(self.b._store.data))
         thread = Thread(target=hook, daemon=True)
         thread.start()
         self.addCleanup(thread.join, 5)
         limit = time.time() + 20
-        while thread.is_alive() and not session_ask.waiting(self.b._store.data) and time.time() < limit:
+        while thread.is_alive() and len(session_ask.waiting(self.b._store.data)) <= before and time.time() < limit:
             time.sleep(0.02)
         return thread
 
