@@ -11,7 +11,8 @@ in one signed file of its own (live_wire), replaced as a whole whenever somethin
   "session", "tool", "at", "until" ("": as long as it takes), "text": the command, the plan, the file and what is to be
   written, "cut": how much of it is left out, "more": [[name, value], …] the rest of the call, "left": how much of that
   is not shown, "masked": in how many places something of it is, "questions"}. Whatever the command and the file have in
-  them is shown, but for tokens and keys, and of those nothing but the value: what would run is never hidden (_rules).
+  them is shown, but for tokens and keys, and of those nothing but the value (_Named). With nothing masked, cut or left
+  the text is what was asked, but that characters nobody would see are there by their number (_visible).
 - reply: the user's answer to the ask of another computer: {"ask", "of": the ask's digest, "to", "do", "text",
   "answers": for each question {"picked": which options, by their place, "own": the user's own words}}. It counts for
   that one ask, as it was shown (of), and only from a computer in that group, by a list of the user's computers that was
@@ -44,41 +45,140 @@ GONE = b"{}"         # in place of what a computer no longer on the list had sai
 CLEARED = live_wire.packed(GONE, 0)[0]
 HEAD = 4 * 1024 * 1024
 MASK = "[…]"
-# What is never shown of a text: the lines of a private key, tokens by their form, the password in an address or after
-# its name. Whatever else is secret cannot be told from the text around it.
+FOUND = "\0"         # in its place until all are found (_mask); no text has one by then
+# What is never shown of a text: what is in a private key, tokens by their form, the password in an address or after its
+# name. Whatever else is secret cannot be told from the text around it.
 KEY = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY|\Z)", re.S)
-KEY_LINES = re.compile(r"(?<![\w+/=])(?:(?=[a-z+/]*[A-Z0-9])(?=[A-Z0-9+/]*[a-z])[A-Za-z0-9+/]{40,}={0,2}"
-                       r"(?:(?:\\[nr]|\s)+|\Z))+(?:[A-Za-z0-9+/]{2,39}={1,2}(?![\w+/=]))?")
-TOKENS = [(re.compile(pattern, flags), into) for pattern, flags, into in (
+# Its lines, however they are put together: one below the other, or in one with \n, `n, %0A, quotes or commas between.
+_PART = r"(?=[a-z+/]*[A-Z0-9])(?=[A-Z0-9+/]*[a-z])[A-Za-z0-9+/]{40,}={0,2}"
+_BREAK = r"(?:\\+[nr]|`[nr]|%0[AaDd]|\\*[\"']|[\s,]|⟨U\+\w+⟩)"
+KEY_LINES = re.compile(rf"(?:(?<![\w+/=\\`%])|(?<=[\\`][nr])|(?<=%0[AaDd])){_PART}(?:{_BREAK}+{_PART})*"
+                       rf"(?:{_BREAK}+[A-Za-z0-9+/]{{1,39}}(?:={{1,2}}(?![\w+/=])|(?={_BREAK}*-----END)))?")
+FORMS = [(re.compile(pattern, flags), into) for pattern, flags, into in (
     (r"(?<![A-Za-z0-9])(?:(?:gh[pousr]_|github_pat_|sk-|gl[a-z]{2,5}-|xox[a-z]-|xapp-|hf_|npm_|pypi-|dckr_pat_|whsec_"
      r"|GOCSPX-|ya29\.|do[opr]_v1_)[\w.-]{16,}|[rsp]k_(?:live|test)_\w{10,}|(?:AKIA|ASIA|AROA|AIDA)[A-Z0-9]{16}"
      r"|AIza[\w-]{30,}|SG\.[\w-]{16,}\.[\w-]{16,}|AGE-SECRET-KEY-\w+|\d{8,10}:AA[\w-]{30,}"
-     r"|eyJ[\w-]{8,}\.eyJ[\w-]{8,}(?:\.[\w-]*)?)", 0, MASK),
-    (r"(hooks\.slack\.com/(?:services|workflows)/|discord(?:app)?\.com/api/webhooks/)[\w/-]+", re.I, r"\1" + MASK),
-    (r"\b(bearer|basic|digest)([ \t]+)[\w.~+/=-]{12,}", re.I, r"\1\2" + MASK),
+     r"|eyJ[\w-]{8,}\.eyJ[\w-]{8,}(?:\.[\w-]*)?)", 0, FOUND),
+    (r"(hooks\.slack\.com/(?:services|workflows)/|discord(?:app)?\.com/api/webhooks/)[\w/-]+", re.I, r"\1" + FOUND),
+    (r"\b(bearer|basic|digest)([ \t]+)[\w.~+/=-]{12,}", re.I, r"\1\2" + FOUND),
 )]
 # A parameter of a call that is one, by its name.
 SECRET = re.compile(r"(?:passw(?:or)?d|passphrase|secret|token|credential|(?:api|access|private|secret)[_-]?key)s?$",
                     re.I)
 
 
-def _rules(value, gap):
-    """TOKENS, and what follows its name. value: a character of it; gap: what is between them."""
-    return TOKENS + [(re.compile(pattern, re.I), into) for pattern, into in (
-        (rf"(://[^\s/:@]{{0,200}}:)(?:(?!@){value}){{1,400}}@", r"\1" + MASK + "@"),
-        (r"((?:api|access|account|private|secret|signing|encryption)[_-]?key|secret|token|passw(?:or)?d|passphrase|pwd"
-         rf"|credentials?)((?:[_-][\w.-]{{0,40}}|s)?\\?[\"']?{gap})(?!\d{{1,9}}\b){value}{{6,}}", r"\1\2" + MASK),
-        (r"(--?[\w-]{0,40}(?:token|passw(?:or)?d|secret|api-?key)[\w-]{0,20}[ =][ \t]*[\"']?)"
-         rf"(?!-){value}{{4,}}", r"\1" + MASK))]
+class _Quotes:
+    """What of a text is in quotes, from its start on, as a shell reads it (escape: what it has for the next character to
+    be nothing but that). No shell: each line by itself, and so is what a shell is given as it is (<<X, and @' in
+    PowerShell)."""
+
+    def __init__(self, text, escape=""):
+        skip, end = re.escape(escape or "\\") + ".", r"(?:⟨U\+\w+⟩|[ \t])*"
+        here, self.until = {"": ("", ""), "`": (rf"|@(?P<until>[\"'])(?={end}\n)|(?<![^\n])[\"']@", "\n{}@"), "\\": (
+            r"|(?<!<)<<(?!<)-?[ \t]*[\"']?(?P<until>\w[\w.-]*)[\"']?", rf"\n[ \t]*{{}}{end}(?![^\n])")}[escape or ""]
+        self.text, self.at, self.inside, self.since, self.found = text, 0, "", 0, None
+        self.row, self.lines = 0, 0 if escape else len(text)   # up to there; what begins in that row comes after it
+        self.next = {quote: re.compile(marks, re.S) for quote, marks in (
+            ("'", r"['\n]"), ('"', rf"{skip}|[\"\n]"), ("", rf"{skip}{here}|[\"'\n]|(?<![^\s;|&()])#[^\n]*"))}
+
+    def look(self, at):
+        """The quote that what is there is in; "": none. Each time further on."""
+        while True:
+            self.found = self.found or self.next[self.inside].search(self.text, self.at)
+            if not self.found:
+                self.at = len(self.text)
+            if not self.found or self.found.start() >= at:
+                return self.inside
+            mark, self.found, self.at = self.found, None, self.found.end()
+            until = mark.groupdict().get("until")
+            if mark[0] == "\n":
+                self.inside = "" if mark.start() < self.lines else self.inside
+            elif mark[0] in ("'", '"'):
+                self.inside, self.since = "" if self.inside else mark[0], mark.end()
+            elif until and not self.row <= mark.start() < self.lines:
+                if mark.start() >= self.lines:
+                    self.row = self.text.find("\n", mark.end()) % (len(self.text) + 1)
+                end = re.compile(self.until.format(re.escape(until))).search(self.text, max(mark.end(), self.lines - 1))
+                self.lines = end.start() + 1 if end else len(self.text)
+
+    def opens(self, at, quote):
+        """Whether the quote there begins something, and does not end it: echo "token="; make; echo "done"."""
+        inside = self.look(at)
+        if not inside:
+            return len(quote) == 1
+        return quote != inside and self.text.count(quote, self.since, at) % 2 == 0   # quotes within quotes
 
 
-# What was said is only read. What the user is asked about may run: nothing a shell makes more of than text is taken for
-# a value, nor what is on another line; in a command no word that may be one itself, either ("TOKEN= make",
-# "$token = make").
-RUNS = r"(?:(?!\$\()[^\s\"',;\\`|&<>()])"
-READ = _rules(r"[^\s\"',;\\]", r"\s*(?:=>|[:=]=?)\s*\\?[\"']?")
-WRITTEN = _rules(RUNS, r"[ \t]*(?:=>|[:=]=?)[ \t]*\\?[\"']?")
-COMMAND = _rules(RUNS, r"(?:[ \t]*(?:=>|:|==)[ \t]*\\?[\"']?|=\\?[\"']?|[ \t]+=[ \t]*\\?[\"'])")
+class _Named:
+    """What stands behind its name. In quotes it goes as far as they do, whatever it has in it, short of what a shell
+    puts in there itself: $(…) and `…`. Elsewhere, where the text may run (shell), nothing a shell makes more of than
+    text is taken for a value, nor what is on another line, nor a word that may be a command: "TOKEN= make", and in
+    PowerShell "$token = make". quoted, bare: what may be between the two, besides characters nobody sees (_visible);
+    least: how short a value can be."""
+
+    def __init__(self, name, quoted, bare, least, but, shell):
+        value = r"(?:(?!\$\()[^\s\"',;\\`|&<>()])" if shell is not None else r"[^\s\"',;\\]"
+        quoted, bare = (rf"(?:⟨U\+\w+⟩)*{gap}(?:⟨U\+\w+⟩)*" for gap in (quoted, bare))
+        self.quoted = re.compile(
+            rf"({name}{quoted})(?:(\\?\"){but}(?:(?!\$\(|\\\")[^\"`\n]){{{least},}}(?=\\?\"|`|\$\()"
+            rf"|('){but}[^'\n]{{{least},}}(?='))", re.I)
+        self.bare = re.compile(rf"({name}(?:{quoted}\\?[\"']|{bare})){but}{value}{{{least},}}", re.I)
+        self.shell = shell
+
+    def sub(self, _, text):
+        quotes = _Quotes(text, self.shell)
+
+        def quoted(found):
+            quote = found[2] or found[3]
+            if self.shell is not None and not quotes.opens(found.end(1), quote):
+                return found[0]
+            return found[1] + quote + FOUND
+
+        def bare(found):
+            if self.shell is not None and re.search(r"=[ \t]*$", found[1]) and re.search(
+                    r"\$\{?[\w:.]*$", found.string[max(0, found.start() - 80):found.start()]):
+                return found[0]
+            return found[1] + FOUND
+        return self.bare.sub(bare, self.quoted.sub(quoted, text))
+
+
+class _Address:
+    """The password in an address: https://name:password@…"""
+    ONE = re.compile(r"(://[^\s/:@\"'`]{0,200}:)((?:(?!\$\()[^\s/@\"'`]){1,400})(?=@)")
+
+    def __init__(self, shell):
+        self.shell = shell
+
+    def sub(self, _, text):
+        quotes = _Quotes(text, self.shell)
+
+        def one(found):
+            if self.shell is not None and re.search(r"[;|&<>()]", found[2]) and not quotes.look(found.start()):
+                return found[0]
+            return found[1] + FOUND
+        return self.ONE.sub(one, text)
+
+
+def _rules(quoted, bare, shell):
+    """What is never shown of a text that has names of secrets in it (_Named). shell: what its quotes go by (_Quotes);
+    None: it is only read."""
+    name = (r"(?:(?:api|access|account|private|secret|signing|encryption)[_-]?key|secret|token|passw(?:or)?d|passphrase"
+            r"|pwd|credentials?)(?:[_-][\w.-]{0,40}|s)?\\?[\"']?")
+    flag, gap = r"--?[\w-]{0,40}(?:token|passw(?:or)?d|secret|api-?key)[\w-]{0,20}", r"[ =][ \t]*"
+    return FORMS + [(rule, "") for rule in (_Address(shell), _Named(name, quoted, bare, 6, r"(?!\d{1,9}\b)", shell),
+                                            _Named(flag, gap, gap, 4, "(?!-)", shell))]
+
+
+# What was said is only read; so is a choice (TOKENS), and names tell nothing there: "credentials: include" is what the
+# user chooses. A command runs, and what is written may.
+TOKENS = FORMS + [(_Address(None), "")]
+READ = _rules(*(r"\s*(?:=>|[:=]=?)\s*",) * 2, None)
+WRITTEN = _rules(*(r"[ \t]*(?:=>|[:=]=?)[ \t]*",) * 2, "")
+COMMAND, POWERSHELL = (_rules(r"[ \t]*(?:=>|[:=]=?)[ \t]*", r"(?:[ \t]*(?:=>|:|==)[ \t]*|=|[ \t]+=[ \t]*)", escape)
+                       for escape in "\\`")
+# What nobody sees of a text, though it counts as printable. What makes an emoji of the sign before it is no such thing.
+BLANK = re.compile(r"[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0e\uffa0\U000e0100-\U000e01ef]"
+                   r"|(?<![\u203c-\u3299\U0001f000-\U0001faff])\ufe0f")
 
 
 def live_dir(data):
@@ -93,17 +193,31 @@ def _replies_dir(data):
     return os.path.join(session_ask.remote_dir(data), "replies")
 
 
-def masked(text, rules=READ):
-    text = KEY.sub(lambda key: KEY_LINES.sub(MASK + "\n", key[0]), text)
+def _visible(text):
+    """Every character of it to be seen: one that would not be, or would be taken for another, by its number."""
+    text = BLANK.sub(lambda found: f"⟨U+{ord(found[0]):04X}⟩", text.replace("⟨U+", "⟨U+27E8⟩U+"))
+    return "".join(c if c in "\n\t" or c.isprintable() else f"⟨U+{ord(c):04X}⟩" for c in text)
+
+
+def _mask(text, rules):
+    """(the text without what is never shown, in how many places that was)."""
+    text = KEY.sub(lambda key: KEY_LINES.sub(FOUND, key[0]), text)
     for pattern, into in rules:
         text = pattern.sub(into, text)
-    return text.encode("utf-8", "replace").decode("utf-8")
+    return text.replace(FOUND, MASK), text.count(FOUND)
 
 
-def _clean(text, limit, rules=READ):
-    """(text to show, how many characters of it are left out)."""
-    text = "".join(c for c in masked(text.replace("\r\n", "\n"), rules) if c in "\n\t" or c.isprintable())
-    return text[:limit], max(0, len(text) - limit)
+def masked(text):
+    """What was said, to be read: without what is never shown, and without characters nobody sees."""
+    return _mask("".join(c if c in "\n\t" or c.isprintable() else " " * c.isspace()
+                         for c in text.replace("\r\n", "\n")), READ)[0]
+
+
+def _clean(text, limit, rules=None):
+    """(text to show, how many characters of it are left out, in how many places something is masked). rules: of what
+    the user decides about, where every character counts; None: it was said."""
+    text, places = (masked(text), 0) if rules is None else _mask(_visible(text), rules)
+    return text[:limit], max(0, len(text) - limit), places
 
 
 def _title(text):
@@ -186,7 +300,7 @@ class Said:
         """What goes out of it: the last ones that fit, none from before since."""
         rows, size = [], 0
         for who, at, text in reversed([row for row in self.rows if row[1] >= since]):
-            shown, cut = _clean(text, TEXT)
+            shown, cut, _ = _clean(text, TEXT)
             size += len(shown.encode("utf-8"))
             if size > SAID_BYTES and rows:
                 break
@@ -202,9 +316,9 @@ def shown_ask(row, gid):
 
     def clean(text, limit, rules=WRITTEN):
         nonlocal hidden
-        shown = _clean(text, limit, rules)
-        hidden += max(0, masked(text, rules).count(MASK) - text.count(MASK))
-        return shown
+        shown, cut, places = _clean(text, limit, rules)
+        hidden += places
+        return shown, cut
     questions, asked, left = [], given.pop("questions", None) if tool == session_ask.CHOICE else None, 0
     for question in asked or []:
         options = question.get("options") or []
@@ -220,7 +334,7 @@ def shown_ask(row, gid):
     if tool == session_ask.PLAN:
         text = str(given.pop("plan", None) or "")
     elif isinstance(given.get("command"), str):
-        text, rules = given.pop("command"), COMMAND
+        text, rules = given.pop("command"), POWERSHELL if tool == "PowerShell" else COMMAND
     else:
         path = [str(given.pop(key)) for key in ("file_path", "notebook_path") if given.get(key)]
         text = "\n".join(path + [f"{key}: {_said(given.pop(key))}" for key in (
@@ -233,7 +347,7 @@ def shown_ask(row, gid):
         value, secrets = _without_secrets(value, SECRET.search(str(key)))
         hidden += secrets
         shown, cut = clean(_said(value), MORE_TEXT)
-        more.append([_clean(str(key), 100)[0], shown + ("…" if cut else "")])
+        more.append([_clean(str(key), 100, TOKENS)[0], shown + ("…" if cut else "")])
         left += bool(cut)
     text, cut = clean(text, ASK_TEXT, rules)
     return dict(id=row["id"], group=gid, session=row["session"], tool=tool[:120], at=_iso(row["at"]),
@@ -268,6 +382,8 @@ def _answers(shown, answers):
 
 def _in_its_words(row, answers):
     """The answers to a choice as the session asked it, whatever of that was masked where the user picked."""
+    if row["tool"] != session_ask.CHOICE:
+        return {}
     return {question["question"]: ", ".join(
         [str(question["options"][place]["label"]) for place in one["picked"]] + ([one["own"]] if one["own"] else []))
         for question, one in zip(row["input"].get("questions") or [], answers)}
@@ -715,8 +831,11 @@ class Live:
         me = state.get("devices", {}).get("repo", {}).get("me")
         rows = [(device, one) for device, row in heard(self.store, state).items() for one in row["replies"]
                 if one["to"] == me]
-        return bool(rows) and _fresh(self.store, state) and any(
-            [_obey(self.store, state, one, device) for device, one in rows])
+        changed = False
+        for device, one in rows if rows and _fresh(self.store, state) else ():
+            with contextlib.suppress(*FAILURES):   # one that cannot be given does not keep the others back
+                changed = _obey(self.store, state, one, device) or changed
+        return changed
 
     def _news(self, state, every, now):
         """The tray tells the user of what waits for their answer on another computer (remote_groups.news)."""

@@ -44,6 +44,7 @@ HERE = 120           # seconds since the keyboard or the mouse was last used in 
 # bell of Dot Bridge comes as such a notice too, of nothing (session_inbox.WAKE).
 NOTICE, NOTIFIED = "<task-id>", re.compile(r"<tool-use-id>([\w-]{1,200})</tool-use-id>")
 TURNS = 200          # prompts one message may go on for (what it left running, each time it is done)
+LONG = 20000         # characters of a call that are gone through to see whether it may be allowed by itself
 
 
 def remote_dir(data):
@@ -86,13 +87,14 @@ def begin_turn(data, event, given, folder):
     away, whether a message to a remote group started it, or one before it that the user has not typed since (nobody may
     be here to be asked); and passes, whether it is allowed everything: only when every delivery it took in is one the
     user wrote to a group set to that. What comes while a turn runs belongs to that turn (Claude Code gives it the same
-    prompt_id): what somebody else's work left running, when it is done, ends that too. The turn Claude Code starts when
-    something is done that such a turn left running is the same work going on. One the user typed in is none of it,
+    prompt_id): what somebody else's work left running, when it is done, ends that too, also when it comes with such a
+    delivery. The turn Claude Code starts when something is done that such a turn left running is the same work going
+    on, and so is what the one before left, when both are allowed everything. One the user typed in is none of it,
     whatever came with it."""
     path, prompt, opened = _turn(data, event["session_id"]), event.get("prompt_id"), os.environ.get(OPENED)
     before = session_inbox.read(path) or {}
     known = before.get("prompts") if isinstance(before.get("prompts"), list) else []
-    running = prompt in known
+    running, passed, notice = prompt in known, before.get("passes") is True, NOTICE in str(event.get("prompt"))
     row = dict(folder_key=session_inbox.folder_key(folder), prompts=[prompt], away=before.get("away") is True, passes=False)
     if opened and opened in str(event.get("prompt")):
         row["away"] = True   # its own --permission-mode says what it may
@@ -100,10 +102,12 @@ def begin_turn(data, event, given, folder):
         row["away"] = False
     elif given:
         row["away"] = row["away"] or any(type(one.get("passes")) is bool for one in given)
-        row["passes"] = (before.get("passes") is True or not running) and all(one.get("passes") is True for one in given)
+        row["passes"] = (passed or not running) and all(one.get("passes") is True for one in given) and (
+            not notice or passed and _goes_on(event, known))
+        if passed and row["passes"]:
+            row["prompts"] = known if running else [*known, prompt][-TURNS:]
     elif (goes_on := _goes_on(event, known)) or running:
-        row.update(prompts=known if running else [*known, prompt][-TURNS:], passes=before.get("passes") is True
-                   and (goes_on or NOTICE not in str(event.get("prompt"))))
+        row.update(prompts=known if running else [*known, prompt][-TURNS:], passes=passed and (goes_on or not notice))
     if row != before:
         session_inbox.write(path, row)
 
@@ -121,12 +125,13 @@ def _goes_on(event, prompts):
             or not isinstance(event.get("transcript_path"), str)):
         return False
     try:
-        for line in Transcript(event, 0, whole=True).lines():
-            if b'"tool_result"' in line and any(call.encode("ascii") in line for call in calls):
-                row = json.loads(line)
-                if row.get("type") == "user" and row.get("promptId") in prompts:
-                    calls -= {part.get("tool_use_id") for part in row["message"]["content"]
-                              if part.get("type") == "tool_result"}
+        with open(Transcript(event, 0, whole=True).path, "rb") as handle:   # all of it: it may have run for long
+            for line in handle:
+                if b'"tool_result"' in line and any(call.encode("ascii") in line for call in calls) and line[-1:] == b"\n":
+                    row = json.loads(line)
+                    if row.get("type") == "user" and row.get("promptId") in prompts:
+                        calls -= {part.get("tool_use_id") for part in row["message"]["content"]
+                                  if part.get("type") == "tool_result"}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return False
     return not calls
@@ -154,7 +159,8 @@ def passes(data, event, folder):
             or event.get("permission_mode") == "plan"):
         return False
     command = given.get("command")
-    return not (isinstance(command, str) and any(DELETES.search(text) for text in (command, _bare(command)))
+    return not (isinstance(command, str) and (len(command) > LONG or any(
+        DELETES.search(text) for text in (command, _bare(command))))
                 or _lasting(data, tool, given, str(event.get("cwd") or folder)) or guarded(event, folder))
 
 
@@ -166,15 +172,19 @@ def _bare(text):
 def _lasting(data, tool, given, cwd):
     """Whether it may write where permissions, or what runs by itself, are kept: the turn's own would become everyone's.
     This installation's data folder too, which says what is allowed. For a file, its path tells, not what is in it; for
-    anything else, also where the session is (cwd): from in there it need not name the place."""
+    anything else, also where the session is (cwd): from in there it need not name the place, and from a worktree of
+    Claude Code's own the project's is some steps up."""
     if tool in READS:
         return False
     where = given.get("file_path") or given.get("notebook_path")
     if isinstance(where, str) and where:
         said = [WORKTREE.sub("", find(os.path.join(cwd, where))) for find in (os.path.abspath, os.path.realpath)]
     else:
-        said = [text for text in _texts(given) for text in (text, _bare(text))] + [
-            WORKTREE.sub("", find(cwd)) for find in (os.path.abspath, os.path.realpath)]
+        places = [find(cwd) for find in (os.path.abspath, os.path.realpath)]
+        said = [text for text in _texts(given) for text in (text, _bare(text))]
+        if any(len(text) > LONG or ".." in text and any(map(WORKTREE.search, places)) for text in said):
+            return True
+        said += [WORKTREE.sub("", place) for place in places]
     home = os.environ.get("CLAUDE_CONFIG_DIR")
     own = _places(data) | (_places(home) if home else set())
     return any(LASTING.search(text) or any(place in _plain(text) for place in own) for text in said)

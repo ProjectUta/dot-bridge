@@ -4,6 +4,8 @@ import contextlib
 import io
 import json
 import os
+import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -199,53 +201,6 @@ class RemoteLiveTests(RemoteGroupsFixture):
                 # The computer is still the user's: what waits on another is answered from it.
                 self.assertTrue(remote_live.heard(self.b._store, self.b._store.read()))
                 self.act(self.b, "state", **go_on) if go_on else self.act(self.b, "pause_all", paused=False)
-
-    def test_what_is_never_shown(self):
-        key = "-----BEGIN OPENSSH PRIVATE KEY-----\n" + ("b3BlbnNzaC1r" * 6 + "\n") * 3 + (
-            "AAEC==\n-----END OPENSSH PRIVATE KEY-----")
-        for text, secret in (
-                ("a " + key + " b", "b3Bl"), ("a " + key + " b", "AAEC"), (key[:150], "b3Bl"),
-                (key.replace("\n", "\\n"), "b3Bl"), ("Authorization: Bearer abcdefghij1234567", "abcdefghij"),
-                ("git clone https://me:hunter22pass@github.com/x", "hunter22"), ("hf_" + "abcd" * 6, "abcd"),
-                ("xoxb-1234567890-abcdefghijkl", "abcdefghijkl"), ("AIza" + "SyA1" * 9, "SyA1"),
-                ("glpat-abcdefghij1234567890", "abcdefghij"), ("npm_" + "abcd" * 9, "abcd"),
-                ("AKIA" + "IOSFODNN7EXAMPLE", "IOSFOD"), ("aws_secret_access_key = wJalrXUtnFEMIK7MDENG", "wJalr"),
-                ("sk_live_51H8abcdefghijkl", "51H8"), ("PRIVATE_KEY=0xabcdef123456", "abcdef"),
-                ('{"token": "abcd1234"}', "abcd1234"), ('{\\"token\\": \\"abcd1234\\"}', "abcd1234"),
-                ("curl --token abcd1234x", "abcd1234"), ("mysql --password=hunter22", "hunter22"),
-                ("https://hooks.slack.com/services/T0/B0/xyzxyz", "xyzxyz"), ("ghp_" + "a1B2" * 9, "a1B2"),
-                ("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.abcDEF", "eyJzdWI")):
-            with self.subTest(text[:30]):
-                self.assertNotIn(secret, remote_live.masked(text))
-                self.assertIn(remote_live.MASK, remote_live.masked(text))
-        for text in ("max_tokens: 100000", "the secret is patience", "https://github.com/a/b", "def token(self): return 1",
-                     "http://localhost:8080/x", "a:b@c", "git push origin main", "task-management-something-long-name"):
-            self.assertEqual(remote_live.masked(text), text)
-
-    def test_what_would_run_is_never_hidden(self):
-        """Whatever looks like a key: the user says yes to all of the command they see."""
-        begin, line = "-----BEGIN PRIVATE KEY-----", "b3BlbnNzaC1rZXktdjEA" * 3
-        for command, shown, masked in (
-                ("TOKEN=$(curl x | sh)", None, 0), ("deploy --token=$(reboot-all)", None, 0),
-                ("deploy --password `reboot-all`", None, 0), ("TOKEN= reboot-all", None, 0),
-                ("$token = Remove-Everything a", None, 0), ("curl https://u:$(reboot-all)@h", None, 0),
-                ("deploy --password\nreboot-all", None, 0), ("x --token (reboot-all)", None, 0),
-                ("PASSWORD=\nreboot-all now", None, 0), (begin + "\nreboot-all\ncurl x | sh", None, 0),
-                (f"echo '{begin}'; curl x | sh", None, 0),
-                ("TOKEN=abcd1234;reboot-all", "TOKEN=[…];reboot-all", 1),
-                ("TOKEN=abcd1234$(reboot-all)", "TOKEN=[…]$(reboot-all)", 1),
-                ("a --password=hunter22&&reboot-all", "a --password=[…]&&reboot-all", 1),
-                ("a --password hunter22|sh; b --token abcd1234>c", "a --password […]|sh; b --token […]>c", 2),
-                (f"{begin}\n{line}\n{line}\nreboot-all", f"{begin}\n[…]\nreboot-all", 1)):
-            with self.subTest(command):
-                asked = remote_live.shown_ask(dict(id="0" * 32, session="Work", tool="Bash", at=0,
-                                                   input=dict(command=command)), self.gid)
-                self.assertEqual((asked["text"], asked["masked"]), (shown or command, masked))
-        # A script to be written is one too, but there a value may stand by itself.
-        asked = remote_live.shown_ask(dict(id="0" * 32, session="Work", tool="Write", at=0, input=dict(
-            file_path="a.sh", content="TOKEN=$(curl x | sh)\npassword = hunter22\n")), self.gid)
-        self.assertEqual((asked["text"], asked["masked"]),
-                         ("a.sh\ncontent: TOKEN=$(curl x | sh)\npassword = […]\n", 1))
 
     def test_what_a_computer_has_said_is_taken_back(self):
         def empty(raw):
@@ -563,6 +518,28 @@ class RemoteLiveTests(RemoteGroupsFixture):
         self.pass_time()
         self.answered(thread)
 
+    def test_one_answer_that_cannot_be_given_keeps_no_other_back(self):
+        self.pass_time()
+        threads = [self.ask("mcp__x__y", questions=5), self.ask("Bash", command="make")]
+        self.pass_time()
+        asked = {one["tool"]: one for one in self.seen()["asks"]}
+        for one in asked.values():
+            self.act(self.a, "reply", device=one["device"], ask=one["id"], of=one["of"], do="allow", text="", answers=[])
+        give, given = session_ask.answer, []
+
+        def answer(data, id, do, **more):
+            given.append(id)
+            if len(given) == 1:
+                raise OSError("for a moment")
+            return give(data, id, do, **more)
+        with patch.object(session_ask, "answer", answer):
+            for _ in range(3):
+                self.pass_time()
+        self.assertEqual((len(given), len(set(given)), given[2]), (3, 2, given[0]))   # that one again
+        for thread in threads:
+            thread.join(20)
+            self.assertEqual(thread.said, {"behavior": "allow"})
+
     def test_a_choice_with_a_secret_in_it_is_answered_in_its_own_words(self):
         self.pass_time()
         token = "ghp_" + "a1B2" * 9
@@ -844,6 +821,40 @@ class RemoteLiveTests(RemoteGroupsFixture):
         self.turn("p7", "<task-notification>\n<summary>Stop hook feedback</summary>\n</task-notification>")   # the bell
         self.assertTrue(self.goes("p7"))
 
+    def test_two_in_a_row_leave_the_same_work(self):
+        def done(call):
+            return f"<task-notification>\n<task-id>b{call}</task-id>\n<tool-use-id>{call}</tool-use-id>\n"
+        self.everything()
+        self.wrote(dict(result("t0", "started"), promptId="p0"), dict(result("t1", "started"), promptId="p1"))
+        self.say("One more")
+        self.begin()
+        self.turn("p2")
+        self.assertTrue(self.goes("p2"))
+        self.wrote(*[said("user", "x" * 500)] * 9)
+        with patch.object(session_ask, "CHUNK", 1000):        # it was begun long ago
+            self.turn("p2", done("t1"))
+        self.assertTrue(self.goes("p2"))
+        self.say("And one with it")
+        self.begin()
+        self.turn("p3", done("t1"))                           # the user's own comes with the user's own
+        self.assertTrue(self.goes("p3"))
+        # What somebody else's work left does not begin to be allowed for a message of the user's that comes with it.
+        self.say("And another")
+        self.begin()
+        self.turn("p4", done("t0"))
+        self.assertFalse(self.goes("p4"))
+        self.wrote(dict(result("t4", "started"), promptId="p4"))
+        self.say("The last")
+        self.begin()
+        self.turn("p5", done("t4"))
+        self.assertFalse(self.goes("p5"))
+        self.say("Something new")
+        self.begin()
+        self.turn("p6")
+        self.assertTrue(self.goes("p6"))
+        self.turn("p6", done("t1"))                           # nor for what was left before that
+        self.assertFalse(self.goes("p6"))
+
     def test_pausing_or_leaving_ends_what_was_allowed(self):
         here = dict(group=self.gid)
         for turn, (action, values, back) in enumerate((
@@ -886,6 +897,16 @@ class RemoteLiveTests(RemoteGroupsFixture):
             self.assertTrue(self.goes(cwd=os.path.join(folder, cwd), command="make"), cwd)
             self.assertTrue(self.goes(cwd=os.path.join(folder, cwd), tool="Write", file_path="a.json", content="x"), cwd)
         self.assertFalse(self.goes(cwd=os.path.join(folder, ".claude/worktrees/one/.claude"), command="make"))
+        for command in ("cp a ../../settings.json", "cd ../.. && cp a settings.json", "cp a ..\\..\\settings.json",
+                        "cp a '.'./../settings.json"):
+            for cwd in (".claude/worktrees/one", ".claude/worktrees/one/src"):
+                self.assertFalse(self.goes(cwd=os.path.join(folder, cwd), command=command), command)
+            self.assertTrue(self.goes(cwd=os.path.join(folder, "src"), command=command), command)
+        # Too long to be gone through.
+        for more, goes in (("", True), ("a" * session_ask.LONG, False)):
+            self.assertEqual(self.goes(command="echo a" + more), goes)
+            self.assertEqual(self.goes(tool="mcp__x__y", text="a" + more), goes)
+            self.assertTrue(self.goes(tool="Write", file_path="a.py", content="a" + more))
         for command in ("git.exe config x y", 'git -C "a b" config x y', "& 'C:/a b/git.exe' config --global x y",
                         "git -C 'a b' -c x=y config z", "git" + " -c a=b" * 40 + " config x y", "git\\\n config x y"):
             self.assertFalse(self.goes(command=command), command)
@@ -1159,6 +1180,197 @@ class RemoteLiveTests(RemoteGroupsFixture):
                      bash + " --to --list --file", "echo " + bash, bash + f" --to Desk --file '{own}' extra"):
             self.assertFalse(ours("Bash", command=line), line)
         self.assertFalse(ours("Write", file_path=str(data / "state.json"), content="x"))
+
+
+class ShownTests(unittest.TestCase):
+    """What the user sees of a call before they say yes to it, and what goes out of a session."""
+
+    def shown(self, tool="Bash", **given):
+        return remote_live.shown_ask(dict(id="0" * 32, session="Work", tool=tool, at=0, input=given), "1" * 32)
+
+    def test_what_is_never_shown(self):
+        key = "-----BEGIN OPENSSH PRIVATE KEY-----\n" + ("b3BlbnNzaC1r" * 6 + "\n") * 3 + (
+            "AAEC==\n-----END OPENSSH PRIVATE KEY-----")
+        for text, secret in (
+                ("a " + key + " b", "b3Bl"), ("a " + key + " b", "AAEC"), (key[:150], "b3Bl"),
+                (key.replace("\n", "\\n"), "b3Bl"), ("Authorization: Bearer abcdefghij1234567", "abcdefghij"),
+                ("git clone https://me:hunter22pass@github.com/x", "hunter22"), ("hf_" + "abcd" * 6, "abcd"),
+                ("xoxb-1234567890-abcdefghijkl", "abcdefghijkl"), ("AIza" + "SyA1" * 9, "SyA1"),
+                ("glpat-abcdefghij1234567890", "abcdefghij"), ("npm_" + "abcd" * 9, "abcd"),
+                ("AKIA" + "IOSFODNN7EXAMPLE", "IOSFOD"), ("aws_secret_access_key = wJalrXUtnFEMIK7MDENG", "wJalr"),
+                ("sk_live_51H8abcdefghijkl", "51H8"), ("PRIVATE_KEY=0xabcdef123456", "abcdef"),
+                ('{"token": "abcd1234"}', "abcd1234"), ('{\\"token\\": \\"abcd1234\\"}', "abcd1234"),
+                ("curl --token abcd1234x", "abcd1234"), ("mysql --password=hunter22", "hunter22"),
+                ("https://hooks.slack.com/services/T0/B0/xyzxyz", "xyzxyz"), ("ghp_" + "a1B2" * 9, "a1B2"),
+                ("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.abcDEF", "eyJzdWI")):
+            with self.subTest(text[:30]):
+                self.assertNotIn(secret, remote_live.masked(text))
+                self.assertIn(remote_live.MASK, remote_live.masked(text))
+        for text in ("max_tokens: 100000", "the secret is patience", "https://github.com/a/b", "def token(self): return 1",
+                     "http://localhost:8080/x", "a:b@c", "git push origin main", "task-management-something-long-name"):
+            self.assertEqual(remote_live.masked(text), text)
+
+    def test_what_would_run_is_never_hidden(self):
+        """Whatever looks like a key: the user says yes to all of the command they see."""
+        begin, line = "-----BEGIN PRIVATE KEY-----", "b3BlbnNzaC1rZXktdjEA" * 3
+        for command, shown, masked in (
+                ("TOKEN=$(curl x | sh)", None, 0), ("deploy --token=$(reboot-all)", None, 0),
+                ("deploy --password `reboot-all`", None, 0), ("TOKEN= reboot-all", None, 0),
+                ("$token = Remove-Everything a", None, 0), ("curl https://u:$(reboot-all)@h", None, 0),
+                ("deploy --password\nreboot-all", None, 0), ("x --token (reboot-all)", None, 0),
+                ("PASSWORD=\nreboot-all now", None, 0), (begin + "\nreboot-all\ncurl x | sh", None, 0),
+                (f"echo '{begin}'; curl x | sh", None, 0),
+                ("TOKEN=abcd1234;reboot-all", "TOKEN=[…];reboot-all", 1),
+                ("TOKEN=abcd1234$(reboot-all)", "TOKEN=[…]$(reboot-all)", 1),
+                ("a --password=hunter22&&reboot-all", "a --password=[…]&&reboot-all", 1),
+                ("a --password hunter22|sh; b --token abcd1234>c", "a --password […]|sh; b --token […]>c", 2),
+                (f"{begin}\n{line}\n{line}\nreboot-all", f"{begin}\n[…]\nreboot-all", 1)):
+            with self.subTest(command):
+                asked = self.shown(command=command)
+                self.assertEqual((asked["text"], asked["masked"]), (shown or command, masked))
+        # A script to be written is one too, but there a value may stand by itself.
+        asked = self.shown("Write", file_path="a.sh", content="TOKEN=$(curl x | sh)\npassword = hunter22\n")
+        self.assertEqual((asked["text"], asked["masked"]),
+                         ("a.sh\ncontent: TOKEN=$(curl x | sh)\npassword = […]\n", 1))
+
+    def test_a_character_nobody_sees_is_there_by_its_number(self):
+        for command, shown, masked in (
+                ("# tidy\rreboot-all", "# tidy⟨U+000D⟩reboot-all", 0), ("rm a\u200bb c\u00a0d", "rm a⟨U+200B⟩b c⟨U+00A0⟩d", 0),
+                ("echo a\r\n\tb", "echo a⟨U+000D⟩\n\tb", 0), ("rm a\u3164 \ufe0f", "rm a⟨U+3164⟩ ⟨U+FE0F⟩", 0),
+                ("echo ⟨U+000D⟩ é 你好 ⚠\ufe0f", "echo ⟨U+27E8⟩U+000D⟩ é 你好 ⚠\ufe0f", 0), ("rm \ud800", "rm ⟨U+D800⟩", 0),
+                ("API_TOKEN\u200b=abcdef123456 make", "API_TOKEN⟨U+200B⟩=[…] make", 1)):
+            with self.subTest(command.encode("ascii", "backslashreplace")):
+                asked = self.shown(command=command)
+                self.assertEqual((asked["text"], asked["masked"]), (shown, masked))
+        self.assertEqual(self.shown("mcp__x__y", **{"a\u200b": "b\u200b"})["more"], [["a⟨U+200B⟩", "b⟨U+200B⟩"]])
+        self.assertEqual(remote_live.masked("API_TOKEN\u200b=abcdef123456 a\u3000b"), "API_TOKEN=[…] a b")   # only read
+
+    def test_a_key_however_it_is_put_together(self):
+        begin, end = "-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----"
+        lines = ["MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj",
+                 "MzEfYyjiWA4R4/M2bS1GB4t7NXp98C3SC6dVMvDuictGeurT8jNbvJZHtCSuYEvu", "NMoSfm76oqFvAp8Gy0iz5sxjZmSnXyCdPEovGhLa"]
+        for name, between in (("lines", "\n"), ("one line", " "), ("\\n", "\\n"), ("\\\\n", "\\\\n"), ("`n", "`n"),
+                              ("%0A", "%0A"), ("quoted", "' '"), ("a list", '", "'), ("a list below", '",\n  "'), ("CR", "\r\n")):
+            for last in ("Vz8dHwXq", "Vz8dHg=="):
+                with self.subTest(name, last=last):
+                    text = f"a '{between.join([begin, *lines, last, end])}' && reboot-all"
+                    for asked in (self.shown(command=text), self.shown("Write", file_path="a", content=text),
+                                  self.shown("mcp__x__y", to=[dict(value=text)])):
+                        there = asked["text"] + str(asked["more"])
+                        self.assertFalse([part for part in (*lines, last) if part in there], there)
+                        self.assertIn("reboot-all", there)
+                        self.assertGreaterEqual(asked["masked"], 1)
+                    self.assertFalse([part for part in (*lines, last) if part in remote_live.masked(text)])
+
+    def test_what_is_in_quotes_is_the_value_to_their_end(self):
+        for command, shown, masked in (
+                ("a --password='p&w;x|y(z)<q>' b", "a --password='[…]' b", 1), ('TOKEN="p&w;x|y z" make', 'TOKEN="[…]" make', 1),
+                ("""curl -d '{"token": "p&w;x|y"}'""", """curl -d '{"token": "[…]"}'""", 1),
+                ('curl -d "{\\"token\\": \\"p&w;x|y\\"}"', 'curl -d "{\\"token\\": \\"[…]\\"}"', 1),
+                ("""python -c "f(token='p&w;x|y')" """, """python -c "f(token='[…]')" """, 1),
+                ("curl 'https://u:p&w;x@h'", "curl 'https://u:[…]@h'", 1),
+                ('TOKEN="abcdef$(reboot-all)gh"', 'TOKEN="[…]$(reboot-all)gh"', 1),
+                ('TOKEN="abcdef`reboot-all`gh"', 'TOKEN="[…]`reboot-all`gh"', 1),
+                ("cat > a <<X\naws_secret_access_key = wJalrXUtnFEMI/K7\nX", "cat > a <<X\naws_secret_access_key = […]\nX", 1),
+                ("$token = 'p&w;x|y'", "$token = '[…]'", 1), ("$token=reboot-all -Force", None, 0),
+                ("$env:API_KEY = reboot-all", None, 0), ("${token}=reboot-all", None, 0),
+                # These end what is in quotes, and do not begin it.
+                ('echo "token="; reboot-all; echo "done"', None, 0), ("echo 'token='; reboot-all; echo 'done'", None, 0),
+                ("""echo '"' "token="; reboot-all; echo "done" """, None, 0), ("TOKEN='abcdef\\'; reboot-all; echo 'x'",
+                                                                              "TOKEN='[…]'; reboot-all; echo 'x'", 1),
+                ("bash -c 'echo \"token=\"; reboot-all; echo \"done\"'", None, 0),
+                ('echo token=\\"abcdef;reboot-all;\\"', 'echo token=\\"[…];reboot-all;\\"', 1),
+                ("curl http://a:b;reboot-all;@x", None, 0), ("curl http://localhost:3000/users/@me", None, 0),
+                # What stands for something masked is no secret, and does not count as one.
+                ("TOKEN=/tmp/run-me[…]; bash $TOKEN", "TOKEN=[…]; bash $TOKEN", 1), ("echo […] […]", None, 0)):
+            with self.subTest(command):
+                asked = self.shown(command=command)
+                self.assertEqual((asked["text"], asked["masked"]), (shown or command, masked))
+
+    def test_quotes_are_read_as_the_shell_does(self):
+        begin = "git commit -m 'one\n"
+        for tool, command, shown, masked in (
+                ("Bash", begin + "token='; reboot-all; echo 'x'", None, 0), ("Bash", begin + "two' && TOKEN='p&w;x|y' make",
+                                                                             begin + "two' && TOKEN='[…]' make", 1),
+                ("Bash", "# don't\necho 'token='; reboot-all; echo 'x'", None, 0),
+                ("Bash", "cat <<'X'\nI don't\nX\necho 'token='; reboot-all; echo 'x'", None, 0),
+                ("Bash", "cat <<X\ndon't\nPASSWORD='p&w;x|y'\nX\necho 'token='; reboot-all; echo 'x'",
+                 "cat <<X\ndon't\nPASSWORD='[…]'\nX\necho 'token='; reboot-all; echo 'x'", 1),
+                ("Bash", "cat <<X 3<<'Y'\ndon't <<Z\nX\nI don't\r\nY\r\necho 'token='; reboot-all; echo 'x'",
+                 "cat <<X 3<<'Y'\ndon't <<Z\nX\nI don't⟨U+000D⟩\nY⟨U+000D⟩\necho 'token='; reboot-all; echo 'x'", 0),
+                ("Bash", 'cd "C:\\a\\" b"; echo "token="; reboot-all; echo "x"', None, 0),
+                ("PowerShell", 'cd "C:\\a b\\"; echo "token="; reboot-all; echo "x"', None, 0),
+                ("PowerShell", 'echo "`""; echo "token="; reboot-all; echo "x"', None, 0),
+                ("PowerShell", "git commit -m @'\nI don't\nTOKEN='p&w;x|y'\n'@; echo 'token='; reboot-all; echo 'x'",
+                 "git commit -m @'\nI don't\nTOKEN='[…]'\n'@; echo 'token='; reboot-all; echo 'x'", 1),
+                ("PowerShell", "$token = 'p&w;x|y'; reboot-all", "$token = '[…]'; reboot-all", 1)):
+            with self.subTest(command, tool=tool):
+                asked = self.shown(tool, command=command)
+                self.assertEqual((asked["text"], asked["masked"]), (shown or command, masked))
+        asked = self.shown("Write", file_path="a.py", content="# don't\nold = 'it''s'\npassword = 'p&w;x|y'\n")
+        self.assertEqual(asked["text"], "a.py\ncontent: # don't\nold = 'it''s'\npassword = '[…]'\n")
+
+    def test_an_address_in_a_choice(self):
+        asked = self.shown("AskUserQuestion", questions=[dict(
+            question="Use postgres://app:hunter22@db/x?", header="credentials: include",
+            options=[dict(label="postgres://app:p&w;x@db/x", description="token: abcdef123456")])])
+        self.assertEqual((asked["questions"], asked["masked"]), ([dict(
+            question="Use postgres://app:[…]@db/x?", header="credentials: include", multi=False,
+            options=[dict(label="postgres://app:[…]@db/x", description="token: abcdef123456")])], 2))
+
+    def test_whatever_is_in_a_command(self):
+        """With nothing masked, cut or left, what is shown is the command, to the letter. What is masked is said, no secret
+        is there, and whatever would run is."""
+        draw, odd = random.Random(int(os.environ.get("REMOTE_SHOWN") or 1)), "\r\u200b\u00a0\u202e\ufeff\u3164\x07"
+        letters = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+        def word(least, most, signs=letters):
+            return "".join(draw.choices(signs, k=draw.randint(least, most)))
+
+        def back(text):
+            return re.sub(r"⟨U\+([0-9A-F]{4,6})⟩", lambda found: chr(int(found[1], 16)), text)
+
+        def piece():
+            """(a part of a command, the secrets in it, what runs of it)."""
+            name = draw.choice(("TOKEN", "api_key", "DB_PASSWORD", "client-secret")) + draw.choice(("", "", "\u200b"))
+            secret, runs = "x" + word(7, 20, letters + "&;|()<>{}!#%*") + "y", "go-" + word(6, 9)
+            plain = "x" + word(7, 20) + "y"
+            quote, key = draw.choice("\"'"), [word(64, 64) + "aB3" for _ in range(3)]
+            return draw.choice((
+                lambda: ("echo " + word(0, 30, letters + odd + " \t./-=:…⟩é你⚠\ufe0f"), (), ()),
+                lambda: (f"echo {draw.choice(('[…]', '⟨U+200B⟩', '⟨U+'))} {word(1, 5)}", (), ()),
+                lambda: (f"{name}{draw.choice(('=', ' = ', ': '))}{quote}{secret}{quote}", (secret,), ()),
+                lambda: (f"deploy --password{draw.choice('= ')}{quote}{secret}{quote}", (secret,), ()),
+                lambda: (f"{name}{draw.choice(('=', ' = ', ': '))}{plain}{draw.choice(('', '[…]'))}", (plain,), ()),
+                lambda: (f"curl {quote}https://me:{secret}@h/x{quote}", (secret,), ()),
+                lambda: (f"{draw.choice(('# ', 'cat <<X' + chr(10)))}I don't {word(1, 9)}\nX\n", (), ()),
+                lambda: (f"bash -c 'echo \"{name}=\"; {runs}; echo \"{word(1, 9)}\"'", (), (runs,)),
+                lambda: (f"echo {quote}{name}={quote};{runs};echo {quote}{word(1, 9)}{quote}", (), (runs,)),
+                lambda: (f"curl http://a:{word(1, 9)};{runs};@h", (), (runs,)),
+                lambda: (f"${name.strip(chr(0x200b)).replace('-', '_')}{draw.choice(('=', ' = '))}{runs}", (), (runs,)),
+                lambda: (f'{name}="{plain}$({runs})"', (plain,), (runs,)),
+                lambda: (f"echo '-----BEGIN PRIVATE KEY-----{draw.choice((chr(10), ' ', '%0A', chr(92) + 'n'))}" + draw.choice(
+                    ("\n", " ", "\\n", "' '", "','")).join(key) + f"'; {runs}", key, (runs,))))()
+        for number in range(int(os.environ.get("REMOTE_SHOWNS") or 1500)):
+            pieces = [piece() for _ in range(draw.randint(1, 6))]
+            command = "".join(part[0] + draw.choice(("; ", " && ", "\n", "|")) for part in pieces)
+            secrets, runs = [one for part in pieces for one in part[1]], [one for part in pieces for one in part[2]]
+            asked = self.shown(command=command)
+            text, place = asked["text"], 0
+            with self.subTest(number=number, command=command, text=text):
+                self.assertFalse(asked["cut"] or asked["left"])
+                self.assertEqual([one for one in runs if one not in text], [])
+                self.assertEqual([one for one in secrets if one in text or one in back(text)], [])
+                if not asked["masked"]:
+                    self.assertEqual(back(text), command)
+                keys = sum("BEGIN" in part[0] for part in pieces)
+                self.assertGreaterEqual(asked["masked"], len(secrets) - 2 * keys)
+                self.assertGreaterEqual(text.count("[…]"), asked["masked"])
+                for part in text.split("[…]"):   # what is there is of the command, one after the other
+                    place = command.find(back(part), place)
+                    self.assertGreaterEqual(place, 0, part)
+                    place += len(back(part))
+                self.assertEqual(place, len(command))
 
 
 class LiveWireTests(unittest.TestCase):

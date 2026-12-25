@@ -1,6 +1,7 @@
 """Where a message to a remote group is, when several computers have their say at once: each in turn, some off, some
 gone for good, what they push late or lost. By whatever way it goes: it is never begun twice, nobody goes on saying the
 same, and one that nobody will do is shown to who wrote it."""
+import contextlib
 import os
 import random
 import time
@@ -360,6 +361,50 @@ class RemoteCourseTests(unittest.TestCase):
         world.change("C", "state", group=world.gid, state="on")
         world.step(*"CCAA")
         self.assertEqual((world.states("A", message)[-1][:3], world.times(message)), (("C", "withdrawn", ""), 0))
+
+    def test_taken_back_where_it_has_been_given_away(self):
+        world, _, b, c = self.world()
+        message = world.say("A", [b])
+        self.assertIsNone(world.order("A", message, b, "move", c))
+        world.exchange("A")
+        world.remove("C", "B")
+        world.step(*"CCC")                                    # C has it done, and A has not heard of any of that
+        self.assertIsNone(world.order("A", message, b, "withdraw"))
+        world.step(*"AACCAA")
+        for name in "AC":                                     # begun is begun
+            self.assertEqual(world.states(name, message), [("C", "started", "", "withdraw", False)])
+        self.assertEqual((world.times(message), world.rounds(3, *"AC")), (1, 0))
+
+    def test_given_again_to_one_that_has_joined_again(self):
+        world, _, b, _ = self.world()
+        first = world.session("B", "First")
+        world.close("B", "First")
+        message = world.say("A", [first])
+        world.step(*"AABBA")
+        self.assertIsNone(world.order("A", message, first, "move", b))
+        world.exchange("A")
+        world.change("B", "state", group=world.gid, state="left")
+        world.change("B", "join", group=world.gid)
+        world.step(*"BBAA")
+        self.assertEqual(world.states("A", message), [("B/First", "failed", "gone", None, True)])
+        self.assertIsNone(world.order("A", message, first, "move", b))
+        world.step(*"AABBBBAA")
+        self.assertEqual((world.times(message), world.states("A", message)[-1][:2]), (1, ("B", "started")))
+
+    def test_what_waits_goes_back_when_who_sent_it_is_taken_off_the_list(self):
+        for to in ("the session", "whichever is open"):
+            with self.subTest(to):
+                world, _, b, _ = self.world()
+                first = world.session("B", "First")
+                message = world.say("C", [first if to == "the session" else b])
+                kept = world.say("A", [first if to == "the session" else b])
+                world.step(*"CCAABB")
+                world.remove("A", "C")
+                busy = patch.object(groups.handoff, "delivery_state", return_value="busy")   # it has heard the bell
+                with busy if to != "the session" else contextlib.nullcontext():
+                    world.step(*"BB")
+                world.take("B", "First")
+                self.assertEqual((world.times(message), world.times(kept)), (0, 1))
 
     def test_two_computers_send_it_two_ways_at_once(self):
         world, a, b, c = self.world()

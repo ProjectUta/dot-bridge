@@ -181,7 +181,7 @@ def _course(view, item):
         elif moves:   # one there is, or was when it began; that computer itself does not hand it to one that is not
             to = next((order for order in moves if order["to"] in item["receipts"]
                        or _is_in(view, item, order["to"], order["joined"])), moves[-1] if gone else None)
-        if gone and back and waits:
+        if gone and back and waits and to is None:
             state, code, waits = "withdrawn", "", False
         went = state == "moved" or gone and waits and to is not None
         nowhere = bool(moves) and to is None
@@ -850,7 +850,7 @@ def order(store, gid, message, target, do, to=""):
             if do == "move":
                 p.require(item["receipts"].get(target, {}).get("state") in (None, *WAITING, "failed"), BEGUN)
                 _targets([to], view["listed"])
-                p.require(to not in targets(item), "这条消息已经发给那里了")
+                p.require(to not in _course(view, item), "这条消息已经发给那里了")
                 member = view["groups"][gid]["members"].get(device_of(to), {})
                 p.require(member.get("state") in ("on", "paused"), GONE)
                 p.require(_can_move(view, item, target, to), STALE)
@@ -865,9 +865,10 @@ def _can_move(view, item, target, to):
     """Whether the user may have a message go from one target to another now: it is there, not begun and not taken back,
     and it goes nowhere else yet. The first such order in the repository counts (prepare): computers that have not seen
     each other's never have it go two ways."""
-    row = _course(view, item).get(target)
+    course = _course(view, item)
+    row = course.get(target)
     return (row is not None and row["state"] in (None, "failed", *WAITING) and not row["back"] and row["to"] is None
-            and to not in targets(item))
+            and to not in course)
 
 
 def change(config, store, action, values):
@@ -1089,8 +1090,9 @@ def _followed(store, state, now):
         age, change, item = now - run["at"], None, messages.get(run["message"])
         row = _course(view, item).get(run["target"]) if item else None
         wish, open_ = (_wish(row), row["open"]) if row else (None, False)
-        # Not for this computer any more: it left the group since, or the one who had it come here is off the list.
-        over = item is not None and not (row and _meant(state, item, row["joined"]))
+        # Not for this computer any more: it left the group since, or the one who sent it, or had it come here, is off
+        # the list.
+        over = not (row and _meant(state, item, row["joined"]))
         if run["state"] == "starting" and age > STARTING:
             change = dict(state="unsure")
         elif run["state"] == "handed":
