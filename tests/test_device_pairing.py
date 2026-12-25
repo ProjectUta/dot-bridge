@@ -12,8 +12,8 @@ from unittest.mock import patch
 from swall import device_protocol as p, device_repo as remote, devices
 from swall.state import Store
 
-from .remote_world import Clone, World
-from .test_i18n_page_states import node
+from tests.remote_world import Clone, World
+from tests.test_i18n_page_states import node
 
 
 class PairingTests(unittest.TestCase):

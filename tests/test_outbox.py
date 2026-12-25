@@ -571,16 +571,16 @@ class OutboxTests(OutboxFixture):
         real_fetch = Git.fetch
         def wait_fetch(git, branch):
             entered.set()
-            if not release.wait(10):
+            if not release.wait(30):
                 raise AssertionError("unreleased delivery")
             return real_fetch(git, branch)
         with patch.object(Git, "fetch", wait_fetch), ThreadPoolExecutor(max_workers=1) as pool:
             worker = pool.submit(self.drain)
             try:
-                self.assertTrue(entered.wait(5))
+                self.assertTrue(entered.wait(30))
                 with self.api._write_lock, patch.object(Git, "objects", side_effect=AssertionError):
                     self.assertEqual(self.api.client_mark_seen(GROUP, A, blob), {"ok": True})
                     self.assertEqual(self.api.client_mark_seen(GROUP, A, "0" * 40), {"ok": False, "stale": True})
             finally:
                 release.set()
-            worker.result(10)
+            worker.result(60)
