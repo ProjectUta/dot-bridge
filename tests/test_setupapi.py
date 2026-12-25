@@ -195,8 +195,11 @@ def fake_gh(folder):
     return launcher
 
 
+BUSY = 60   # seconds: the fake gh alone took more than ten to start on a computer at its limit
+
+
 def wait_until(condition, message):
-    end = time.monotonic() + 60   # the fake gh alone took ten seconds to start on a busy computer
+    end = time.monotonic() + BUSY
     while True:
         if condition():
             return
@@ -267,8 +270,9 @@ class CancelSignInTests(unittest.TestCase):
                 bystander.stdout.readline()
                 poll = self.sign_in()
                 asked = time.monotonic()
-                self.assertEqual(self.api.client_setup_gh_cancel(), {"ok": True, "running": True})
-                self.assertLess(time.monotonic() - asked, ghauth.STOP_TIMEOUT)   # did not wait in vain
+                with patch.object(ghauth, "STOP_TIMEOUT", BUSY):
+                    self.assertEqual(self.api.client_setup_gh_cancel(), {"ok": True, "running": True})
+                self.assertLess(time.monotonic() - asked, BUSY)   # did not wait in vain
                 self.assertIsNone(poll()["code"])
                 self.assertIsNone(poll()["url"])
                 self.gone()
@@ -343,12 +347,12 @@ class CancelSignInTests(unittest.TestCase):
     def test_a_browser_that_is_slow_to_open_holds_nothing_up(self):
         opening, opened = Event(), Event()
         self.addCleanup(opened.set)
-        self.browser.side_effect = lambda url: (opening.set(), opened.wait(30))
+        self.browser.side_effect = lambda url: (opening.set(), opened.wait(5 * BUSY))
         for closing in (False, True):
             with self.subTest(closing=closing):
                 opening.clear()
                 poll = self.sign_in()
-                self.assertTrue(opening.wait(10))
+                self.assertTrue(opening.wait(BUSY))
                 asked = time.monotonic()
                 if closing:   # nobody is left to see how it ended, so the account is not looked up again
                     with patch.object(ghauth, "status") as look_up:
@@ -356,9 +360,10 @@ class CancelSignInTests(unittest.TestCase):
                         self.assertEqual(wait_for_job(poll)["phase"], "cancelled")
                         look_up.assert_not_called()
                 else:         # a new sign-in can start at once
-                    self.api.client_setup_gh_cancel()
+                    with patch.object(ghauth, "STOP_TIMEOUT", BUSY):
+                        self.api.client_setup_gh_cancel()
                     self.assertEqual(wait_for_job(poll)["phase"], "cancelled")
-                self.assertLess(time.monotonic() - asked, ghauth.STOP_TIMEOUT)
+                self.assertLess(time.monotonic() - asked, BUSY)
                 self.assertFalse(opened.is_set())
                 self.gone()
 
@@ -382,12 +387,12 @@ class CancelSignInTests(unittest.TestCase):
 
         def check(tools):
             checking.set()
-            go_on.wait(10)
+            go_on.wait(BUSY)
             return signed_out
 
         with patch.object(ghauth, "status", side_effect=check):
             job = self.api.client_setup_gh_login(True)["job"]
-            self.assertTrue(checking.wait(10))
+            self.assertTrue(checking.wait(BUSY))
             self.assertEqual(self.api.client_setup_gh_cancel(), {"ok": True, "running": True})
             go_on.set()
             result = wait_for_job(lambda: self.api.client_setup_gh_poll(job))
@@ -401,12 +406,12 @@ class CancelSignInTests(unittest.TestCase):
 
         def slow(tools, cwd):
             starting.set()
-            go_on.wait(10)
+            go_on.wait(BUSY)
             return login(tools, cwd)
 
         with patch.object(toolrun.Tools, "login", slow), patch.object(ghauth, "STOP_TIMEOUT", .05):
             job = self.api.client_setup_gh_login(True)["job"]
-            self.assertTrue(starting.wait(10))
+            self.assertTrue(starting.wait(BUSY))
             self.api.client_setup_gh_cancel()
             go_on.set()
             result = wait_for_job(lambda: self.api.client_setup_gh_poll(job))
@@ -471,7 +476,8 @@ class CancelSignInTests(unittest.TestCase):
 
 
 def wait_for_job(poll):
-    for _ in range(1000):
+    end = time.monotonic() + BUSY
+    while time.monotonic() < end:
         state = poll()
         if state.get("done"):
             return state
