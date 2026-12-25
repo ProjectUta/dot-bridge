@@ -9,7 +9,7 @@ import traceback
 import unittest
 from unittest.mock import patch
 
-from swall import device_protocol as p, remote_groups as groups, send
+from swall import device_protocol as p, devices, remote_groups as groups, send
 from tests.remote_world import World
 
 WALKS = int(os.environ.get("REMOTE_WALKS") or 8)   # so many, from REMOTE_WALK on
@@ -405,6 +405,20 @@ class RemoteCourseTests(unittest.TestCase):
                     world.step(*"BB")
                 world.take("B", "First")
                 self.assertEqual((world.times(message), world.times(kept)), (0, 1))
+
+    def test_what_waits_stays_when_a_preview_finds_a_newer_list(self):
+        world, _, b, c = self.world()
+        world.session("B", "First")
+        message = world.say("A", [b])
+        world.step(*"AAB")
+        world.rename("A", "C", "Laptop")
+        store = world.box["B"].store
+        with patch.object(groups.handoff, "delivery_state", return_value="busy"):   # it has heard the bell
+            devices.change(world.config, store, "rename", dict(id=c, name="Other"))   # its preview, closed again
+            self.assertEqual(list(store.read()["devices"]["remote"]["messages"]), [message])
+            world.step(*"BB")
+        world.take("B", "First")
+        self.assertEqual(world.begun, [(message[:24], "B", "First")])
 
     def test_two_computers_send_it_two_ways_at_once(self):
         world, a, b, c = self.world()

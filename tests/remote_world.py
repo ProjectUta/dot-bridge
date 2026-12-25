@@ -137,6 +137,10 @@ class World:
         self._record(by, "remove", dict(id=self.box[name].id))
         self.hub.commit({device_repo.LOG: self.log})
 
+    def rename(self, by, name, title):
+        self._record(by, "rename", dict(id=self.box[name].id, name=title))
+        self.hub.commit({device_repo.LOG: self.log})
+
     def sync(self, *names):
         for name in names:
             devices.sync(self.config, self.box[name].store)

@@ -469,8 +469,11 @@ def change(config, store, action, values, token=None, runner=None):
         with delivery_guard(repo, store), (nullcontext() if data else remote.checkout(store, repo)) as git:
             snap = remote.current(config, store, data, runner) if data else remote.snapshot(git, repo, {})
             if data and (snap.status != "active" or snap.roster.tail != data["tail"]):
-                # Persist every verified advance, including a removal seen during a preview.
-                remember(store, data, snap, config=config)
+                # Persist every verified advance, including a removal seen during a preview; and what was sent by then,
+                # as this commit counts as read from here on (poll).
+                messages = device_mail.collect(config, data, snap)
+                device_mail.review(config, store, data, messages, None, 0, None)
+                remember(store, data, snap, messages, config=config)
                 data = store.read()["devices"]
             if action in ("send", "handoff", "continue"):
                 p.require(data.get("status") == "active", STALE)

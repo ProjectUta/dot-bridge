@@ -315,6 +315,18 @@ class DevicesTests(DevicesFixture):
         self.assertEqual(self.a.client_devices_status()["devices"][0]["id"], me)
         self.assertFalse(self.a._store.read()["outbox"])
 
+    def test_a_preview_that_finds_a_newer_list_keeps_the_messages(self):
+        me, peer = self.pair()
+        self.apply(self.a, "send", to=peer, body="First")
+        self.sync(self.a)
+        self.sync(self.b)
+        self.apply(self.a, "send", to=peer, body="Second")
+        self.sync(self.a)
+        self.apply(self.a, "rename", id=me, name="Laptop")
+        self.assertTrue(self.b.client_devices_preview("rename", dict(id=me, name="Other"))["ok"])   # and closed again
+        self.assertEqual([row["body"] for row in self.b.client_devices_messages(me)["messages"]], ["First", "Second"])
+        self.assertFalse(devices.poll(self.config, self.b._store, self.b._store.read()["devices"]))
+
     def test_simultaneous_messages_retry_once_without_waiting_or_duplicates(self):
         a, b = self.pair()
         tail = self.a.client_devices_status()["tail"]
