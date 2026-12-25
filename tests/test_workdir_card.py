@@ -768,10 +768,9 @@ run(async () => {
 """
 
 RUNNING = HEAD + r"""
-// B5b: the tick of the hooks for running sessions. Only the handoff dialog's tick writes them; the card has the
-// same tick only while the linked folder has them, to turn them off (and on again at once, for that folder, while
-// the reminder stays on). It goes with the reminder: off and unticked once the reminder is, and greyed after (as
-// after another folder is linked). Its row stays where it is (nothing moves).
+// The tick of the hooks for running sessions is on the card however it is opened, for the folder linked: the same as
+// the handoff dialog's, so ticked it turns the reminder on too, and the reminder off takes it off. What it writes is
+// said where the folder had none when the card opened, and stays said: nothing moves under a click.
 let groups = [{group: "o/g", label: "G", me: "ann", members: ["ann"], workdir: "/work/g"}];
 const calls = [];
 let answer = null, running = false;
@@ -784,22 +783,48 @@ const page = openPage("drawer.html", {search: "", api: {
 }});
 const tick = () => byId("workdir-running");
 const row = () => [shown("workdir-running-row"), tick().checked, tick().disabled];
+const told = () => shown("workdir-running-desc");
+const press = async (el, on) => { el.checked = on; page.fire(el, "change"); await page.settle(); };
 run(async () => {
   await page.ready;
+  // The folder has none: they can be turned on here, and off again, with what that writes said all along.
   await openFromMenu(page, "G", "工作目录…");
-  assert.deepEqual(row(), [false, false, true]);   // the folder has none: no tick to write them here
+  assert.deepEqual([row(), told()], [[true, false, false], true]);
+  answer = {ok: true, group: "o/g", workdir: "/work/g", session_hooks: true, running_hooks: true};
+  await press(tick(), true);
+  assert.deepEqual([row(), told(), calls.pop()], [[true, true, false], true, ["o/g", "/work/g", true, null, true]]);
+  answer = {ok: true, group: "o/g", workdir: "/work/g", session_hooks: true, running_hooks: false};
+  await press(tick(), false);
+  assert.deepEqual([row(), told(), calls.pop()], [[true, false, false], true, ["o/g", "/work/g", true, null, false]]);
+  // Without a folder linked there is nothing to turn on; one linked, there is.
+  page.fire(byId("close-workdir-btn"), "click");
+  groups = [{group: "o/g", label: "G", me: "ann", members: ["ann"], workdir: null}];
+  await window.DotBridgeV2.refresh();
+  await page.settle();
+  await openFromMenu(page, "G", "工作目录…");
+  assert.deepEqual([row(), told()], [[true, false, true], true]);
+  await press(tick(), true);                         // (greyed, a browser sends none: nothing is asked if one comes)
+  assert.deepEqual(calls, []);
+  tick().checked = false;
+  type(page, "/work/g");
+  page.fire(byId("workdir-link-btn"), "click");
+  await page.settle();
+  assert.deepEqual([row(), told(), calls.pop().slice(0, 3)], [[true, false, false], true, ["o/g", "/work/g", true]]);
+  groups = [{group: "o/g", label: "G", me: "ann", members: ["ann"], workdir: "/work/g"}];
+  await window.DotBridgeV2.refresh();
+  await page.settle();
   page.fire(byId("close-workdir-btn"), "click");
   running = true;
   await openFromMenu(page, "G", "工作目录…");
   assert.deepEqual(row(), [true, true, false]);
   assert.equal(tick().closest("label").querySelector(".setting-label").textContent, "在这个文件夹的会话里带进交接单");
-  assert.ok(!shown("workdir-running-desc"));       // what it writes is told only where it is offered to be turned on
+  assert.ok(!told());                              // on already when the card opened: what it writes is not said
   // Off: the folder linked again with them taken out, the reminder left as it is.
   answer = {ok: true, group: "o/g", workdir: "/work/g", session_hooks: true, running_hooks: false};
   tick().checked = false;
   page.fire(tick(), "change");
   await page.settle();
-  assert.deepEqual(row(), [true, false, false]);   // still there, unticked
+  assert.deepEqual([row(), told()], [[true, false, false], false]);
   // A change that fails does not happen.
   answer = {ok: false, error: ""};
   tick().checked = true;
@@ -811,22 +836,19 @@ run(async () => {
   page.fire(tick(), "change");
   await page.settle();
   assert.deepEqual(row(), [true, true, false]);
-  // The reminder off takes them with it: unticked, and off while the reminder is.
+  // The reminder off takes them with it; their tick can still be ticked, and turns the reminder on with them.
   answer = {ok: true, group: "o/g", workdir: "/work/g", session_hooks: false, running_hooks: false};
   byId("workdir-hooks").checked = false;
   page.fire(byId("workdir-hooks"), "change");
   await page.settle();
-  assert.deepEqual(row(), [true, false, true]);
-  // The reminder on again: the tick stays greyed (only the handoff dialog writes them now), where it is.
-  answer = {ok: true, group: "o/g", workdir: "/work/g", session_hooks: true, running_hooks: false};
-  byId("workdir-hooks").checked = true;
-  page.fire(byId("workdir-hooks"), "change");
-  await page.settle();
-  assert.deepEqual(row(), [true, false, true]);
+  assert.deepEqual(row(), [true, false, false]);
+  answer = {ok: true, group: "o/g", workdir: "/work/g", session_hooks: true, running_hooks: true};
+  await press(tick(), true);
+  assert.deepEqual([row(), byId("workdir-hooks").checked], [[true, true, false], true]);
   assert.deepEqual(calls, [["o/g", "/work/g", true, null, false], ["o/g", "/work/g", true, null, true],
                            ["o/g", "/work/g", true, null, true], ["o/g", "/work/g", true, false],
-                           ["o/g", "/work/g", true, true]]);
-  // Another folder linked while the card is open (the reminder on): greyed too, never a way to write them there.
+                           ["o/g", "/work/g", true, null, true]]);
+  // Another folder linked while the card is open: the tick is that folder's now.
   page.fire(byId("close-workdir-btn"), "click");
   await openFromMenu(page, "G", "工作目录…");
   assert.deepEqual(row(), [true, true, false]);
@@ -834,7 +856,10 @@ run(async () => {
   type(page, "/work/h");
   page.fire(byId("workdir-link-btn"), "click");
   await page.settle();
-  assert.deepEqual(row(), [true, false, true]);
+  assert.deepEqual(row(), [true, false, false]);
+  answer = {ok: true, group: "o/g", workdir: "/work/h", session_hooks: true, running_hooks: true};
+  await press(tick(), true);
+  assert.deepEqual([row(), calls.pop()], [[true, true, false], ["o/g", "/work/h", true, null, true]]);
   console.log("ok");
 });
 """
@@ -900,15 +925,8 @@ class WorkdirCardTests(unittest.TestCase):
     def test_the_reminder_tick_says_and_changes_what_the_folder_has(self):
         self.assertEqual(self.node(HOOKS), "ok")
 
-    def test_the_running_sessions_tick_is_there_only_to_turn_them_off(self):
+    def test_the_running_sessions_tick_is_always_there_and_turns_them_on_and_off(self):
         self.assertEqual(self.node(RUNNING), "ok")
-        # Review N5 (round 4): hidden, the row is not there at all; .is-hidden-el alone loses to the display of
-        # .sheet-check-row, which comes later in the sheet (the page above only sees the class).
-        css = sheet("dotbridge.css")
-        found = re.search(r"\n\.workdir-running-row\.is-hidden-el \{([^}]*)\}", css)
-        self.assertIsNotNone(found)
-        self.assertIn("display: none;", found[1])
-        self.assertGreater(css.index("\n.sheet-check-row {"), css.index("\n.is-hidden-el {"))
 
     def test_it_opens_with_the_folders_found_and_use_this_only_fills_the_field(self):
         self.node(FOUND)

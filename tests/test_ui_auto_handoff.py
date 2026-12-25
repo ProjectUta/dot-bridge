@@ -227,10 +227,10 @@ run(async () => {
   await press(page, box().querySelector(".auto-why button"));
   const row = () => [seen($("workdir-running-row")), $("workdir-running").checked, $("workdir-running").disabled, seen($("workdir-running-desc"))];
   assert.deepEqual([box(), $("workdir-card").classList.contains("is-open"), row()], [null, true, [true, false, false, true]]);
-  // Opened from the menu (the control), the card has no such tick while the folder has none of the hooks.
+  // Opened from the menu, the card has the same tick.
   await press(page, $("close-workdir-btn"));
   await press(page, (await openMenu(page)).find(el => labelOf(el) === "Working folder…"));
-  assert.deepEqual([$("workdir-card").classList.contains("is-open"), row()], [true, [false, false, true, false]]);
+  assert.deepEqual([$("workdir-card").classList.contains("is-open"), row()], [true, [true, false, false, true]]);
 });
 """)
 

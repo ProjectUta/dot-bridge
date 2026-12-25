@@ -721,11 +721,11 @@
           <span class="setting-label" data-i18n="groupadmin.workdir_hooks_label">在这个文件夹的 Claude Code 会话开头提醒信件</span>
         </span>
       </label>
-      <label class="sheet-check-row workdir-hooks-row workdir-running-row is-hidden-el" for="workdir-running" id="workdir-running-row">
+      <label class="sheet-check-row workdir-hooks-row" for="workdir-running" id="workdir-running-row">
         <input class="sheet-checkbox" id="workdir-running" type="checkbox">
         <span class="sheet-check-copy">
           <span class="setting-label" data-i18n="groupadmin.workdir_running_label">在这个文件夹的会话里带进交接单</span>
-          <span class="setting-sub is-hidden-el" id="workdir-running-desc" data-i18n="handoff.running_hooks_desc">勾上后，在该文件夹的 .claude/settings.local.json 里加五条钩子：会话开始时登记、结束时撤销登记，来了给它的交接单就叫醒它，再把交接单带进去；这个文件夹在远程群组里时，把 Claude Code 要你确认的事送到你的每台电脑上。还没开信件提醒的，提醒和你的账号一并写上。Git 会忽略这个文件；可在群的“工作目录…”里关掉。</span>
+          <span class="setting-sub is-hidden-el" id="workdir-running-desc" data-i18n="groupadmin.workdir_running_desc">勾上以后，在这里新开的 Claude Code 会话能直接收到你转去的信。会在这个文件夹的 Claude Code 设置里加五条钩子，也会打开信件提醒。</span>
         </span>
       </label>
       <div class="field-note">

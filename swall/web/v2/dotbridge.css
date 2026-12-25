@@ -5365,11 +5365,6 @@ html[data-theme="dark"] .status-pill--danger {
 .workdir-card > .workdir-hooks-row {
   margin-top: var(--df-sp-4);
 }
-/* The tick of the hooks for running sessions: there only while the folder has them (its display beats
-   .sheet-check-row's). */
-.workdir-running-row.is-hidden-el {
-  display: none;
-}
 /* Nothing to unlink: the button keeps its place, so Link does not move. */
 .workdir-unlink-btn.is-unoffered {
   visibility: hidden;
