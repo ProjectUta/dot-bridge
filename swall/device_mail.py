@@ -609,7 +609,11 @@ def deliver(config, store, data, snap, pending, items):
         try:
             remote.publish(store, snap.git, repo["branch"], snap.pin, snap.expired | changes)
         except ValueError as error:
-            outbox._error(store, repo, ready, error)
+            # Refused by GitHub. What a computer says of itself in a remote group, or the user of a message there, has
+            # no button to send it again: it is tried again by itself, ever more seldom.
+            later = [task for task in ready if "group" in task["envelope"] and "body" not in task["envelope"]]
+            outbox._error(store, repo, later, send.DeliveryOffline(str(error)))
+            outbox._error(store, repo, [task for task in ready if task not in later], error)
             return []
         except remote.HeadChanged:
             raise

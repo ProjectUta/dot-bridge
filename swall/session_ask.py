@@ -32,13 +32,17 @@ DELETES = re.compile(r"(?<![\w-])(?:rm|rmdir|rd|del|erase|unlink|shred|remove-it
                      r"(?:\.exe)?(?![\w/\\.-])|(?<![\w-])-delete(?![\w-])", re.I)
 # Where what is allowed, or run by itself, is written down for good: Claude Code's settings and hooks, Git's.
 LASTING = re.compile(r"(?:^|[^\w.-])\.(?:claude|git|husky)(?=$|[^\w.-])|\.claude\.json|\.mcp\.json|\.gitconfig|hookspath"
-                     r"|settings\.local\.json|\.config[\\/]+git\b"
-                     r"|\bgit\b(?:\s+-\S+(?:\s+[^\s-]\S*)?)*\s+config\b(?!\.)|\bclaude(?:\.exe|\.cmd)?\s+(?:config|mcp|plugin)\b"
-                     r"|claude_config_dir", re.I)
+                     r"|settings\.local\.json|\.config[\\/]+git\b|\bclaude(?:\.exe|\.cmd)?\s+(?:config|mcp|plugin)\b"
+                     r"|claude_config_dir|\bgit(?:\.exe)?[\"']?(?:OPTION{0,20}\s+[\"']?config\b(?!\.)|OPTION{21})"
+                     .replace("OPTION", r"(?:\s+-ARG(?:\s+(?!-)ARG)?)")
+                     .replace("ARG", r"""(?:"[^"]*"|'[^']*'|[\\`][\s\S]|[^\s"'\\`])+"""), re.I)
+WORKTREE = re.compile(r"[\\/]\.claude[\\/]worktrees[\\/][^\\/]+(?=[\\/]|$)", re.I)   # Claude Code's own: the project's files
 TOLD = re.compile(r"[0-9a-f]{24}(?:\.reply)?\.md", re.I)   # remote_groups.note, session_brief.send_file
 CHUNK = 4 * 1024 * 1024
 HERE = 120           # seconds since the keyboard or the mouse was last used in which somebody is at the computer
-NOTIFIED = re.compile(r"<tool-use-id>([\w-]{1,200})</tool-use-id>")
+# How Claude Code gives word of what runs in the background: what it is, and the call that started it, if one did. The
+# bell of Dot Bridge comes as such a notice too, of nothing (session_inbox.WAKE).
+NOTICE, NOTIFIED = "<task-id>", re.compile(r"<tool-use-id>([\w-]{1,200})</tool-use-id>")
 TURNS = 200          # prompts one message may go on for (what it left running, each time it is done)
 
 
@@ -82,8 +86,9 @@ def begin_turn(data, event, given, folder):
     away, whether a message to a remote group started it, or one before it that the user has not typed since (nobody may
     be here to be asked); and passes, whether it is allowed everything: only when every delivery it took in is one the
     user wrote to a group set to that. What comes while a turn runs belongs to that turn (Claude Code gives it the same
-    prompt_id). The turn Claude Code starts when something is done that such a turn left running is the same work going
-    on. One the user typed in is none of it, whatever came with it."""
+    prompt_id): what somebody else's work left running, when it is done, ends that too. The turn Claude Code starts when
+    something is done that such a turn left running is the same work going on. One the user typed in is none of it,
+    whatever came with it."""
     path, prompt, opened = _turn(data, event["session_id"]), event.get("prompt_id"), os.environ.get(OPENED)
     before = session_inbox.read(path) or {}
     known = before.get("prompts") if isinstance(before.get("prompts"), list) else []
@@ -96,8 +101,9 @@ def begin_turn(data, event, given, folder):
     elif given:
         row["away"] = row["away"] or any(type(one.get("passes")) is bool for one in given)
         row["passes"] = (before.get("passes") is True or not running) and all(one.get("passes") is True for one in given)
-    elif running or _goes_on(event, known):
-        row.update(prompts=known if running else [*known, prompt][-TURNS:], passes=before.get("passes") is True)
+    elif (goes_on := _goes_on(event, known)) or running:
+        row.update(prompts=known if running else [*known, prompt][-TURNS:], passes=before.get("passes") is True
+                   and (goes_on or NOTICE not in str(event.get("prompt"))))
     if row != before:
         session_inbox.write(path, row)
 
@@ -109,8 +115,10 @@ def _away(data, session_id):
 def _goes_on(event, prompts):
     """Whether this prompt only says that something is done which one of these turns had started: Claude Code names the
     call, and its transcript the turn the call was made in."""
-    calls = set(NOTIFIED.findall(str(event.get("prompt"))))
-    if not calls or not prompts or not isinstance(event.get("transcript_path"), str):
+    named = NOTIFIED.findall(str(event.get("prompt")))
+    calls = set(named)
+    if (not calls or str(event.get("prompt")).count(NOTICE) > len(named) or not prompts
+            or not isinstance(event.get("transcript_path"), str)):
         return False
     try:
         for line in Transcript(event, 0, whole=True).lines():
@@ -147,7 +155,7 @@ def passes(data, event, folder):
         return False
     command = given.get("command")
     return not (isinstance(command, str) and any(DELETES.search(text) for text in (command, _bare(command)))
-                or _lasting(data, tool, given) or guarded(event, folder))
+                or _lasting(data, tool, given, str(event.get("cwd") or folder)) or guarded(event, folder))
 
 
 def _bare(text):
@@ -155,14 +163,18 @@ def _bare(text):
     return re.sub(r"[\"'`\\^]", "", text)
 
 
-def _lasting(data, tool, given):
+def _lasting(data, tool, given, cwd):
     """Whether it may write where permissions, or what runs by itself, are kept: the turn's own would become everyone's.
-    This installation's data folder too, which says what is allowed. For a file, its path tells, not what is in it."""
+    This installation's data folder too, which says what is allowed. For a file, its path tells, not what is in it; for
+    anything else, also where the session is (cwd): from in there it need not name the place."""
     if tool in READS:
         return False
     where = given.get("file_path") or given.get("notebook_path")
-    said = [where, os.path.realpath(where)] if isinstance(where, str) and where else [
-        text for text in _texts(given) for text in (text, _bare(text))]
+    if isinstance(where, str) and where:
+        said = [WORKTREE.sub("", find(os.path.join(cwd, where))) for find in (os.path.abspath, os.path.realpath)]
+    else:
+        said = [text for text in _texts(given) for text in (text, _bare(text))] + [
+            WORKTREE.sub("", find(cwd)) for find in (os.path.abspath, os.path.realpath)]
     home = os.environ.get("CLAUDE_CONFIG_DIR")
     own = _places(data) | (_places(home) if home else set())
     return any(LASTING.search(text) or any(place in _plain(text) for place in own) for text in said)
@@ -207,37 +219,50 @@ def guarded(event, folder):
     if event.get("permission_mode") == "bypassPermissions":
         return True
     own = False
-    try:
-        for settings in _settings(event, folder):
-            found = _asks(settings, event["tool_name"], event["tool_input"], str(event.get("cwd") or folder))
-            if found:
-                return True
-            own = own or found is None
-    except (OSError, ValueError, AttributeError, TypeError, KeyError, RecursionError, re.error):
-        own = True
+    for settings in _settings(event, folder):   # one that cannot be read, or made sense of, hides none after it
+        try:
+            found = None if settings is None else _asks(
+                settings, event["tool_name"], event["tool_input"], str(event.get("cwd") or folder))
+        except (OSError, ValueError, AttributeError, TypeError, KeyError, RecursionError, re.error):
+            found = None
+        if found:
+            return True
+        own = own or found is None
     return own and not event.get("permission_suggestions")
 
 
 def _settings(event, folder):
     """What Claude Code reads for a session in folder: the user's settings, the project's (of the folder it is in now
-    too, and of the top of their repository), the managed ones."""
+    too, and of the top of their repository), the managed ones. None: one that cannot be read."""
     home = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
     paths, places = [os.path.join(home, "settings.json"), os.path.join(home, "remote-settings.json")], []
     for place in (folder, event.get("cwd")):
         if isinstance(place, str) and place:
-            places += [place, *_top(place)]
+            places.append(place)
+            try:
+                places += _top(place)
+            except (OSError, ValueError):
+                yield None
     paths += [os.path.join(place, ".claude", name) for place in places for name in ("settings.json", "settings.local.json")]
     for place in (os.path.join(os.environ.get("ProgramFiles") or "/", "ClaudeCode"),
                   "/Library/Application Support/ClaudeCode", "/etc/claude-code"):
         more = os.path.join(place, "managed-settings.d")
-        paths += [os.path.join(place, "managed-settings.json"),
-                  *(os.path.join(more, name) for name in sorted(os.listdir(more) if os.path.isdir(more) else ()))]
+        paths.append(os.path.join(place, "managed-settings.json"))
+        try:
+            paths += [os.path.join(more, name) for name in sorted(os.listdir(more))]
+        except (FileNotFoundError, NotADirectoryError):
+            pass
+        except OSError:
+            yield None
     for path in paths:
         try:
             with open(path, "rb") as handle:
-                yield json.loads(handle.read().decode("utf-8-sig"))
-        except FileNotFoundError:
+                settings = json.loads(handle.read().decode("utf-8-sig"))
+        except (FileNotFoundError, NotADirectoryError):
             continue
+        except (OSError, ValueError, RecursionError):
+            settings = None
+        yield settings
     yield from _policies()
 
 
@@ -263,11 +288,14 @@ def _policies():
         for root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
             try:
                 with winreg.OpenKey(root, r"SOFTWARE\Policies\ClaudeCode") as key:
-                    yield json.loads(winreg.QueryValueEx(key, "Settings")[0])
+                    settings = json.loads(winreg.QueryValueEx(key, "Settings")[0])
             except FileNotFoundError:
                 continue
+            except (OSError, ValueError, TypeError, RecursionError):
+                settings = None
+            yield settings
     elif os.path.exists("/Library/Managed Preferences/com.anthropic.claudecode.plist"):
-        raise ValueError("managed preferences")   # not read here: it may ask
+        yield None   # not read here: it may ask
 
 
 SHELLS = ("Bash", "PowerShell", "Monitor")

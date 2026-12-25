@@ -10,10 +10,12 @@ in one signed file of its own (live_wire), replaced as a whole whenever somethin
 - ask: what Claude Code asks there and waits for (session_ask), in every group of that folder: {"id", "group",
   "session", "tool", "at", "until" ("": as long as it takes), "text": the command, the plan, the file and what is to be
   written, "cut": how much of it is left out, "more": [[name, value], …] the rest of the call, "left": how much of that
-  is not shown, "questions"}. Whatever the command and the file have in them is shown, but for tokens and keys.
+  is not shown, "masked": in how many places something of it is, "questions"}. Whatever the command and the file have in
+  them is shown, but for tokens and keys, and of those nothing but the value: what would run is never hidden (_rules).
 - reply: the user's answer to the ask of another computer: {"ask", "of": the ask's digest, "to", "do", "text",
-  "answers"}. It counts for that one ask, as it was shown (of), and only from a computer in that group, by a list of
-  the user's computers that was checked lately (_fresh).
+  "answers": for each question {"picked": which options, by their place, "own": the user's own words}}. It counts for
+  that one ask, as it was shown (of), and only from a computer in that group, by a list of the user's computers that was
+  checked lately (_fresh).
 
 It shows, and it answers questions: nothing said in it is ever given to an AI session. What starts work is in the
 signed messages of the group (remote_groups)."""
@@ -42,22 +44,41 @@ GONE = b"{}"         # in place of what a computer no longer on the list had sai
 CLEARED = live_wire.packed(GONE, 0)[0]
 HEAD = 4 * 1024 * 1024
 MASK = "[…]"
-# What is never shown of a text: a private key as a whole, tokens by their form, the password in an address or after its
-# name. Whatever else is secret cannot be told from the text around it.
-SECRETS = [(re.compile(pattern, flags), into) for pattern, flags, into in (
-    (r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\Z)", re.S, MASK),
+# What is never shown of a text: the lines of a private key, tokens by their form, the password in an address or after
+# its name. Whatever else is secret cannot be told from the text around it.
+KEY = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY|\Z)", re.S)
+KEY_LINES = re.compile(r"(?<![\w+/=])(?:(?=[a-z+/]*[A-Z0-9])(?=[A-Z0-9+/]*[a-z])[A-Za-z0-9+/]{40,}={0,2}"
+                       r"(?:(?:\\[nr]|\s)+|\Z))+(?:[A-Za-z0-9+/]{2,39}={1,2}(?![\w+/=]))?")
+TOKENS = [(re.compile(pattern, flags), into) for pattern, flags, into in (
     (r"(?<![A-Za-z0-9])(?:(?:gh[pousr]_|github_pat_|sk-|gl[a-z]{2,5}-|xox[a-z]-|xapp-|hf_|npm_|pypi-|dckr_pat_|whsec_"
      r"|GOCSPX-|ya29\.|do[opr]_v1_)[\w.-]{16,}|[rsp]k_(?:live|test)_\w{10,}|(?:AKIA|ASIA|AROA|AIDA)[A-Z0-9]{16}"
      r"|AIza[\w-]{30,}|SG\.[\w-]{16,}\.[\w-]{16,}|AGE-SECRET-KEY-\w+|\d{8,10}:AA[\w-]{30,}"
      r"|eyJ[\w-]{8,}\.eyJ[\w-]{8,}(?:\.[\w-]*)?)", 0, MASK),
     (r"(hooks\.slack\.com/(?:services|workflows)/|discord(?:app)?\.com/api/webhooks/)[\w/-]+", re.I, r"\1" + MASK),
-    (r"(://[^\s/:@]{0,200}:)[^\s/@]{1,400}@", 0, r"\1" + MASK + "@"),
-    (r"\b(bearer|basic|digest)(\s+)[\w.~+/=-]{12,}", re.I, r"\1\2" + MASK),
-    (r"((?:api|access|account|private|secret|signing|encryption)[_-]?key|secret|token|passw(?:or)?d|passwd|passphrase|pwd"
-     r"|credentials?)((?:[_-][\w.-]{0,40}|s)?\\?[\"']?\s*(?:=>|[:=]=?)\s*\\?[\"']?)(?!\d{1,9}\b)[^\s\"',;\\]{6,}",
-     re.I, r"\1\2" + MASK),
-    (r"(--?[\w-]{0,40}(?:token|passw(?:or)?d|secret|api-?key)[\w-]{0,20}[ =]\s*[\"']?)[^\s\"'-][^\s\"']{3,}", re.I, r"\1" + MASK),
+    (r"\b(bearer|basic|digest)([ \t]+)[\w.~+/=-]{12,}", re.I, r"\1\2" + MASK),
 )]
+# A parameter of a call that is one, by its name.
+SECRET = re.compile(r"(?:passw(?:or)?d|passphrase|secret|token|credential|(?:api|access|private|secret)[_-]?key)s?$",
+                    re.I)
+
+
+def _rules(value, gap):
+    """TOKENS, and what follows its name. value: a character of it; gap: what is between them."""
+    return TOKENS + [(re.compile(pattern, re.I), into) for pattern, into in (
+        (rf"(://[^\s/:@]{{0,200}}:)(?:(?!@){value}){{1,400}}@", r"\1" + MASK + "@"),
+        (r"((?:api|access|account|private|secret|signing|encryption)[_-]?key|secret|token|passw(?:or)?d|passphrase|pwd"
+         rf"|credentials?)((?:[_-][\w.-]{{0,40}}|s)?\\?[\"']?{gap})(?!\d{{1,9}}\b){value}{{6,}}", r"\1\2" + MASK),
+        (r"(--?[\w-]{0,40}(?:token|passw(?:or)?d|secret|api-?key)[\w-]{0,20}[ =][ \t]*[\"']?)"
+         rf"(?!-){value}{{4,}}", r"\1" + MASK))]
+
+
+# What was said is only read. What the user is asked about may run: nothing a shell makes more of than text is taken for
+# a value, nor what is on another line; in a command no word that may be one itself, either ("TOKEN= make",
+# "$token = make").
+RUNS = r"(?:(?!\$\()[^\s\"',;\\`|&<>()])"
+READ = _rules(r"[^\s\"',;\\]", r"\s*(?:=>|[:=]=?)\s*\\?[\"']?")
+WRITTEN = _rules(RUNS, r"[ \t]*(?:=>|[:=]=?)[ \t]*\\?[\"']?")
+COMMAND = _rules(RUNS, r"(?:[ \t]*(?:=>|:|==)[ \t]*\\?[\"']?|=\\?[\"']?|[ \t]+=[ \t]*\\?[\"'])")
 
 
 def live_dir(data):
@@ -72,15 +93,16 @@ def _replies_dir(data):
     return os.path.join(session_ask.remote_dir(data), "replies")
 
 
-def masked(text):
-    for pattern, into in SECRETS:
+def masked(text, rules=READ):
+    text = KEY.sub(lambda key: KEY_LINES.sub(MASK + "\n", key[0]), text)
+    for pattern, into in rules:
         text = pattern.sub(into, text)
     return text.encode("utf-8", "replace").decode("utf-8")
 
 
-def _clean(text, limit):
+def _clean(text, limit, rules=READ):
     """(text to show, how many characters of it are left out)."""
-    text = "".join(c for c in masked(text.replace("\r\n", "\n")) if c in "\n\t" or c.isprintable())
+    text = "".join(c for c in masked(text.replace("\r\n", "\n"), rules) if c in "\n\t" or c.isprintable())
     return text[:limit], max(0, len(text) - limit)
 
 
@@ -176,55 +198,79 @@ class Said:
 
 def shown_ask(row, gid):
     """An ask as the user sees it on another computer, everything they decide about in it."""
-    given, tool = dict(row["input"]), row["tool"]
+    given, tool, hidden = dict(row["input"]), row["tool"], 0
+
+    def clean(text, limit, rules=WRITTEN):
+        nonlocal hidden
+        shown = _clean(text, limit, rules)
+        hidden += max(0, masked(text, rules).count(MASK) - text.count(MASK))
+        return shown
     questions, asked, left = [], given.pop("questions", None) if tool == session_ask.CHOICE else None, 0
     for question in asked or []:
         options = question.get("options") or []
         left += max(0, len(options) - 12)
-        questions.append(dict(
-            question=_clean(str(question["question"]), TEXT)[0], header=_clean(str(question.get("header") or ""), 80)[0],
-            multi=question.get("multiSelect") is True,
-            options=[dict(label=_clean(str(option["label"]), 400)[0], description=_clean("\n".join(
-                str(option[key]) for key in ("description", "preview") if option.get(key)), TEXT)[0])
+        questions.append(dict(   # the choice itself: "credentials: include" is one
+            question=clean(str(question["question"]), TEXT, TOKENS)[0],
+            header=clean(str(question.get("header") or ""), 80, TOKENS)[0], multi=question.get("multiSelect") is True,
+            options=[dict(label=clean(str(option["label"]), 400, TOKENS)[0], description=clean("\n".join(
+                str(option[key]) for key in ("description", "preview") if option.get(key)), TEXT, TOKENS)[0])
                 for option in options[:12]]))
     left += max(0, len(questions) - 8)
+    rules = WRITTEN
     if tool == session_ask.PLAN:
         text = str(given.pop("plan", None) or "")
     elif isinstance(given.get("command"), str):
-        text = given.pop("command")
+        text, rules = given.pop("command"), COMMAND
     else:
         path = [str(given.pop(key)) for key in ("file_path", "notebook_path") if given.get(key)]
         text = "\n".join(path + [f"{key}: {_said(given.pop(key))}" for key in (
             "content", "old_string", "new_string", "new_source", "edits") if path and key in given])
     more = []
     for key, value in given.items():
-        shown, cut = _clean(_said(value), MORE_TEXT)
         if len(more) == MORE:
             left += 1
-        else:
-            more.append([_clean(str(key), 100)[0], shown + ("…" if cut else "")])
-            left += bool(cut)
-    text, cut = _clean(text, ASK_TEXT)
+            continue
+        value, secrets = _without_secrets(value, SECRET.search(str(key)))
+        hidden += secrets
+        shown, cut = clean(_said(value), MORE_TEXT)
+        more.append([_clean(str(key), 100)[0], shown + ("…" if cut else "")])
+        left += bool(cut)
+    text, cut = clean(text, ASK_TEXT, rules)
     return dict(id=row["id"], group=gid, session=row["session"], tool=tool[:120], at=_iso(row["at"]),
                 until=_iso(row["until"]) if row.get("until") else "", text=text, cut=cut, more=more, left=left,
-                questions=questions[:8])
+                masked=hidden, questions=questions[:8])
+
+
+def _without_secrets(value, secret):
+    """(a parameter without the values that are secret by their names, how many those are). secret: its own is one."""
+    if isinstance(value, str):
+        return (MASK, 1) if secret and value else (value, 0)
+    if isinstance(value, dict):
+        rows = {key: _without_secrets(one, secret or SECRET.search(str(key))) for key, one in value.items()}
+        return {key: one for key, (one, _) in rows.items()}, sum(count for _, count in rows.values())
+    if isinstance(value, list):
+        rows = [_without_secrets(one, secret) for one in value]
+        return [one for one, _ in rows], sum(count for _, count in rows)
+    return value, 0
 
 
 def _said(value):
     return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
 
 
+def _answers(shown, answers):
+    """Whether answers has one for each question that was shown, of the options it has."""
+    return len(answers) == len(shown) and all(
+        all(place < len(question["options"]) for place in one["picked"])
+        and (one["picked"] or one["own"]) and (question["multi"] or len(one["picked"]) + bool(one["own"]) == 1)
+        for question, one in zip(shown, answers))
+
+
 def _in_its_words(row, answers):
-    """The answers to a choice as the session asked it: what is masked in what the user was shown stands for itself."""
-    words = {}
-    for question, shown in zip(row["input"].get("questions") or [], shown_ask(row, "")["questions"]):
-        said = answers.get(shown["question"])
-        if said is not None:
-            labels = {one["label"]: str(option["label"])
-                      for option, one in zip(question.get("options") or [], shown["options"])}
-            words[question["question"]] = labels[said] if said in labels else ", ".join(
-                labels.get(one, one) for one in said.split(", ")) if shown["multi"] else said
-    return words
+    """The answers to a choice as the session asked it, whatever of that was masked where the user picked."""
+    return {question["question"]: ", ".join(
+        [str(question["options"][place]["label"]) for place in one["picked"]] + ([one["own"]] if one["own"] else []))
+        for question, one in zip(row["input"].get("questions") or [], answers)}
 
 
 def _iso(at):
@@ -247,10 +293,10 @@ def _rows(value, limit):
 
 def _check_ask(ask, gids):
     p.require(isinstance(ask, dict) and set(ask) == {
-        "id", "group", "session", "tool", "at", "until", "text", "cut", "more", "left", "questions"})
+        "id", "group", "session", "tool", "at", "until", "text", "cut", "more", "left", "masked", "questions"})
     for key, pattern in (("id", p.ID), ("group", p.ID), ("session", session_inbox.SESSION)):
         p.require(isinstance(ask[key], str) and pattern.fullmatch(ask[key]))
-    p.require(ask["group"] in gids and type(ask["cut"]) is int and type(ask["left"]) is int)
+    p.require(ask["group"] in gids and all(type(ask[key]) is int for key in ("cut", "left", "masked")))
     for name, value in _rows(ask["more"], MORE):
         _text(name, 100)
         _text(value, MORE_TEXT + 1)
@@ -271,13 +317,15 @@ def _check_ask(ask, gids):
 
 def _check_reply(reply):
     p.require(isinstance(reply, dict) and set(reply) == {"ask", "of", "to", "do", "text", "answers"}
-              and reply["do"] in ("allow", "deny") and isinstance(reply["answers"], dict))
+              and reply["do"] in ("allow", "deny"))
     for key, pattern in (("ask", p.ID), ("of", p.HASH), ("to", p.ID)):
         p.require(isinstance(reply[key], str) and pattern.fullmatch(reply[key]))
     _text(reply["text"], TEXT)
-    for question, said in reply["answers"].items():
-        _text(question, TEXT)
-        _text(said, TEXT, 1)
+    for one in _rows(reply["answers"], 8):
+        p.require(isinstance(one, dict) and set(one) == {"picked", "own"} and all(
+            type(place) is int and 0 <= place < 12 for place in _rows(one["picked"], 12))
+            and len(set(one["picked"])) == len(one["picked"]))
+        _text(one["own"], TEXT)
 
 
 def verified(raw, device, member, gids, after):
@@ -424,8 +472,7 @@ def _obey(store, state, row, device=None):
         members = state["devices"]["remote"]["groups"][waits["group"]]["members"]
         if members.get(device, {}).get("state") not in ("on", "paused"):
             return False
-    questions = {question["question"] for question in waits["questions"]}
-    if row["do"] == "allow" and questions and not (row["answers"].keys() == questions):
+    if row["do"] == "allow" and not _answers(waits["questions"], row["answers"]):
         return False
     lang = i18n.current(store.data)
     message = i18n.t("remote_ask_denied_words" if row["text"] else "remote_ask_denied", lang, text=row["text"])
