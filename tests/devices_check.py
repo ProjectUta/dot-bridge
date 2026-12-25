@@ -992,11 +992,13 @@ class DevicesJourney(unittest.TestCase):
             expect(chat.locator(".remote-ask")).to_have_count(0)
             return got[0]
 
-        waits = asks("跑测试", "Bash", dict(command="npm install", description="Install what the tests need"))
+        waits = asks("跑测试", "Bash", dict(
+            command="npm install", description="Install what the tests need", dangerouslyDisableSandbox=True, constructor="x"))
         ask = chat.locator(".remote-ask")
         expect(ask).to_contain_text("「Notebook · 跑测试」想用 Bash，等你点头")
         expect(ask.locator(".remote-ask-text")).to_have_text("npm install")
-        expect(ask.locator(".remote-ask-more")).to_have_text("descriptionInstall what the tests need")
+        expect(ask.locator(".remote-ask-more")).to_have_text(
+            "AI 的说明Install what the tests need不用沙箱是constructorx")
         expect(ask).not_to_contain_text("没人回答")   # the user started this turn there: it waits for them
         expect(rows.filter(has_text="跑测试").locator(".remote-session-state")).to_have_text("等你回答")
         expect(self.a.drawer.locator(".remote-nav-item")).to_contain_text("有 1 个问题等你回答")

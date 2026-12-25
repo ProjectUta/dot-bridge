@@ -18,6 +18,9 @@
   var FAILURES = { no_ai: "remote.state_failed_no_ai", no_folder: "remote.state_failed_no_folder",
     open_failed: "remote.state_failed_open_failed", left: "remote.state_failed_left" };
   var CLOSED = { no_hook: "remote.state_closed_no_hook", unasked: "remote.state_closed_unasked" };
+  // What Claude Code's own command tools call the rest of a call; any other tool's names are shown as they are.
+  var PARTS = { description: "remote.part_description", run_in_background: "remote.part_background",
+    dangerouslyDisableSandbox: "remote.part_no_sandbox", timeout: "remote.part_timeout" };
   // Milliseconds: how long a message may be on its way before it counts as one that waits; how long an answer's
   // buttons take no click after they have moved, with something else where the pointer was; how long a dialog waits
   // for what it is to say.
@@ -784,9 +787,11 @@
       if (ask.cut) box.appendChild(el("div", "remote-ask-cut", T("remote.ask_cut", { n: ask.cut })));
       if (ask.more.length) {   // the rest of the call: what it is really allowed to do may be in there
         var more = el("dl", "remote-ask-more");
+        var known = ask.tool === "Bash" || ask.tool === "PowerShell" ? PARTS : {};
         ask.more.forEach(function (row) {
-          more.appendChild(el("dt", "", row[0]));
-          more.appendChild(el("dd", "", row[1]));
+          var name = Object.prototype.hasOwnProperty.call(known, row[0]) ? T(known[row[0]]) : row[0];
+          more.appendChild(el("dt", "", name));
+          more.appendChild(el("dd", "", name !== row[0] && row[1] === "true" ? T("remote.part_yes") : row[1]));
         });
         box.appendChild(more);
       }
