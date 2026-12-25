@@ -121,6 +121,13 @@
     "default_workdir":null,
     "device_save_dir":null, "device_save_path":"/demo/文件",
     "auto_handoff_paused":false, "auto_handoff_used":false,
+    "handoff_words": {
+        "text": {"new": "先恢复这个项目的上下文……", "running": ""},
+        "default": {"new": "先恢复这个项目的上下文……", "running": ""},
+        "max": 1000,
+        "line": {"new": "[Dot Bridge] 用户刚在 Dot Bridge 里点了“转到”，……{words}请读交接单 {path}，……", "running": "……"},
+        "wrap": "Dot Bridge 的设置里还有一段给你的话，请照做：“{words}”"
+      },
     "backend":null, "choice_required":true,
     "skip_notice":"跳过后仍会执行本地检查，但不会进行 AI 分析或弹出分析结果。请确认是否跳过。"
   }
@@ -128,6 +135,8 @@
 ```
 
 `auto_handoff_paused` 表示“自动交给 AI”在本机所有群都暂停了，`auto_handoff_used` 表示至少有一个群开着它（开关开着，名单里也有人），见 `client_auto_handoff`。
+
+`handoff_words` 是“转到时附加的话”：`text` 是现在用的，`default` 是默认的，各按会话分成 `new`（为转交新开的）和 `running`（已经开着的，复制交接提示也用它）；`max` 是每段最多几个字。`line` 和 `wrap` 供预览：把 `wrap` 里的 `{words}` 换成那段话，再放进 `line` 里那一种会话的 `{words}`（那段话为空时 `{words}` 换成空），`{path}` 是交接单的路径。
 
 返回的 `project_instructions` 为工作目录里的交接说明（`CLAUDE.local.md`）开关，`global_instructions` 为全局 AI 说明开关，两者默认都是 true。没存过 `global_instructions` 时跟随存着的 `project_instructions`（只有一个开关的旧版存的“关”对两处都算）。`global_instructions_preview` 是打开全局说明时会写什么、写到哪：`files`（各工具的全局说明文件）、`in_git`（在 Git 仓库里又没被忽略、或那个仓库 Dot Bridge 的 Git 读不了，因此跳过的文件）、`linked`（本身是链接、因此跳过的文件）、`body`（要写的那一段，没有群也没有别的设备时为空）和 `confirm`（打开时要带回的确认值）。`project_instructions_status` 是本地化说明，说明写入位置，以及没写或没更新的文件和原因：Git 已跟踪、Git 没忽略、文件是链接、标记里的内容被改过、是另一个安装写的、更新失败（含 Dot Bridge 的 Git 读不了所在的仓库）。`project_instructions_files` 是当前含本安装的说明段、Git 排除文件里本安装加的行或本安装 Claude 会话钩子的文件绝对路径数组，去重排序，无写入时为 `[]`。这些全部经 `swall/hooks.py` 一处写、一张登记表（`data/hook_folders.json`）记、按同一套规则撤。
 
@@ -139,6 +148,7 @@
 - `project_instructions` 仅接受布尔值，默认开。打开时在各关联工作目录和「接着做」的文件夹写 `CLAUDE.local.md` 里的交接说明段（先写进该仓库自己的 Git 排除文件；Git 已跟踪它或忽略不了它时不写，状态里说明），之后关联的文件夹也写；关闭时只删这一段，用户自己的内容不动，标记里的内容被改过时留着。只改它时，还没存过的 `global_instructions` 按原来的值一并存下，不跟着变。会话钩子不归它管，是各群“工作目录…”卡片上的勾选（见 `client_link_workdir`）。
 - `global_instructions` 仅接受布尔值，默认开。从关到开时必须同时带 `global_confirm`（`client_preferences` 的 `global_instructions_preview.confirm`），即窗口已经给用户看过写什么、写到哪；内容已变时返回 `code: "preview_changed"`，什么都不写。开着时写进已装工具的全局说明文件（Claude Code 的 `CLAUDE.md`、Codex CLI 的 `AGENTS.md`、Antigravity 的 `GEMINI.md`），以后才装的工具在下次启动或内容变化时补写；没有群也没有别的设备时不写。用户没存过这个值而第一次自动写时，通知信箱里加一条 `instructions`（哪些文件、在哪里关），只此一次。关闭时只删这一段，标记里的内容被改过时留着。用户手工删掉的段落在启动、升级、换语言、换后端、设备名单变化时都不写回，关掉再打开才写。
 - `auto_handoff_paused` 仅接受布尔值：暂停或恢复本机所有群的“自动交给 AI”，各群自己的开关和名单不动。它存在 `config.json`。暂停时，已经送出、还没被会话领取的当场撤回；恢复以后，撤回的和暂停期间到的信，符合条件的照样自动送出。
+- `handoff_words` 是一个非空对象，键为 `new`、`running` 中的一个或两个，值是字符串，去掉首尾空白和换行以外的控制字符后最多 1000 字。空字符串表示什么都不加；和当前语言的默认一样时删掉保存的，以后随界面语言变。
 - `auto_handoff_offered`（只随 `drawer_data` 返回）：群菜单里有没有“自动交给 AI…”。本机有 Claude Code，或登记过它的会话时为 true；已经打开的群不看它。
 - `group_list_quiet_open` 仅接受布尔值，默认 false：侧边栏群列表末尾“较久没有动静”是否展开，随 `drawer_data` 返回。
 - `default_workdir` 未设置时为安装目录下的 `work`，显式传 null 清除建议。接受现有目录或父目录存在的新目录的绝对路径。保存不会创建目录。添加群组和群的“工作目录…”卡片在本机找工作目录时看它本身、它下一层的文件夹和它的 `owner/name` 子目录，找到的只列出来让用户选，不自动填（见 `client_add_group_check`）。读取和保存偏好成功返回 `code: "ok"`，目录不合法返回 `workdir_invalid`，其余未分类失败为 `preferences_failed`。
@@ -1587,9 +1597,10 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 - 每封信先在 `handoffs[信件键]` 追加一条记录（去处、方式、时间、工作区、交接单、结果），失败的尝试也记。信可以再转、换去处。
 - **AI 拿到信就标为已读**：结果为 `started`、`prefilled` 的待审信，在记录写好之后逐封排已读回执，和 `mark_read` 同一条路，马上推送；没推出去的撤回（`client_cancel_outbox`）后信回到待审、转交记录留着；最后一位收件人的回执照样归档；只在本机标为未读的只在本机改回已读，不推送。`queued_for_session` 等会话领取、记录改成 `claimed` 时再标。`folder`、`clipboard`、`failed`、`unclaimed` 不标，信留在待审，处理完由用户“标为已读”。一封标不了（只读群、信有了新版本、已有投递任务等）不影响其余，也不影响转交成功，信留在待审。从记录再转（`source` 为 `note`、`rebuild`）的信不再标，只有本机标为未读、又已归档的照样在本机改回已读。
 - AI 去处（`app`、`cli`）只在 `groups[].workspace` 里打开；没有工作区时结果为 `failed` 加 `no_workspace`，不会在别处打开。`file` 打开交接单所在文件夹（每个群一个子文件夹，不含别的群的交接单），`clipboard` 把交接提示放进剪贴板。
-- `running`（Claude 桌面版和 Claude Code CLI 的 `modes` 里才有，两个去处看到的是同一批会话：哪里开的 Claude Code 跑的都是工作目录里的同一份钩子）：每个群的交接单放进 `data/handoff/inbox/` 等那个群工作目录里的 Claude Code 会话：那里下一次发话时，UserPromptSubmit 钩子用改名领取（几个会话同时发话也只有一个拿到），往这一轮的上下文里打一行，说明用户刚点了“转到”、把群友的信交给它，请它读交接单（路径和编号）、说清要点和打算、改文件和回信之前先等用户点头。写明给某个会话的，投递放好后再响一下那个工作目录的铃（改名换上新的 `data/handoff/bells/<文件夹>/dot-bridge.bell`）：打开时已有 handoff-wake 钩子的会话盯着这个文件，钩子看到有写明给本会话的投递就叫醒它（空闲的一两秒内开始读，正忙的等腾出手来），并留一份回执（`data/handoff/rung/`，记进记录的 `rung_at`）；叫醒的钩子不领取，领取仍在随后那一轮的 UserPromptSubmit。打开时还没有这个钩子的会话等用户发下一句话。Claude Code 的 UserPromptSubmit 钩子在它自己发起的轮次（定时任务、别的会话发来的消息）也会运行，分不出是不是用户发的那一句，所以领取后记成 `claimed`、界面写“已被会话领取（不一定是你发的那一句）”。工作目录没有带进交接单的钩子时结果为 `failed` 加 `session_hooks_off`，选的会话已经不在时为 `session_gone`。24 小时没有会话领取、或选的会话没领取就结束了（注销了，或查实进程已经不在、已经换到别的会话），投递移到 `expired/`，记录改成 `unclaimed` 并通知一次（标题“没有会话领取交接单”），可以换个去处再转。会话领取之前，这封信转到别的去处（没失败的）、标为已读（排上回执时）、回复、忽略、在别处已读、被发信人改了、随群静音离开待审或要按新的分析版本重做分析，投递当场撤回（与领取抢同一个改名，也移到 `expired/`；记录改成 `unclaimed`，`code` 为 `withdrawn`，不通知；换会话或新开时，旧的先离开收件箱再交给新的，没开成就放回去照旧等着，自动送的那份除外，见 `client_auto_handoff`）；几封信合成一份交接单时整份撤回，其余几封当场用各自的交接单重新投给同一个文件夹（和原来指定的会话），记录仍是 `queued_for_session`，24 小时重新算；投不了时（交接单不在了等）记录 `code` 为 `withdrawn_other`，回到待审并通知一次。这个工作目录不再带进交接单时（解除关联、更换工作目录、关掉信件提醒或带进交接单的钩子、退群、卸载），那里所有还没被领取的投递当场撤回（移到 `expired/`，记录 `code` 为 `withdrawn_folder`，不通知，信回到待审；卸载时不写记录，重装后下一次结算照此记）。
+- `running`（Claude 桌面版和 Claude Code CLI 的 `modes` 里才有，两个去处看到的是同一批会话：哪里开的 Claude Code 跑的都是工作目录里的同一份钩子）：每个群的交接单放进 `data/handoff/inbox/` 等那个群工作目录里的 Claude Code 会话：那里下一次发话时，UserPromptSubmit 钩子用改名领取（几个会话同时发话也只有一个拿到），往这一轮的上下文里打一行，说明用户刚点了“转到”、把群友的信交给它，请它读交接单、说清要点和打算、改文件和回信之前先等用户点头，中间是用户在设置里写的话（`handoff_words`），后面请它在信跟手头的事不相干、像是转错了会话时先说出来；这个会话以前接过其中的信时，末尾再说一句什么时候就交给过它。写明给某个会话的，投递放好后再响一下那个工作目录的铃（改名换上新的 `data/handoff/bells/<文件夹>/dot-bridge.bell`）：打开时已有 handoff-wake 钩子的会话盯着这个文件，钩子看到有写明给本会话的投递就叫醒它（空闲的一两秒内开始读，正忙的等腾出手来），并留一份回执（`data/handoff/rung/`，记进记录的 `rung_at`）；叫醒的钩子不领取，领取仍在随后那一轮的 UserPromptSubmit。打开时还没有这个钩子的会话等用户发下一句话。Claude Code 的 UserPromptSubmit 钩子在它自己发起的轮次（定时任务、别的会话发来的消息）也会运行，分不出是不是用户发的那一句，所以领取后记成 `claimed`、界面写“已被会话领取（不一定是你发的那一句）”。工作目录没有带进交接单的钩子时结果为 `failed` 加 `session_hooks_off`，选的会话已经不在时为 `session_gone`。24 小时没有会话领取、或选的会话没领取就结束了（注销了，或查实进程已经不在、已经换到别的会话），投递移到 `expired/`，记录改成 `unclaimed` 并通知一次（标题“没有会话领取交接单”），可以换个去处再转。会话领取之前，这封信转到别的去处（没失败的）、标为已读（排上回执时）、回复、忽略、在别处已读、被发信人改了、随群静音离开待审或要按新的分析版本重做分析，投递当场撤回（与领取抢同一个改名，也移到 `expired/`；记录改成 `unclaimed`，`code` 为 `withdrawn`，不通知；换会话或新开时，旧的先离开收件箱再交给新的，没开成就放回去照旧等着，自动送的那份除外，见 `client_auto_handoff`）；几封信合成一份交接单时整份撤回，其余几封当场用各自的交接单重新投给同一个文件夹（和原来指定的会话），记录仍是 `queued_for_session`，24 小时重新算；投不了时（交接单不在了等）记录 `code` 为 `withdrawn_other`，回到待审并通知一次。这个工作目录不再带进交接单时（解除关联、更换工作目录、关掉信件提醒或带进交接单的钩子、退群、卸载），那里所有还没被领取的投递当场撤回（移到 `expired/`，记录 `code` 为 `withdrawn_folder`，不通知，信回到待审；卸载时不写记录，重装后下一次结算照此记）。
 - 同一群的多封信合成一份交接单、打开一次；单封用它自己的交接单。跨群时每个群的 AI 都在该群自己的工作区里打开；`clipboard` 每个仓库复制一次，一段提示里列出这个仓库每个群的交接单（逐个复制会让后一个顶掉前一个）。交接单写已审副本里信件（`inbox/` 和归档后的 `archive/` 两处）和 `PROTOCOL.md` 的绝对路径（用户自己的克隆写按对象 ID 读信、从固定提交读协议的 `git show` 命令，归档后照样能读），提醒 AI 不要勾回执、不要归档、回信里不要写本机路径。
-- 信到过某个去处时（记录的 `outcome` 为 `started`、`prefilled`、`claimed`、`folder`、`clipboard`、`advised` 或 `legacy`），它的交接单第一段写“这封信之前可能已经转交过（最近一次：时间，去处：名字）……”，时间按本机时区；记录里都没有去处时不写时间和去处。只写最近一次，多次转交不累积；用留着的交接单再转时换掉原来的第一段，后面的内容（含来信原文）不动；合并的交接单里写在各封自己的部分。
+- 信到过某个去处时（记录的 `outcome` 为 `started`、`prefilled`、`claimed`、`folder`、`clipboard`、`advised` 或 `legacy`），它的交接单第一段写“这封信之前可能已经转交过（最近一次：时间，去处：名字）……”，时间按本机时区；交给开着的会话时，去处写明是哪个会话（标题，没有标题时是编号开头的 8 位）；记录里都没有去处时不写时间和去处。只写最近一次，多次转交不累积；用留着的交接单再转时换掉原来的第一段，后面的内容（含来信原文）不动；合并的交接单里写在各封自己的部分。
+- 信转给指定的会话或新开的会话后，以前接过它的会话各在收件箱里得到一份带 `moved`（信的键）的投递：什么时候转给了谁、这边别再动手、用户还让做就先看那边做了没有再问清楚。它没有 `wake`，也不响铃，等那个会话下一次发话时打出来，最多等 7 天，会话关着也等（恢复后编号不变）；没有记录，也不通知。接过交接单的会话从记录的 `claimed_by` 和会话登记里的 `notes`（领取的，以及发话里写明路径的）认出来，这次转交开始以后才打开的会话不算；接过信的会话关掉时，登记挪到 `data/sessions/ended/` 留 7 天，恢复时并回来。转给下一个发话的会话、复制提示、打开文件夹时不知道谁会接，不通知。信在它还没看到之前又转给指定的或新开的会话时，这份投递撤回、换成新的，转没成时放回去；转给下一个发话的会话、复制提示、打开文件夹时留着，正好是它领到信时不再打出来。
 - 返回 HandoffResult：`target`、`mode`（实际用的方式；几个群不一样时为 null）、逐封的 `results`（`mode` 是这封实际用的方式，`session` 是交给了哪个会话 `{short, title}`，没有指明时为 null，`can_wake` 是它能不能被叫醒；`outcome` 为 `prefilled`（桌面应用只预填、要用户按发送）、`started`（新终端里的 CLI）、`folder`、`clipboard`、`queued_for_session`（等正在运行的会话领取）或 `failed`，失败时带 `code` 和 `error`；`read` 表示这次转交把它标成了已读）、`tasks`（排上的已读任务，每项的形状同 `mark_read_many`；没有时为空列表，有时另给 `queued: true`）、`blocked`、`groups`；只有一个群时另有 `workspace` 和 `note_path`。至少一封成功时 `ok` 为 true；全部失败时 `ok` 为 false，另给第一处失败的 `code`、`error`。`code` 取 `no_workspace`、`target_missing`、`open_failed`、`preview_changed`（预览之后信件、工作区或去处变了，或预览已用过，须重新预览）、`blocked`、`session_hooks_off`、`session_gone`。失败时预览仍可用，换个去处再确认即可。
 
 交接单内的 `main.py verify-handoff --id <编号>` 只接受 Dot Bridge 本机生成的 24 位小写十六进制编号。退出码 0 表示匹配，1 表示仅回执变化（之后只多勾了已读回执，不论谁的），2 表示不符（取消勾选、正文、收件人或别的行有变），3 表示无法验证（交接记录已被清理时提示“交接单已过期，请在 Dot Bridge 里重新转交”）。2、3 须回到 Dot Bridge 重新审核。整仓群可在用户确认后运行 `main.py ff-reviewed --id <编号>`，或用 `--yes` 明确确认。只快进到该交接记录指定的提交。

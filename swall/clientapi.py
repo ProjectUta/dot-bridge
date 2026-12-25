@@ -373,6 +373,8 @@ class ClientApi(SetupApi):
                     global_instructions_preview=shown,
                     project_instructions_status=hooks.status(root, self._store.data, lang),
                     project_instructions_files=hooks.files(root, self._config),
+                    # What goes into a handoff's prompt besides the fixed words: the user's own, or the default.
+                    handoff_words=self._handoff_words(settings, lang),
                     device_save_dir=prefs.value(settings, "device_save_dir"),
                     device_save_path=str(device_files.save_folder(self._store, prefs.value(settings, "device_save_dir"))),
                     # Letters that go to an AI on their own: stopped for now in every group, and whether any has it on.
@@ -380,6 +382,33 @@ class ClientApi(SetupApi):
                     auto_handoff_used=any(map(autohandoff.enabled, self._repos.values())),
                     default_workdir=self._default_workdir(settings), code="ok", backend=chosen,
                     choice_required=chosen is None, skip_notice=i18n.t("no_ai_confirm", lang))
+
+    @staticmethod
+    def _handoff_words(settings, lang):
+        """The user's words in a handoff's prompt, for the settings card: text, by kind of session (new: opened for it;
+        running: open already), and default, what each has while the user wrote nothing. line, by kind too, is the
+        prompt for one letter, where {words} is empty or wrap (with its own {words}: the text), and {path} the handoff
+        file."""
+        kinds = handoff.WORDS
+        return dict(text={kind: handoff.words(None, kind, lang, settings=settings) for kind in kinds},
+                    default={kind: handoff.default_words(kind, lang) for kind in kinds}, max=handoff.WORDS_MAX,
+                    line={kind: handoff.said(None, "{path}", lang, kind=kind, added="{words}") for kind in kinds},
+                    wrap=i18n.t("handoff_words", lang, words="{words}"))
+
+    @staticmethod
+    def _words_valid(values):
+        return (isinstance(values, dict) and bool(values) and not values.keys() - set(handoff.WORDS) and all(
+            isinstance(text, str) and len(handoff.clean_words(text)) <= handoff.WORDS_MAX for text in values.values()))
+
+    def _save_handoff_words(self, values, lang):
+        """values: {kind: text}. The default's own text saves nothing, so that it follows the display language; an empty
+        one is saved as it is: nothing is added."""
+        for kind, text in values.items():
+            key, text = handoff.WORDS[kind], handoff.clean_words(text)
+            if text == handoff.default_words(kind, lang):
+                prefs.remove(self._store.data, key)
+            else:
+                backends.update_setting(self._store.data, key, text)
 
     def _global_preview(self):
         """What turning the global AI files on writes (hooks.preview_globals, in the language it is written in) and
@@ -396,9 +425,10 @@ class ClientApi(SetupApi):
                 or type(values.get("global_instructions", True)) is not bool
                 or type(values.get("group_list_quiet_open", True)) is not bool
                 or type(values.get("auto_handoff_paused", True)) is not bool
+                or not self._words_valid(values.get("handoff_words", {"new": ""}))
                 or values.keys() - {"language", "default_workdir", "device_save_dir", "project_instructions",
                                     "global_instructions", "global_confirm", "group_list_quiet_open",
-                                    "auto_handoff_paused"}
+                                    "auto_handoff_paused", "handoff_words"}
                 or ("global_confirm" in values) != (values.get("global_instructions") is True)):
             raise ValueError(i18n.t("arg_invalid", lang))
         if values.get("global_instructions") is True and values["global_confirm"] != self._global_preview()["confirm"]:
@@ -418,6 +448,8 @@ class ClientApi(SetupApi):
         if "auto_handoff_paused" in values:   # config.json's, with the groups' own switches
             autohandoff.pause(self._group_config_path(), self._store, values.pop("auto_handoff_paused"))
             self._reload_groups()
+        if "handoff_words" in values:
+            self._save_handoff_words(values.pop("handoff_words"), lang)
         if values:
             backends.update_settings(self._store.data, values)
         if "project_instructions" in values or "global_instructions" in values:

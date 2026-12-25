@@ -1,4 +1,5 @@
 """Signed immutable envelopes and recipient-only detached read receipts."""
+from contextlib import suppress
 import time
 
 from . import analyze, backends, device_protocol as p, device_repo as remote
@@ -532,16 +533,21 @@ def _hand_off(config, store, repo, plan, item):
             state.setdefault("card_workspaces", {})[project["repo"].casefold()] = folder
         from . import hooks   # its CLAUDE.local.md, unless the user turned it off
         hooks.reconcile(locations.root_of_data(store.data), config, store.data, add=[folder])
+    now = time.time()   # before a session opens with it
     if "host" in plan:
         outcome = handoff.ask_api(config, store, item, target, handoff.api_payload(store, item, plan))
         note = outcome.get("reply")
     else:
         note = handoff.write_device_handoff(store, item, plan)
         outcome = handoff.open_handoff(dict(repo, kind="devices"), note, target, config=config, data=store.data,
-                                       workspace=workspace)
-    record = handoff.new_record(target, outcome, at=time.time(), workspace=workspace,
+                                       workspace=workspace, origin="device")
+    record = handoff.new_record(target, outcome, at=now, workspace=workspace,
                                 note=handoff.note_name(store, note) if note else None)
-    handoff.add_records(store, [(store.key("devices", item["id"]), record)])
+    key = store.key("devices", item["id"])
+    handoff.add_records(store, [(key, record)])
+    if outcome["outcome"] in handoff.OPENED:
+        with suppress(Exception):   # it is open all the same
+            handoff.tell_moved(store, {key}, target, since=now)
     result = dict(ok=outcome["outcome"] != "failed", outcome=outcome["outcome"],
                   launched=outcome["outcome"] in handoff.OPENED, queued=False, groups=[], record=record["id"])
     result.update((k, outcome[k]) for k in ("code", "error", "response") if outcome.get(k))

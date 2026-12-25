@@ -43,6 +43,7 @@
   var hotkeyInputEl = document.getElementById("hotkey-input");
   var hotkeyFeedbackEl = document.getElementById("hotkey-feedback");
   var hotkeyTrayNoteEl = document.getElementById("hotkey-tray-note");
+  var wordsCardEl = document.getElementById("words-card");
 
   var settingsCardEl = document.getElementById("settings-card");
   var settingHealthListEl = document.getElementById("setting-health-list");
@@ -1212,7 +1213,7 @@
     if (isOpen(inviteSheetEl)) return [document.getElementById("invite-footer")];
     if (isOpen(groupInfoSheetEl)) return [document.getElementById("group-info-footer")];
     if (isOpen(noticeSheetEl)) return [noticeFooterEl];
-    var card = [remarkCardEl, hotkeyCardEl, settingsCardEl, leaveGroupCardEl, muteGroupCardEl, workdirCardEl].find(isOpen);
+    var card = [remarkCardEl, hotkeyCardEl, wordsCardEl, settingsCardEl, leaveGroupCardEl, muteGroupCardEl, workdirCardEl].find(isOpen);
     // There is room for a toast between a card and the sidebar's footer, unless the window is low.
     if (card && footerEl.getBoundingClientRect().top - card.getBoundingClientRect().bottom < 60) {
       return [card.querySelector(".setting-update-actions, .remark-actions")];
@@ -1531,7 +1532,7 @@
     state.muteRequest += 1;
     state.muteLoading = false;
     state.muteTarget = null;
-    var cards = [remarkCardEl, hotkeyCardEl, settingsCardEl, leaveGroupCardEl, muteGroupCardEl, workdirCardEl,
+    var cards = [remarkCardEl, hotkeyCardEl, wordsCardEl, settingsCardEl, leaveGroupCardEl, muteGroupCardEl, workdirCardEl,
       cardBackdropEl];
     cards.forEach(function (el) {
       if (!el) return;
@@ -2065,6 +2066,7 @@
     return (
       remarkCardEl.classList.contains("is-open") ||
       hotkeyCardEl.classList.contains("is-open") ||
+      wordsCardEl.classList.contains("is-open") ||
       settingsCardEl.classList.contains("is-open") ||
       (leaveGroupCardEl && leaveGroupCardEl.classList.contains("is-open")) ||
       (muteGroupCardEl && muteGroupCardEl.classList.contains("is-open")) ||
@@ -2084,7 +2086,7 @@
       state.renamingGroup ||
       isCloseAskOpen() || isAppUpdateModalOpen() || isUpgradeModalOpen() ||
       (devicesCtrl && devicesCtrl.isModalOpen()) ||
-      [remarkCardEl, hotkeyCardEl, leaveGroupCardEl, muteGroupCardEl, workdirCardEl].some(isOpen));
+      [remarkCardEl, hotkeyCardEl, wordsCardEl, leaveGroupCardEl, muteGroupCardEl, workdirCardEl].some(isOpen));
   }
 
   function setRemindExpanded(open) {
@@ -4766,9 +4768,11 @@
       if (prefs && prefs.ok !== false) {
         // Asked for before the pause was pressed, or before that was saved: its switch stays as it is on the page.
         if (autoPauseSaving || turn !== autoPauseTurn) prefs.auto_handoff_paused = state.preferences.auto_handoff_paused;
+        var wordsBefore = wordsPrefs();
         state.preferences = prefs;
         renderProjectInstructionsSection();
         renderAutoPause();
+        syncWords(wordsBefore);
       }
       return prefs;
     }).catch(function () {
@@ -5232,6 +5236,156 @@
     renderHandoffDefault();
     if (state.contextMenuOpen && !state.batchBusy) updateContextMenuLabels();
   });
+
+  // What goes along to the AI with a letter handed off (preferences: handoff_words), a text for each kind of session.
+  // What was typed and not saved is there when the card opens again (wordsDraft: only the fields changed; the other has
+  // what is saved, which may be in another language by then), until it is saved or cancelled.
+  var WORDS_KINDS = ["new", "running"];
+  var wordsEls = {};
+  WORDS_KINDS.forEach(function (kind) {
+    wordsEls[kind] = { input: document.getElementById("words-" + kind), reset: document.getElementById("words-" + kind + "-reset") };
+  });
+  var wordsErrorEl = document.getElementById("words-error");
+  var wordsSaveEl = document.getElementById("save-words-btn");
+  var wordsShown = "new";      // the kind whose prompt the preview has: the field spoken in last
+  var wordsDraft = null;
+  var wordsSaving = false;
+
+  function wordsPrefs() { return (state.preferences && state.preferences.handoff_words) || null; }
+
+  function renderWordsRow() {
+    var words = wordsPrefs();
+    document.getElementById("open-words-btn").disabled = !words;
+    function every(as) { return WORDS_KINDS.every(function (kind) { return words.text[kind] === as(kind); }); }
+    document.getElementById("words-setting-val").textContent = !words ? ""
+      : T(every(function (kind) { return words["default"][kind]; }) ? "shell.words_value_default"
+        : every(function () { return ""; }) ? "shell.words_none" : "shell.words_value_own");
+  }
+
+  function renderWordsCard() {
+    var words = wordsPrefs();
+    if (!words) return;
+    var changed = false;
+    WORDS_KINDS.forEach(function (kind) {
+      var text = wordsEls[kind].input.value.trim();
+      changed = changed || text !== words.text[kind];
+      wordsEls[kind].reset.disabled = wordsSaving || text === words["default"][kind];
+      wordsEls[kind].input.readOnly = wordsSaving;
+    });
+    wordsSaveEl.disabled = wordsSaving || !changed;
+    document.getElementById("words-preview-label").textContent =
+      T(wordsShown === "new" ? "shell.words_preview_new" : "shell.words_preview_running");
+    var preview = document.getElementById("words-preview");
+    var own = wordsEls[wordsShown].input.value.trim();
+    if (wordsShown === "running") own = own.replace(/\n/g, " ");   // it is given to an open session on one line
+    clearChildren(preview);
+    var mark = null;
+    words.line[wordsShown].split("{words}").forEach(function (part, index) {
+      if (index && own) {
+        var around = words.wrap.split("{words}");
+        mark = document.createElement("mark");
+        mark.textContent = own;
+        preview.appendChild(document.createTextNode(around[0]));
+        preview.appendChild(mark);
+        preview.appendChild(document.createTextNode(around[1]));
+      }
+      preview.appendChild(document.createTextNode(part.replace("{path}", T("shell.words_path"))));
+    });
+    // What was written is in sight, with the end of the line before it.
+    preview.scrollTop = mark ? Math.max(0, mark.offsetTop + mark.offsetHeight - preview.clientHeight + 24) : 0;
+  }
+
+  // The preferences came anew (before: what they were): a field nobody changed has what is saved now, which is another
+  // text once the display language is another one.
+  function syncWords(before) {
+    renderWordsRow();
+    var words = wordsPrefs();
+    if (!words || !wordsCardEl.classList.contains("is-open")) return;
+    WORDS_KINDS.forEach(function (kind) {
+      var input = wordsEls[kind].input;
+      if (before && input.value.trim() === before.text[kind] && before.text[kind] !== words.text[kind]) input.value = words.text[kind];
+    });
+    renderWordsCard();
+  }
+
+  function openWordsCard(instant) {
+    var words = wordsPrefs();
+    if (!words) return;
+    closeAllCards();
+    WORDS_KINDS.forEach(function (kind) {
+      wordsEls[kind].input.maxLength = words.max;
+      wordsEls[kind].input.value = wordsDraft && kind in wordsDraft ? wordsDraft[kind] : words.text[kind];
+      wordsEls[kind].input.scrollTop = 0;
+    });
+    wordsShown = "new";
+    setBoxMessage(wordsErrorEl, "");
+    renderWordsCard();
+    showFloatingCard(wordsCardEl, Boolean(instant));
+    focusWithoutScroll(wordsEls.new.input);
+  }
+
+  function saveWords() {
+    var words = wordsPrefs();
+    if (!words || wordsSaving || wordsSaveEl.disabled) return;
+    var values = {};
+    WORDS_KINDS.forEach(function (kind) {
+      var text = wordsEls[kind].input.value.trim();
+      if (text !== words.text[kind]) values[kind] = text;
+    });
+    wordsSaving = true;
+    setBoxMessage(wordsErrorEl, "");
+    renderWordsCard();
+    Promise.resolve(window.DotBridgeData.setPreferences({ handoff_words: values })).catch(function () {
+      return null;
+    }).then(function (res) {
+      wordsSaving = false;
+      if (!res || res.ok === false) {
+        renderWordsCard();
+        setBoxMessage(wordsErrorEl, joinError(res, "shell.words_save_failed"));
+        return;
+      }
+      Object.keys(values).forEach(function (kind) { words.text[kind] = values[kind]; });
+      wordsDraft = null;
+      renderWordsRow();
+      if (wordsCardEl.classList.contains("is-open")) closeAllCards();
+      fetchProjectInstructionsPreferences();   // as the back end keeps them
+    });
+  }
+
+  DotBridgeI18n.onChange(function () {
+    renderWordsRow();
+    if (wordsCardEl.classList.contains("is-open")) renderWordsCard();
+    if (wordsPrefs()) fetchProjectInstructionsPreferences();   // read before: its texts in that language
+  });
+
+  WORDS_KINDS.forEach(function (kind) {
+    var els = wordsEls[kind];
+    function edited() {
+      wordsDraft = {};
+      WORDS_KINDS.forEach(function (each) {
+        var value = wordsEls[each].input.value;
+        if (value.trim() !== wordsPrefs().text[each]) wordsDraft[each] = value;
+      });
+      renderWordsCard();
+    }
+    els.input.addEventListener("input", edited);
+    els.input.addEventListener("focus", function () {
+      wordsShown = kind;
+      renderWordsCard();
+    });
+    els.reset.addEventListener("click", function () {
+      els.input.value = wordsPrefs()["default"][kind];
+      focusWithoutScroll(els.input);
+      edited();
+    });
+  });
+  document.getElementById("open-words-btn").addEventListener("click", function () { openWordsCard(false); });
+  document.getElementById("close-words-btn").addEventListener("click", closeAllCards);
+  document.getElementById("cancel-words-btn").addEventListener("click", function () {
+    wordsDraft = null;
+    closeAllCards();
+  });
+  wordsSaveEl.addEventListener("click", saveWords);
 
   // The switch that stops every group's "Hand to AI automatically" (preferences: auto_handoff_paused). It is there while
   // a group has that on or it is paused, as things are when the settings open: it does not go under the user's hand.
@@ -11802,6 +11956,8 @@
       setRemindExpanded(true);
     } else if (openParam === "hotkey") {
       openHotkeyModal(true);
+    } else if (openParam === "words") {
+      fetchProjectInstructionsPreferences().then(function () { openWordsCard(true); });
     } else if (openParam === "settings") {
       openSettingsModal(true);
     } else if (openParam === "remarks") {

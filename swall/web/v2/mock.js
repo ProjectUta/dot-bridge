@@ -2626,6 +2626,16 @@
     return paths.sort();
   }
 
+  var mockOwnWords = {};
+  function mockWords() {
+    var defaults = { new: previewText("preview.handoff_words_new"), running: "" };
+    function now(kind) { return mockOwnWords[kind] === undefined ? defaults[kind] : mockOwnWords[kind]; }
+    return { text: { new: now("new"), running: now("running") }, "default": defaults, max: 1000,
+      line: { new: previewText("preview.handoff_words_line", { words: "{words}", path: "{path}" }),
+        running: previewText("preview.handoff_words_line_open", { words: "{words}", path: "{path}" }) },
+      wrap: previewText("preview.handoff_words_wrap", { words: "{words}" }) };
+  }
+
   function mockGlobalPreview() {
     return { files: MOCK_GLOBAL_FILES.slice(), in_git: [], linked: [], confirm: "mock-confirm",
       body: "<!-- BEGIN Dot Bridge -->\n" + previewText("preview.global_rules_sample") + "\n<!-- END Dot Bridge -->\n" };
@@ -5685,6 +5695,7 @@
         backend: setupMock.backend,
         choice_required: Boolean(setupMock.choice_required),
         auto_handoff_paused: mockAutoPaused,
+        handoff_words: mockWords(),
         auto_handoff_used: mockState.groups.some(function (g) {
           return Boolean(g.auto_handoff && g.auto_handoff.on && g.auto_handoff.from.length);
         }),
@@ -5699,7 +5710,7 @@
       if (!values || typeof values !== "object" || !Object.keys(values).length
           || Object.keys(values).some(function (k) {
             return ["language", "default_workdir", "device_save_dir", "project_instructions",
-              "global_instructions", "global_confirm", "group_list_quiet_open", "auto_handoff_paused"].indexOf(k) === -1;
+              "global_instructions", "global_confirm", "group_list_quiet_open", "auto_handoff_paused", "handoff_words"].indexOf(k) === -1;
           })) {
         return Promise.resolve({ ok: false, error: previewText("preview.invalid_args") });
       }
@@ -5740,6 +5751,15 @@
           return Promise.resolve({ok: false, error: setupMockMsg(setupMock.language, "invalid_argument")});
         }
         mockState.group_list_quiet_open = values.group_list_quiet_open;
+      }
+      if (Object.prototype.hasOwnProperty.call(values, "handoff_words")) {
+        if (window.DotBridgeData.getQueryParam("words") === "fail") {
+          return Promise.resolve({ok: false, error: setupMockMsg(setupMock.language, "invalid_argument")});
+        }
+        Object.keys(values.handoff_words).forEach(function (kind) {
+          var own = values.handoff_words[kind];
+          mockOwnWords[kind] = own === mockWords()["default"][kind] ? undefined : own;
+        });
       }
       if (Object.prototype.hasOwnProperty.call(values, "auto_handoff_paused")) {
         if (typeof values.auto_handoff_paused !== "boolean" || autoPreset === "fail") {

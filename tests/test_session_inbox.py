@@ -439,7 +439,7 @@ class _Running(_Flow):
 
     def line(self, note, delivery):
         """What the hook says as a session takes one letter's handoff file in."""
-        return handoff.t("handoff_inbox_line", "zh", path=note) + "\n"
+        return handoff.said(self.store.data, note, "zh", kind="running") + "\n"
 
     def records(self, name=A):
         return [r for key, rows in self.store.read().get("handoffs", {}).items() if json.loads(key)[1] == name

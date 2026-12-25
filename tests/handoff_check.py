@@ -303,7 +303,7 @@ class HandoffJourney(RepositoryFixture):
                                                        "UserPromptSubmit"])
         note = self.store.handoff_dir(GROUP) / record["note"].split("/")[-1]
         self.assertEqual([line.strip() for line in self.said],
-                         [handoff.t("handoff_inbox_line", "zh", path=note)])
+                         [handoff.said(self.store.data, note, "zh", kind="running")])
         # The read letter went again with its own handoff file, from the group's folder, as one prompt.
         prompt, = self.copied
         self.assertIn(str(self.store.handoff_path(dict(repo=GROUP, filename=THIRD,
