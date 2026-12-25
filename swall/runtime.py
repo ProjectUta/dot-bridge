@@ -318,6 +318,8 @@ def detect(root, config, name):
         result.update(available=True, version=actual, private=private, **age(release))
     except (OSError, ValueError, subprocess.SubprocessError, SetupError) as error:
         result["error"] = str(error) if isinstance(error, SetupError) else f"找不到可用的 {name}"
+        if isinstance(error, subprocess.TimeoutExpired):
+            result["late"] = True   # it is there and did not answer in time: not known to be unusable
         if pin and pin["source"] == "dugite-native" and folder.exists():
             result["found"] = True
             result["error"] += "，请检查 dugite-native 签名、Gatekeeper 和隔离属性"

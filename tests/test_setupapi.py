@@ -502,10 +502,50 @@ class SetupTests(unittest.TestCase):
                     run.return_value = Mock(returncode=128 if missing == "unreadable" else 0,
                                             stdout=b"user.name\nTest\0" if missing == "identity" else valid)
                     self.assertEqual(setupapi.required_ready(root), missing is None)
+                    self.assertEqual(setupapi.unfinished(root), missing is not None)
             initialize.assert_not_called()
             cli.assert_not_called()
             api.assert_not_called()
             self.assertEqual(list((root / "data").iterdir()), [root / "data/gitconfig"])
+
+    def test_what_does_not_answer_is_not_told_of_as_unfinished_and_still_blocks_completion(self):
+        late = subprocess.TimeoutExpired("gh", 1)
+        answers = {"--version": b"%s version 2.107.0", "--help": b" ".join(f.encode() for flags in runtime.GH_FLAGS.values()
+                                                                          for f in flags),
+                   "config": b"user.name\nTest\0user.email\nuser@example.org\0"}
+        signed_in = b'{"hosts": {"github.com": [{"state": "success", "active": true, "login": "sample", "tokenSource": "keyring"}]}}'
+        failed = b'{"hosts": {"github.com": [{"state": "error", "active": true, "login": "sample", "error": "%s"}]}}'
+        with TemporaryDirectory() as tmp, patch.object(ghauth, "hosts_file", return_value=Path(tmp) / "hosts.yml"), \
+                patch.object(toolrun.Tools, "path", lambda self, name: str(Path(tmp) / name)), \
+                patch.object(toolrun.Tools, "run", autospec=True) as run:
+            root = Path(tmp).resolve()
+            (root / "data").mkdir()
+            (root / "data/gitconfig").touch()
+            (root / "config.json").write_text('{"repos": []}', "utf-8")
+            for wrong, unfinished in ((None, False), ("git --version", False), ("gh --version", False), ("gh --help", False),
+                                      ("git config", False), ("gh status", False),
+                                      ("no network", False), ("signed out", True), ("bad token", True), ("no name", True),
+                                      ("no gh", True), ("old git", True)):
+                def answer(tools, name, args, **kwargs):
+                    kind = next((k for k in ("--version", "--help", "config") if k in args), "status")
+                    if wrong == f"{name} {kind}":
+                        raise late
+                    if wrong == "no gh" and name == "gh":
+                        raise FileNotFoundError(name)
+                    out, err = answers.get(kind, signed_in), b""
+                    if kind == "--version":
+                        out = b"git version 1.0.0" if wrong == "old git" and name == "git" else out % name.encode()
+                    elif kind == "config" and wrong == "no name":
+                        out = b""
+                    elif kind == "status" and wrong in ("no network", "bad token"):
+                        out = failed % (b"dial tcp: lookup api.github.com" if wrong == "no network" else b"HTTP 401: Bad credentials")
+                    elif kind == "status" and wrong == "signed out":
+                        out, err = b"", b"You are not logged into any GitHub hosts."
+                    return Mock(returncode=int(bool(err)), stdout=out, stderr=err)
+                run.side_effect = answer
+                with self.subTest(wrong=wrong):
+                    self.assertEqual(setupapi.unfinished(root), unfinished)
+                    self.assertEqual(setupapi.required_ready(root), wrong is None)
 
     def test_status_only_required_tools_and_secure_login_block_completion(self):
         with patch.object(runtime, "detect", return_value={"available": True}), \
