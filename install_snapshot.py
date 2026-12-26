@@ -1631,7 +1631,9 @@ def _withdraw_deliveries(root):
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     try:
         from swall import session_inbox
-        count = len(session_inbox.withdraw_folder(_locations().data_dir(root)))
+        data = _locations().data_dir(root)
+        count = sum(not (session_inbox.read(session_inbox.left(data, name, "off")) or {}).get("moved")   # one only tells
+                    for name in session_inbox.withdraw_folder(data))
     except Exception:
         return   # an older or broken swall: nothing of it waits, or nothing can be done here
     if count:

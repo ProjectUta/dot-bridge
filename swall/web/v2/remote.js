@@ -252,7 +252,10 @@
         title: T("remote.leave_title", { name: group.name }),
         confirmLabel: T("remote.leave_btn"),
         danger: true,
-        build: function (body) { body.appendChild(el("div", "device-dialog-hint", T("remote.leave_note"))); },
+        build: function (body) {
+          var others = group.devices.some(function (one) { return !one.local; });
+          body.appendChild(el("div", "device-dialog-hint", T(others ? "remote.leave_note" : "remote.leave_note_last")));
+        },
         onConfirm: function (modal) {
           modal.setBusy(true, d("processing"));
           change("state", { group: group.id, state: "left" }).then(function (res) {
@@ -543,7 +546,9 @@
       return Promise.all([data().remoteStatus(), data().remoteMessages(gid)]).then(function (all) {
         if (ticket !== st.serial) return false;
         var failed = !all[1] || all[1].ok === false || !all[0] || all[0].ok === false;
-        if (!failed) st.group = all[0].groups.find(function (g) { return g.id === gid; }) || null;
+        // Not listed any more once every computer has left: its window still says which one it was.
+        if (!failed) st.group = all[0].groups.find(function (g) { return g.id === gid; })
+          || (st.group && Object.assign({}, st.group, { joined: false, devices: [], unread: 0 }));
         st.error = failed ? (all[1] && all[1].error) || d("messages_load_failed") : "";
         if (!failed) {
           st.messages = all[1].messages;
@@ -650,6 +655,7 @@
       if (msg.delivery === "pending") return ["pending", T("remote.state_sending")];
       if (msg.delivery === "failed") return ["failed", T("remote.state_send_failed")];
       if (to.state === "moved") return ["read", T("remote.state_moved", { name: placeName(msg, to.code) })];
+      if (to.silent) return ["pending", T("remote.state_silent")];
       var over = to.state && RECEIPTS[to.state] && !waits(to);
       if (over) {   // what came too late has changed nothing
         var said = T(RECEIPTS[to.state][1]);
@@ -667,6 +673,10 @@
       return ["sent", T(there && there.state === "paused" ? "remote.state_paused_there" : "remote.state_waiting")];
     }
 
+    function isHere(to) {
+      return Boolean(st.group && st.group.devices.some(function (one) { return one.local && one.id === to.device; }));
+    }
+
     function waits(to) {
       return to.state === "queued" || to.state === "closed";
     }
@@ -674,7 +684,8 @@
     // Milliseconds until a message nobody has taken yet counts as one that waits, or 0: it does. Before that it is on
     // its way, and there is nothing to decide.
     function soon(msg) {
-      return Math.max(0, new Date(msg.at).getTime() + UNHEARD - Date.now());
+      var left = new Date(msg.at).getTime() + UNHEARD - Date.now();
+      return left > 2 * UNHEARD ? 0 : Math.max(0, left);   // dated by a clock that is ahead: how long, nobody can tell
     }
 
     // What the user can still decide about a message at one place, in the order of the buttons; nothing about one that
@@ -706,12 +717,22 @@
       return el("span", "device-delivery-pill device-delivery-pill--" + state[0], state[1]);
     }
 
+    function waitText(msg, to, text) {
+      return el("span", "remote-wait-text", msg.to.length > 1 ? targetName(to) + DotBridgeI18n.listSep() + text : text);
+    }
+
+    // Opened, and not heard of: only the user can see why, at that computer.
+    function buildSilent(msg, to) {
+      var box = el("div", "remote-wait remote-silent");
+      box.appendChild(waitText(msg, to, T(isHere(to) ? "remote.silent_here" : "remote.silent_there")));
+      return box;
+    }
+
     // What the user can do with a message that waits: nothing is done with it by itself.
     function buildWait(msg, to) {
       var able = choices(msg, to);
       var box = el("div", "remote-wait");
-      var state = stateOf(msg, to);
-      box.appendChild(el("span", "remote-wait-text", msg.to.length > 1 ? targetName(to) + DotBridgeI18n.listSep() + state[1] : state[1]));
+      box.appendChild(waitText(msg, to, stateOf(msg, to)[1]));
       function button(label, run) {
         var node = el("button", "btn-soft", label);
         node.addEventListener("click", function () { run(node); });
@@ -787,6 +808,7 @@
       card.appendChild(longText(msg.id, msg.body, "device-msg-body"));
       msg.to.forEach(function (to) {
         if (choices(msg, to).length) card.appendChild(buildWait(msg, to));
+        else if (to.silent) card.appendChild(buildSilent(msg, to));
       });
       return card;
     }
@@ -1119,10 +1141,11 @@
     }
 
     function feedRows(lang) {
-      var rows = [];
-      st.messages.filter(about).forEach(function (msg) {
-        rows.push({ at: msg.at, key: msg.id, sig: JSON.stringify([lang, msg, st.group && st.group.devices, msg.to.map(targetName),
-          msg.to.map(function (to) { return choices(msg, to); })]),
+      var rows = [], at = "";
+      st.messages.filter(about).forEach(function (msg) {   // they are in order, whatever their dates say
+        if (msg.at > at) at = msg.at;
+        rows.push({ at: at, key: msg.id, sig: JSON.stringify([lang, msg, st.group && st.group.devices,
+          msg.to.map(targetName), msg.to.map(function (to) { return choices(msg, to); })]),
           build: function () { return buildMessage(msg); } });
       });
       st.sessions.forEach(function (one) {

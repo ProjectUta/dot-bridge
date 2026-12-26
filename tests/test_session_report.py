@@ -394,7 +394,7 @@ class UncheckedTests(RepositoryFixture):
             hint = i18n.t("setup_needed", lang)
             self.assertIn("main.py setup", hint)
             for ready in (False, True):
-                with self.subTest(lang=lang, ready=ready), patch.object(setupapi, "required_ready", return_value=ready):
+                with self.subTest(lang=lang, ready=ready), patch.object(setupapi, "unfinished", return_value=not ready):
                     _, session = self.report()
                     code, lines, _ = run_entry(["health"], data=self.data)
                     self.assertEqual(code, 0)

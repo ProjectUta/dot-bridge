@@ -195,8 +195,11 @@ def fake_gh(folder):
     return launcher
 
 
+BUSY = 60   # seconds: the fake gh alone took more than ten to start on a computer at its limit
+
+
 def wait_until(condition, message):
-    end = time.monotonic() + 60   # the fake gh alone took ten seconds to start on a busy computer
+    end = time.monotonic() + BUSY
     while True:
         if condition():
             return
@@ -267,8 +270,9 @@ class CancelSignInTests(unittest.TestCase):
                 bystander.stdout.readline()
                 poll = self.sign_in()
                 asked = time.monotonic()
-                self.assertEqual(self.api.client_setup_gh_cancel(), {"ok": True, "running": True})
-                self.assertLess(time.monotonic() - asked, ghauth.STOP_TIMEOUT)   # did not wait in vain
+                with patch.object(ghauth, "STOP_TIMEOUT", BUSY):
+                    self.assertEqual(self.api.client_setup_gh_cancel(), {"ok": True, "running": True})
+                self.assertLess(time.monotonic() - asked, BUSY)   # did not wait in vain
                 self.assertIsNone(poll()["code"])
                 self.assertIsNone(poll()["url"])
                 self.gone()
@@ -343,12 +347,12 @@ class CancelSignInTests(unittest.TestCase):
     def test_a_browser_that_is_slow_to_open_holds_nothing_up(self):
         opening, opened = Event(), Event()
         self.addCleanup(opened.set)
-        self.browser.side_effect = lambda url: (opening.set(), opened.wait(30))
+        self.browser.side_effect = lambda url: (opening.set(), opened.wait(5 * BUSY))
         for closing in (False, True):
             with self.subTest(closing=closing):
                 opening.clear()
                 poll = self.sign_in()
-                self.assertTrue(opening.wait(10))
+                self.assertTrue(opening.wait(BUSY))
                 asked = time.monotonic()
                 if closing:   # nobody is left to see how it ended, so the account is not looked up again
                     with patch.object(ghauth, "status") as look_up:
@@ -356,9 +360,10 @@ class CancelSignInTests(unittest.TestCase):
                         self.assertEqual(wait_for_job(poll)["phase"], "cancelled")
                         look_up.assert_not_called()
                 else:         # a new sign-in can start at once
-                    self.api.client_setup_gh_cancel()
+                    with patch.object(ghauth, "STOP_TIMEOUT", BUSY):
+                        self.api.client_setup_gh_cancel()
                     self.assertEqual(wait_for_job(poll)["phase"], "cancelled")
-                self.assertLess(time.monotonic() - asked, ghauth.STOP_TIMEOUT)
+                self.assertLess(time.monotonic() - asked, BUSY)
                 self.assertFalse(opened.is_set())
                 self.gone()
 
@@ -382,12 +387,12 @@ class CancelSignInTests(unittest.TestCase):
 
         def check(tools):
             checking.set()
-            go_on.wait(10)
+            go_on.wait(BUSY)
             return signed_out
 
         with patch.object(ghauth, "status", side_effect=check):
             job = self.api.client_setup_gh_login(True)["job"]
-            self.assertTrue(checking.wait(10))
+            self.assertTrue(checking.wait(BUSY))
             self.assertEqual(self.api.client_setup_gh_cancel(), {"ok": True, "running": True})
             go_on.set()
             result = wait_for_job(lambda: self.api.client_setup_gh_poll(job))
@@ -401,12 +406,12 @@ class CancelSignInTests(unittest.TestCase):
 
         def slow(tools, cwd):
             starting.set()
-            go_on.wait(10)
+            go_on.wait(BUSY)
             return login(tools, cwd)
 
         with patch.object(toolrun.Tools, "login", slow), patch.object(ghauth, "STOP_TIMEOUT", .05):
             job = self.api.client_setup_gh_login(True)["job"]
-            self.assertTrue(starting.wait(10))
+            self.assertTrue(starting.wait(BUSY))
             self.api.client_setup_gh_cancel()
             go_on.set()
             result = wait_for_job(lambda: self.api.client_setup_gh_poll(job))
@@ -471,7 +476,8 @@ class CancelSignInTests(unittest.TestCase):
 
 
 def wait_for_job(poll):
-    for _ in range(1000):
+    end = time.monotonic() + BUSY
+    while time.monotonic() < end:
         state = poll()
         if state.get("done"):
             return state
@@ -554,6 +560,7 @@ class SetupTests(unittest.TestCase):
                     run.return_value = Mock(returncode=128 if missing == "unreadable" else 0,
                                             stdout=b"user.name\nTest\0" if missing == "identity" else valid)
                     self.assertEqual(setupapi.required_ready(root), missing is None)
+                    self.assertEqual(setupapi.unfinished(root), missing is not None)
             initialize.assert_not_called()
             cli.assert_not_called()
             api.assert_not_called()
@@ -568,6 +575,45 @@ class SetupTests(unittest.TestCase):
             for name, url in setupapi.DESKTOP_DOWNLOADS.items():
                 self.assertTrue(api.client_setup_open_desktop(name)["ok"])
                 launch.assert_called_with(url)
+
+    def test_what_does_not_answer_is_not_told_of_as_unfinished_and_still_blocks_completion(self):
+        late = subprocess.TimeoutExpired("gh", 1)
+        answers = {"--version": b"%s version 2.107.0", "--help": b" ".join(f.encode() for flags in runtime.GH_FLAGS.values()
+                                                                          for f in flags),
+                   "config": b"user.name\nTest\0user.email\nuser@example.org\0"}
+        signed_in = b'{"hosts": {"github.com": [{"state": "success", "active": true, "login": "sample", "tokenSource": "keyring"}]}}'
+        failed = b'{"hosts": {"github.com": [{"state": "error", "active": true, "login": "sample", "error": "%s"}]}}'
+        with TemporaryDirectory() as tmp, patch.object(ghauth, "hosts_file", return_value=Path(tmp) / "hosts.yml"), \
+                patch.object(toolrun.Tools, "path", lambda self, name: str(Path(tmp) / name)), \
+                patch.object(toolrun.Tools, "run", autospec=True) as run:
+            root = Path(tmp).resolve()
+            (root / "data").mkdir()
+            (root / "data/gitconfig").touch()
+            (root / "config.json").write_text('{"repos": []}', "utf-8")
+            for wrong, unfinished in ((None, False), ("git --version", False), ("gh --version", False), ("gh --help", False),
+                                      ("git config", False), ("gh status", False),
+                                      ("no network", False), ("signed out", True), ("bad token", True), ("no name", True),
+                                      ("no gh", True), ("old git", True)):
+                def answer(tools, name, args, **kwargs):
+                    kind = next((k for k in ("--version", "--help", "config") if k in args), "status")
+                    if wrong == f"{name} {kind}":
+                        raise late
+                    if wrong == "no gh" and name == "gh":
+                        raise FileNotFoundError(name)
+                    out, err = answers.get(kind, signed_in), b""
+                    if kind == "--version":
+                        out = b"git version 1.0.0" if wrong == "old git" and name == "git" else out % name.encode()
+                    elif kind == "config" and wrong == "no name":
+                        out = b""
+                    elif kind == "status" and wrong in ("no network", "bad token"):
+                        out = failed % (b"dial tcp: lookup api.github.com" if wrong == "no network" else b"HTTP 401: Bad credentials")
+                    elif kind == "status" and wrong == "signed out":
+                        out, err = b"", b"You are not logged into any GitHub hosts."
+                    return Mock(returncode=int(bool(err)), stdout=out, stderr=err)
+                run.side_effect = answer
+                with self.subTest(wrong=wrong):
+                    self.assertEqual(setupapi.unfinished(root), unfinished)
+                    self.assertEqual(setupapi.required_ready(root), wrong is None)
 
     def test_status_only_required_tools_and_secure_login_block_completion(self):
         with patch.object(runtime, "detect", return_value={"available": True}), \

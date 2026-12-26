@@ -7,6 +7,8 @@ in one signed file of its own (live_wire), replaced as a whole whenever somethin
   [[who, at, text], …]}. said is what the user and the AI said in it since this computer joined, the last of it, and
   nothing else: no commands, no files, nothing they gave back; tokens and keys are masked, and so is where the folder is
   on this computer. A group's setting on a computer (share) leaves said out. Nothing of a group paused here goes out.
+  One whose id is the start of a message's is no session: the one opened for that message has not been heard of
+  (remote_groups.silent). A version that does not know this shows its title, which says so.
 - ask: what Claude Code asks there and waits for (session_ask), in every group of that folder: {"id", "group",
   "session", "tool", "at", "until" ("": as long as it takes), "text": the command, the plan, the file and what is to be
   written, "cut": how much of it is left out, "more": [[name, value], …] the rest of the call, "left": how much of that
@@ -533,9 +535,15 @@ def own_title(store, gid, key, given):
 
 def view(store, gid, now=None):
     """For the group's window: the sessions on every computer, and what waits for the user's answer."""
+    return _view(store, gid, now)[0]
+
+
+def _view(store, gid, now=None):
+    """(view, {(computer, the start of a message's ID)} of those whose session has not been heard of there)."""
     now = time.time() if now is None else now
     state = store.read()
     data = groups._active(state)
+    messages, silent = {id[:24] for id in groups._view(state)["messages"]}, set()
     names = {m["id"]: m["name"] for m in data["members"]}
     me = data["repo"]["me"]
     own = (session_inbox.read(_own(store.data)) or {}).get("said") or {}
@@ -545,6 +553,9 @@ def view(store, gid, now=None):
         waits = [ask for _, ask in asks_here(store, state)] if device == me else said["asks"]
         waits = [] if away else [ask for ask in waits if ask["group"] == gid]
         for one in said.get("groups", {}).get(gid, ()):
+            if one["id"] in messages:
+                silent.add((device, one["id"]))
+                continue
             rows.append(dict(one, target=device + "/" + one["id"], device=device, name=names[device], local=device == me,
                              state="away" if away else "asking" if any(a["session"] == one["id"] for a in waits)
                              else one["state"]))
@@ -553,13 +564,19 @@ def view(store, gid, now=None):
             asks.append(dict(ask, device=device, name=names[device], local=device == me, of=of(ask),
                              title=next((r["title"] for r in rows if r["id"] == ask["session"]), ""),
                              answered=sent["do"] if sent else None))
-    return dict(ok=True, sessions=rows, asks=sorted(asks, key=lambda ask: ask["at"]))
+    return dict(ok=True, sessions=rows, asks=sorted(asks, key=lambda ask: ask["at"])), silent
 
 
 def conversation(store, gid):
     """What the group's window shows: its messages, the sessions, and what waits for an answer."""
     result = groups.messages(store, gid)
-    return result | view(store, gid) if result["ok"] else result
+    if not result["ok"]:
+        return result
+    shown, silent = _view(store, gid)
+    for message in result["messages"]:
+        for to in message["to"]:
+            to["silent"] = to["state"] == "started" and (to["device"], message["id"][:24]) in silent
+    return result | shown
 
 
 def reply(store, device, ask, shown, do, text, answers):
@@ -707,8 +724,9 @@ class Live:
             folder, share, since = binding["folder"], binding.get("share", True), binding.get("since", "")
             if folder not in by_folder:
                 by_folder[folder] = [row for row in handoff.open_sessions(self.store, folder) if row["open"]]
-            there = sorted(by_folder[folder], key=lambda row: -row["last_active"])[:SESSIONS]
-            rows[gid] = []
+            rows[gid] = [dict(id=message[:24], title=i18n.t("remote_silent", i18n.current(self.store.data)),
+                              state="idle", at=_iso(at), said=[]) for message, at in groups.silent(state, gid, now)][:3]
+            there = sorted(by_folder[folder], key=lambda row: -row["last_active"])[:SESSIONS - len(rows[gid])]
             for row in there:
                 record = recorded.get(row["id"], {})
                 path = record.get("transcript")

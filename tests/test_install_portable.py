@@ -89,7 +89,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertFalse((self.root / "config.json").exists())
         self.assertEqual(self.everything(outside), before)
         # Positive control: a file whose read-only bit alone was cleared would show.
-        os.chmod(sentinel, stat.S_IWRITE)
+        os.chmod(sentinel, stat.S_IREAD | stat.S_IWRITE)
         self.assertNotEqual(self.everything(outside), before)
 
     @unittest.skipUnless(os.name == "nt", "Windows read-only attributes")

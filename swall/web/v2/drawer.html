@@ -521,6 +521,39 @@
       </div>
     </div>
 
+    <div class="remark-card words-card" id="words-card" role="dialog" aria-label="转到时附加的话" data-i18n-attr="aria-label:shell.settings_words_label">
+      <div class="remark-head">
+        <strong class="remark-title" data-i18n="shell.settings_words_label">转到时附加的话</strong>
+        <button class="icon-close" id="close-words-btn" type="button" aria-label="关闭" data-i18n-attr="aria-label:common.close">✕</button>
+      </div>
+      <div class="field-note">
+        <div class="sheet-error is-hidden-el" id="words-error" role="alert"></div>
+        <p class="remark-desc" data-i18n="shell.words_desc">把信转给 AI 时，这里写的话会一起给它。清空就不加；自动交给 AI 的信不带。</p>
+      </div>
+      <div class="words-field">
+        <div class="announce-field-head">
+          <label class="setting-label" for="words-new" data-i18n="shell.words_new_label">新开的会话</label>
+          <button class="announce-refresh-link" id="words-new-reset" type="button" data-i18n="shell.words_reset_btn">恢复默认</button>
+        </div>
+        <textarea class="remark-input words-input" id="words-new" rows="4" placeholder="不加" data-i18n-attr="placeholder:shell.words_none"></textarea>
+      </div>
+      <div class="words-field">
+        <div class="announce-field-head">
+          <label class="setting-label" for="words-running" data-i18n="shell.words_running_label">已经开着的会话</label>
+          <button class="announce-refresh-link" id="words-running-reset" type="button" data-i18n="shell.words_reset_btn">恢复默认</button>
+        </div>
+        <textarea class="remark-input words-input" id="words-running" rows="4" placeholder="不加" data-i18n-attr="placeholder:shell.words_none"></textarea>
+      </div>
+      <div class="words-field">
+        <span class="setting-label" id="words-preview-label" data-i18n-js></span>
+        <div class="preview-meta-card words-preview" id="words-preview" tabindex="0" role="region" aria-labelledby="words-preview-label"></div>
+      </div>
+      <div class="remark-actions remark-actions--split">
+        <button class="btn-soft" id="cancel-words-btn" type="button" data-i18n="common.cancel">取消</button>
+        <button class="composer-send remark-save-btn" id="save-words-btn" type="button" data-i18n="shell.words_save_btn">保存</button>
+      </div>
+    </div>
+
     <div class="remark-card" id="settings-card" role="dialog" aria-label="更多设置" data-i18n-attr="aria-label:shell.settings_title">
       <div class="remark-head">
         <button class="icon-close is-hidden-el" id="settings-back" type="button" aria-label="返回设置列表" data-i18n-attr="aria-label:shell.settings_back">‹</button>
@@ -602,6 +635,13 @@
           <label class="setting-label" for="setting-handoff" data-i18n="shell.settings_handoff_label">转交默认转到</label>
           <select class="remark-input setting-select" id="setting-handoff"></select>
         </div>
+        <button class="setting-action-row" id="open-words-btn" type="button" disabled>
+          <span class="setting-label" data-i18n="shell.settings_words_label">转到时附加的话</span>
+          <span class="setting-action-val">
+            <span id="words-setting-val" data-i18n-js></span>
+            <span class="setting-chevron" aria-hidden="true">›</span>
+          </span>
+        </button>
         <div class="setting-toggle-row is-hidden-el" id="setting-auto-pause">
           <div class="setting-toggle-copy">
             <span class="setting-label" id="setting-auto-pause-label" data-i18n="shell.settings_auto_pause_label">先停一停自动交给 AI</span>
@@ -811,11 +851,11 @@
           <span class="setting-label" data-i18n="groupadmin.workdir_hooks_label">在这个文件夹的 Claude Code 会话开头提醒信件</span>
         </span>
       </label>
-      <label class="sheet-check-row workdir-hooks-row workdir-running-row is-hidden-el" for="workdir-running" id="workdir-running-row">
+      <label class="sheet-check-row workdir-hooks-row" for="workdir-running" id="workdir-running-row">
         <input class="sheet-checkbox" id="workdir-running" type="checkbox">
         <span class="sheet-check-copy">
           <span class="setting-label" data-i18n="groupadmin.workdir_running_label">在这个文件夹的会话里带进交接单</span>
-          <span class="setting-sub is-hidden-el" id="workdir-running-desc" data-i18n="handoff.running_hooks_desc">勾上后，在该文件夹的 .claude/settings.local.json 里加五条钩子：会话开始时登记、结束时撤销登记，来了给它的交接单就叫醒它，再把交接单带进去；这个文件夹在远程群组里时，把 Claude Code 要你确认的事送到你的每台电脑上。还没开信件提醒的，提醒和你的账号一并写上。Git 会忽略这个文件；可在群的“工作目录…”里关掉。</span>
+          <span class="setting-sub is-hidden-el" id="workdir-running-desc" data-i18n="groupadmin.workdir_running_desc">勾上以后，在这里新开的 Claude Code 会话能直接收到你转去的信。会在这个文件夹的 Claude Code 设置里加五条钩子，也会打开信件提醒。</span>
         </span>
       </label>
       <div class="field-note">

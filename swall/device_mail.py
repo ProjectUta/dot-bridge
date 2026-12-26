@@ -1,4 +1,5 @@
 """Signed immutable envelopes and recipient-only detached read receipts."""
+from contextlib import suppress
 import time
 
 from . import analyze, backends, device_protocol as p, device_repo as remote
@@ -100,6 +101,16 @@ def _receipt(row, snap, name):
     p.verify(snap.roster.members[row["from"]]["public"], "receipt", row)
 
 
+def _former(snap, purpose, name, raw):
+    """A letter or a receipt between two computers that were on the list, of which one no longer is."""
+    try:
+        row = p.parse(raw)
+        named = filename(row) if purpose == "letter" else row["message"] + ".json"
+        return name == named and snap.roster.former(purpose, row, row["to"])
+    except (ValueError, KeyError, TypeError):
+        return False
+
+
 def collect(config, data, snap):
     messages = {}
     snap.remote = remote_groups.collect(config, data["repo"], snap, data.get("remote"))
@@ -113,7 +124,8 @@ def collect(config, data, snap):
                 activity = snap.roster.activity
                 activity[item["from"]] = max(activity.get(item["from"], ""), item["at"])
         except (ValueError, KeyError, TypeError):
-            snap.notice(BAD, remote.LETTERS, name)
+            if not _former(snap, "letter", name, raw):
+                snap.notice(BAD, remote.LETTERS, name)
     for name, _, raw in _batch(snap, remote.RECEIPTS, 1024):
         try:
             row = p.parse(raw)
@@ -125,7 +137,8 @@ def collect(config, data, snap):
                 activity = snap.roster.activity
                 activity[row["from"]] = max(activity.get(row["from"], ""), row["at"])
         except (ValueError, KeyError, TypeError):
-            snap.notice("已忽略无法核对的回执", remote.RECEIPTS, name)
+            if not _former(snap, "receipt", name, raw):
+                snap.notice("已忽略无法核对的回执", remote.RECEIPTS, name)
     return messages
 
 
@@ -289,7 +302,7 @@ def messages(store, peer, project="all", *, config=None):
                 return tag["repo"].casefold() == selected["repo"].casefold()
             return tag.get("name") == (selected["name"] if selected else project)
         rows = [r for r in rows if matches(r.get("project", {}))]
-    return dict(ok=True, messages=sorted(rows, key=lambda r: (r["at"], r["seq"])))
+    return dict(ok=True, messages=remote_groups.in_order(rows))
 
 
 def chain(messages, names, row):
@@ -331,7 +344,8 @@ def _queue_letter(config, store, state, members, envelope, pin, sources=None):
     p.require(data["status"] == "active" and me == envelope["from"] and me in members
               and data["public"] == members[me]["public"] and envelope["seq"] == data["seq"] + 1, STALE)
     seed = p.load_seed(store, members[me])
-    row = dict(envelope, at=p.now())
+    row = dict(envelope, at=remote_groups.after(
+        [m for m in data.get("messages", {}).values() if {m["from"], m["to"]} == {me, envelope["to"]}], me))
     if not sources:
         row = p.sign(seed, "letter", row)
     p.require(len(p.canonical(row)) <= config["max_letter_bytes"], "信件超过大小上限")
@@ -532,16 +546,21 @@ def _hand_off(config, store, repo, plan, item):
             state.setdefault("card_workspaces", {})[project["repo"].casefold()] = folder
         from . import hooks   # its CLAUDE.local.md, unless the user turned it off
         hooks.reconcile(locations.root_of_data(store.data), config, store.data, add=[folder])
+    now = time.time()   # before a session opens with it
     if "host" in plan:
         outcome = handoff.ask_api(config, store, item, target, handoff.api_payload(store, item, plan))
         note = outcome.get("reply")
     else:
         note = handoff.write_device_handoff(store, item, plan)
         outcome = handoff.open_handoff(dict(repo, kind="devices"), note, target, config=config, data=store.data,
-                                       workspace=workspace)
-    record = handoff.new_record(target, outcome, at=time.time(), workspace=workspace,
+                                       workspace=workspace, origin="device")
+    record = handoff.new_record(target, outcome, at=now, workspace=workspace,
                                 note=handoff.note_name(store, note) if note else None)
-    handoff.add_records(store, [(store.key("devices", item["id"]), record)])
+    key = store.key("devices", item["id"])
+    handoff.add_records(store, [(key, record)])
+    if outcome["outcome"] in handoff.OPENED:
+        with suppress(Exception):   # it is open all the same
+            handoff.tell_moved(store, {key}, target, since=now)
     result = dict(ok=outcome["outcome"] != "failed", outcome=outcome["outcome"],
                   launched=outcome["outcome"] in handoff.OPENED, queued=False, groups=[], record=record["id"])
     result.update((k, outcome[k]) for k in ("code", "error", "response") if outcome.get(k))

@@ -12,6 +12,7 @@ from io import StringIO
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -28,6 +29,8 @@ from tests.test_groupadmin import KEY, add_command
 from tests.test_workdir_link import WorkdirFixture, link_folder
 
 OURS = ["/.claude/settings.local.json", "/.claude/settings.local.json.bak"]
+# The first of them named by itself in what a program says: off Windows the path of the settings file ends in it too.
+OUR_LINE = re.compile(r"(?<![^\s(（])" + re.escape(OURS[0]))
 
 
 class HookFixture(WorkdirFixture):
@@ -311,7 +314,7 @@ class LifecycleTests(HookFixture):
                 else:
                     with redirect_stdout(StringIO()) as out:
                         self.assertEqual(installer.unmerge_all(self.root, False), [])
-                    self.assertNotIn(OURS[0], out.getvalue())
+                    self.assertNotRegex(out.getvalue(), OUR_LINE)
                     self.assertEqual((self.status(work), self.exclude(work)), before)
                     api.client_unlink_workdir(KEY)   # the group is still linked there (the data was kept)
                 self.assertEqual(read_json(settings), {"permissions": {"allow": ["Read"]}})
@@ -415,14 +418,14 @@ class LifecycleTests(HookFixture):
         with redirect_stdout(StringIO()) as out:
             installer.unmerge_all(self.root, False)
         self.assertIn(OURS[0], self.exclude(work).decode())
-        left = [line for line in out.getvalue().splitlines() if OURS[0] in line]
+        left = [line for line in out.getvalue().splitlines() if OUR_LINE.search(line)]
         self.assertEqual(len(left), 1)
         self.assertIn(str(work), left[0])
         self.assertIn("git status", left[0])
         settings.unlink()
         with redirect_stdout(StringIO()) as out:
             installer.unmerge_all(self.root, False)
-        self.assertNotIn(OURS[0], out.getvalue() + self.exclude(work).decode())
+        self.assertNotRegex(out.getvalue() + self.exclude(work).decode(), OUR_LINE)
 
 
 class SharedExcludeTests(HookFixture):

@@ -122,12 +122,27 @@ def _required_status(root, config, *, initialize):
 
 
 def required_ready(root, config=None):
-    """Read-only probes for reports, upgrades and the final completion check."""
+    """Read-only probes for upgrades and the final completion check."""
     if not locations.gitconfig(root).is_file():
         return False
     if config is None:
         config = toolrun.configuration(root)
     return _required_status(root, config, initialize=False)["ready"]
+
+
+def unfinished(root, config=None):
+    """Whether something the setup gives is known to be missing, for the reports: read-only probes. A program that did
+    not answer in time (a computer at its limit) and a sign-in that could not be asked about (no network) are not."""
+    if not locations.gitconfig(root).is_file():
+        return True
+    if config is None:
+        config = toolrun.configuration(root)
+    found = _required_status(root, config, initialize=False)
+    git, gh, login, author = (found[k] for k in ("git", "gh", "github", "identity"))
+    return bool(any(not found[k]["available"] and not found[k].get("late") for k in ("python", "git", "gh"))
+                or git["available"] and author["source"] == "missing" and not author.get("late")
+                or git["available"] and gh["available"] and (login["plaintext"] is not False
+                                                             or not login["logged_in"] and not login.get("offline")))
 
 
 def summary(root, config):

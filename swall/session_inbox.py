@@ -13,7 +13,9 @@ handoff-inbox on every prompt, before Claude sees it.
   data/handoff/inbox for this folder, for any session or for this one, by renaming each out of the inbox: one rename
   wins, so one session gets each delivery. For each it prints the line Dot Bridge wrote for it, which Claude Code adds
   to that prompt's context (naming the handoff file where it is now, should a portable install folder have moved
-  since: _line). It prints nothing else outside of a remote group's folder.
+  since: _line). It prints nothing else outside of a remote group's folder. The handoff files the session was given,
+  this way or in a prompt that names one (a session opened with it, or the user pasted it), are written in its record:
+  should the letter go to another session, this one is told (handoff.tell_moved: a delivery too, that wakes nobody).
 - session-end (SessionEnd): forgets the session.
 - handoff-wake (FileChanged, in the background: asyncRewake): the app rings the folder's bell (ring) once it has left a
   delivery for one session; every session open there runs this, and the one a delivery names is woken: a receipt for
@@ -68,6 +70,8 @@ FOLDER = re.compile(r"[0-9a-f]{16}")
 SESSION = re.compile(r"[0-9a-f]{24}")
 SESSION_FILE = re.compile(r"[0-9a-f]{24}\.json")
 SOURCES = ("startup", "resume", "clear", "compact", "fork")
+NOTE = re.compile(r"(?<![\w-])handoff[\\/]((?:g-[0-9a-f]{16}[\\/])?(?:batch-)?[0-9a-f]{24}\.md)(?![A-Za-z0-9_-]|\.\w)")
+NOTES_KEPT = 20   # handoff files in a session's record
 OPENED = "DOT_BRIDGE_TURN"   # in the environment of a session opened for a message to a remote group: its file's name
 # One command of plain words, in quotes or not: nothing a shell would do anything else with. PowerShell takes curly
 # quotes for quotes, and in Bash a backslash takes the quote after it along.
@@ -115,6 +119,10 @@ def bell_path(data, folder):
 
 def sessions_dir(data):
     return os.path.join(os.fspath(data), "sessions")
+
+
+def ended_dir(data):
+    return os.path.join(sessions_dir(data), "ended")
 
 
 def write(path, value):
@@ -337,21 +345,33 @@ def _row(data, session_id):
 
 
 def register(data, folder, session_id, *, source=None, title=None, started=None, pid=None, can_wake=False,
-             quiet=False, transcript=None, mode=None, opened=None):
+             quiet=False, transcript=None, mode=None, opened=None, notes=()):
     """pid: the session's process, seen running now (pid_at: a process that started later is another one). quiet: it
     is recorded already, and nobody has spoken in it now: its last activity (the record's time) stays. transcript:
     where Claude Code writes down what is said in it (remote_live). mode: its permission mode, as last said. opened:
-    the message to a remote group it was opened for (OPENED)."""
+    the message to a remote group it was opened for (OPENED). notes: handoff files it is given now (their place in the
+    handoff folder); those it was given before stay with it: the same ID is the same talk, going on."""
     path = _row(data, session_id)
+    over = os.path.join(ended_dir(data), os.path.basename(path))   # resumed (forget)
     active = os.stat(path).st_mtime_ns if quiet else None
+    had = given_notes(read(path)) or given_notes(read(over))
+    had = dict(list({**{name: time.time() for name in notes}, **had}.items())[:NOTES_KEPT])
     write(path, dict(tool=TOOL, session_id=session_id, folder=os.fspath(folder), folder_key=folder_key(folder),
                      started_at=started, source=source if source in SOURCES else None,
                      title=title if isinstance(title, str) and title.strip() else None,
                      pid=pid, pid_at=None if pid is None else time.time(), can_wake=bool(can_wake),
                      transcript=transcript if isinstance(transcript, str) else None,
-                     mode=mode if isinstance(mode, str) else None, opened=opened))
+                     mode=mode if isinstance(mode, str) else None, opened=opened, notes=had))
     if quiet:
         os.utime(path, ns=(active, active))
+    if os.path.exists(over):
+        os.unlink(over)
+
+
+def given_notes(row):
+    """The handoff files a session was given, by its record: {place in the handoff folder: when, first}."""
+    notes = (row or {}).get("notes")
+    return {name: at for name, at in notes.items() if isinstance(at, (int, float))} if isinstance(notes, dict) else {}
 
 
 def unasked(row):
@@ -361,7 +381,8 @@ def unasked(row):
     return bool(row.get("opened")) and row.get("mode") in (None, "bypassPermissions")
 
 
-def touch(data, folder, session_id, *, title=None, pid=None, spoken=True, transcript=None, mode=None, opened=None):
+def touch(data, folder, session_id, *, title=None, pid=None, spoken=True, transcript=None, mode=None, opened=None,
+          notes=()):
     """A prompt in the session: its record's time is its last activity, unless nobody spoke (_spoken): then only what
     the record lacks is written, its time left as it was. A session that started before the hook was there is recorded
     now, without a start, as one that cannot be woken."""
@@ -371,13 +392,14 @@ def touch(data, folder, session_id, *, title=None, pid=None, spoken=True, transc
     there = row is not None and row.get("folder_key") == folder_key(folder)
     transcript, mode = (value if isinstance(value, str) else None for value in (transcript, mode))
     if (not there or (title and row.get("title") != title) or (pid is not None and row.get("pid") != pid)
-            or (transcript and row.get("transcript") != transcript) or (mode and row.get("mode") != mode)):
+            or (transcript and row.get("transcript") != transcript) or (mode and row.get("mode") != mode)
+            or set(notes) - set(given_notes(row))):
         row = row or {}
         register(data, folder, session_id, source=row.get("source"), title=title or row.get("title"),
                  started=row.get("started_at") if there else None, pid=row.get("pid") if pid is None else pid,
                  can_wake=there and row.get("can_wake"), quiet=there and not spoken,
                  transcript=transcript or row.get("transcript"), mode=mode or row.get("mode"),
-                 opened=opened or row.get("opened"))
+                 opened=opened or row.get("opened"), notes=notes)
     elif spoken:
         os.utime(path)
 
@@ -435,10 +457,30 @@ def any_recorded(data):
 
 
 def forget(data, session_id):
+    """The session is over. What it was given is kept for a while (ended): resumed, it goes on under the same ID, and
+    knows of it."""
+    path = _row(data, session_id)
     try:
-        os.unlink(_row(data, session_id))
+        if given_notes(read(path)):
+            os.makedirs(ended_dir(data), exist_ok=True)
+            os.replace(path, os.path.join(ended_dir(data), os.path.basename(path)))
+            return
+    except OSError:
+        pass
+    try:
+        os.unlink(path)
     except FileNotFoundError:
         pass
+
+
+def ended(data):
+    """The sessions that are over and were given a handoff file: {session key: its record}."""
+    try:
+        names = [name for name in os.listdir(ended_dir(data)) if SESSION_FILE.fullmatch(name)]
+    except OSError:
+        return {}
+    rows = {name[:-5]: read(os.path.join(ended_dir(data), name)) for name in names}
+    return {key: row for key, row in rows.items() if row and isinstance(row.get("folder"), str)}
 
 
 def recorded(data):
@@ -510,6 +552,13 @@ def _event(raw):
 def _session_id(event):
     value = event.get("session_id")
     return value if isinstance(value, str) and 0 < len(value) <= 200 and value.isprintable() else None
+
+
+def _notes(event, given):
+    """The handoff files a prompt gives its session: those it names, and those of the deliveries that came with it."""
+    named = NOTE.findall(event["prompt"]) if isinstance(event.get("prompt"), str) else []
+    inside = [one["note_in_data"] for one in given if isinstance(one.get("note_in_data"), str)]
+    return {name.replace("\\", "/") for name in named} | {match[1] for match in map(NOTE.fullmatch, inside) if match}
 
 
 def _line(data, payload):
@@ -627,7 +676,10 @@ def run(args, data, stdin=None, stdout=None, stderr=None):
         else:
             out = sys.stdout if stdout is None else stdout
             given = claim(data, folder, session_id, own=unasked(dict(opened=opened, mode=mode)))
+            here = {payload.get("note_in_data") for payload in given if not payload.get("moved")}
             for payload in given:
+                if payload.get("moved") and payload.get("note_in_data") in here:
+                    continue   # it went elsewhere, and comes back with this very prompt
                 line = _line(data, payload)
                 if isinstance(line, str) and line.strip():
                     try:
@@ -635,11 +687,15 @@ def run(args, data, stdin=None, stdout=None, stderr=None):
                         out.flush()
                     except (OSError, ValueError):
                         pass
-            try:
-                touch(data, folder, session_id, title=event.get("session_title"), pid=_pid(), spoken=_spoken(event),
-                      transcript=written, mode=mode, opened=opened)
-            except OSError:
-                pass
+            given = [payload for payload in given if not payload.get("moved")]   # those say what is not its work now
+            for pause in (0, 0.05, 0.2):   # the app may have the record open this moment: what is given is said once
+                time.sleep(pause)
+                try:
+                    touch(data, folder, session_id, title=event.get("session_title"), pid=_pid(), spoken=_spoken(event),
+                          transcript=written, mode=mode, opened=opened, notes=_notes(event, given))
+                    break
+                except OSError:
+                    pass
             if given or os.path.isdir(os.path.join(os.fspath(data), "remote")):   # this computer is in a remote group
                 from . import session_ask, session_brief
                 session_ask.begin_turn(data, event, given, folder)

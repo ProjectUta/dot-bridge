@@ -365,6 +365,46 @@ _MESSAGES = {
         "This may have been handed off before (most recently: {at}, target: {label}). Before you start, check whether it has already been dealt with, and do not do the work twice. Ask the user if you are not sure.",
         "以前にも引き継がれている可能性があります（直近：{at}、引き継ぎ先：{label}）。始める前に、すでに処理済みでないか確認し、同じ作業を繰り返さないでください。判断に迷うときはユーザーに確認してください。",
     ),
+    "handoff_before_session": (
+        "{label} 会话“{name}”",
+        "{label} session “{name}”",
+        "{label} のセッション「{name}」",
+    ),
+    "handoff_wrong": (
+        "要是信跟你手头的事不相干、像是转错了会话，先说出来：用户在 Dot Bridge 里再点一次“转到”就能交给别的会话。",
+        " If it has nothing to do with what you are working on, and looks like it went to the wrong session, say so first: the user can hand it to another one by clicking “Hand off” in Dot Bridge again.",
+        "いま進めている作業と関係がなく、セッションを間違えて渡されたように見えるときは、先にそう伝えてください。Dot Bridge でもう一度「引き継ぐ」を押せば、別のセッションに渡せます。",
+    ),
+    "handoff_again": (
+        "这封信 {at} 就交给过你：先想想你做到哪了，做过的别重做。",
+        " You were given this letter before, at {at}: think of how far you got with it, and do not do that work twice.",
+        "この手紙は {at} にもあなたに渡しています。どこまで進めたかを先に確認し、済んだ作業を繰り返さないでください。",
+    ),
+    "handoff_again_many": (
+        "其中 {n} 封 {at} 就交给过你：先想想你做到哪了，做过的别重做。",
+        " You were given {n} of these letters before, at {at}: think of how far you got with them, and do not do that work twice.",
+        "そのうち {n} 通は {at} にもあなたに渡しています。どこまで進めたかを先に確認し、済んだ作業を繰り返さないでください。",
+    ),
+    "handoff_moved": (
+        "[Dot Bridge] {at}，用户把之前交给你的信（交接单 {path}）又转给了{where}。现在归那边做，你这边别再动手。用户要是还让你做，先看看那边是不是已经做了，把情况告诉用户、问清楚再动手。",
+        "[Dot Bridge] At {at} the user handed what you had been given (the handoff file {path}) to {where}. It is that session’s work now: leave it alone here. If the user still tells you to do it, look first whether it has been done there, tell the user how things are, and ask before you do anything.",
+        "[Dot Bridge] {at} に、ユーザーは以前あなたに渡した手紙（引き継ぎファイル {path}）を{where}に引き継ぎ直しました。今はそちらの担当なので、ここでは作業しないでください。それでもユーザーから頼まれたときは、向こうですでに済んでいないかを先に確認し、状況を伝えて、確認を取ってから始めてください。",
+    ),
+    "handoff_moved_part": (
+        "[Dot Bridge] {at}，用户把之前交给你的交接单 {path} 里的一部分信（{own}）又转给了{where}。这部分现在归那边做，你这边别再动手，其余的不变。用户要是还让你做这部分，先看看那边是不是已经做了，把情况告诉用户、问清楚再动手。",
+        "[Dot Bridge] At {at} the user handed some of the letters you had been given in the handoff file {path} (these: {own}) to {where}. They are that session’s work now: leave them alone here; the rest is as it was. If the user still tells you to do them, look first whether it has been done there, tell the user how things are, and ask before you do anything.",
+        "[Dot Bridge] {at} に、ユーザーは以前あなたに渡した引き継ぎファイル {path} の手紙の一部（{own}）を{where}に引き継ぎ直しました。その分は今はそちらの担当なので、ここでは作業しないでください。残りはそのままです。それでもユーザーから頼まれたときは、向こうですでに済んでいないかを先に確認し、状況を伝えて、確認を取ってから始めてください。",
+    ),
+    "handoff_moved_session": (
+        "另一个会话“{name}”",
+        "another session, “{name}”",
+        "別のセッション「{name}」",
+    ),
+    "handoff_moved_new": (
+        "一个新开的 {label} 会话",
+        "a new {label} session",
+        "新しく開いた {label} のセッション",
+    ),
     "handoff_before_unknown": (
         "这封信之前可能已经转交过。动手之前先看看是不是已经处理过，别重复做；拿不准就问用户。",
         "This may have been handed off before. Before you start, check whether it has already been dealt with, and do not do the work twice. Ask the user if you are not sure.",
@@ -541,23 +581,24 @@ _MESSAGES = {
         "Safety wall handoff: please read {path} and follow its instructions.",
         "安全ウォールからの引き継ぎです。{path} を読み、記載の手順に従ってください。",
     ),
-    # What a running session is told as it takes a handoff file in (one letter, several in one file, a message from
-    # another device of the user's), and as it is woken for one. An AI reads them as a hook's words, not the user's:
-    # they say what the user did, and enough for it to see why it should read the file.
+    # What an AI is told with a handoff file (one letter, several in one file, a message from another device of the
+    # user's): the prompt a new session opens with, or what a running one is given as it takes the file in; and as it is
+    # woken for one. A running one reads them as a hook's words, not the user's: they say what the user did, and enough
+    # for it to see why it should read the file. words: what the user added in the settings (handoff.said), or nothing.
     "handoff_inbox_line": (
-        "[Dot Bridge] 用户刚在 Dot Bridge 里点了“转到”，把一封群友的信交给你。请读交接单 {path}，向用户说清要点和你打算怎么做；改文件、回信之前先等用户点头。",
-        "[Dot Bridge] The user just clicked “Hand off” in Dot Bridge and is handing you a letter from a member of their group. Please read the handoff file {path}, then tell the user its main points and what you plan to do. Wait for the user to agree before you change any files or reply to the letter.",
-        "[Dot Bridge] ユーザーがたった今 Dot Bridge で「引き継ぐ」を押し、グループのメンバーからの手紙を 1 通あなたに渡しました。引き継ぎファイル {path} を読み、要点とこれからどう進めるつもりかをユーザーに説明してください。ファイルの変更や返信は、ユーザーの了承を得てからにしてください。",
+        "[Dot Bridge] 用户刚在 Dot Bridge 里点了“转到”，把一封群友的信交给你。{words}请读交接单 {path}，向用户说清要点和你打算怎么做；改文件、回信之前先等用户点头。",
+        "[Dot Bridge] The user just clicked “Hand off” in Dot Bridge and is handing you a letter from a member of their group. {words}Please read the handoff file {path}, then tell the user its main points and what you plan to do. Wait for the user to agree before you change any files or reply to the letter.",
+        "[Dot Bridge] ユーザーがたった今 Dot Bridge で「引き継ぐ」を押し、グループのメンバーからの手紙を 1 通あなたに渡しました。{words}引き継ぎファイル {path} を読み、要点とこれからどう進めるつもりかをユーザーに説明してください。ファイルの変更や返信は、ユーザーの了承を得てからにしてください。",
     ),
     "handoff_inbox_many": (
-        "[Dot Bridge] 用户刚在 Dot Bridge 里点了“转到”，把 {n} 封群友的信交给你，合在一份交接单里。请读交接单 {path}，逐封向用户说清要点和你打算怎么做；改文件、回信之前先等用户点头。",
-        "[Dot Bridge] The user just clicked “Hand off” in Dot Bridge and is handing you {n} letters from members of their group, together in one handoff file. Please read the handoff file {path}, then tell the user the main points of each letter and what you plan to do. Wait for the user to agree before you change any files or reply to a letter.",
-        "[Dot Bridge] ユーザーがたった今 Dot Bridge で「引き継ぐ」を押し、グループのメンバーからの手紙 {n} 通を 1 つの引き継ぎファイルにまとめてあなたに渡しました。引き継ぎファイル {path} を読み、手紙ごとに要点とこれからどう進めるつもりかをユーザーに説明してください。ファイルの変更や返信は、ユーザーの了承を得てからにしてください。",
+        "[Dot Bridge] 用户刚在 Dot Bridge 里点了“转到”，把 {n} 封群友的信交给你，合在一份交接单里。{words}请读交接单 {path}，逐封向用户说清要点和你打算怎么做；改文件、回信之前先等用户点头。",
+        "[Dot Bridge] The user just clicked “Hand off” in Dot Bridge and is handing you {n} letters from members of their group, together in one handoff file. {words}Please read the handoff file {path}, then tell the user the main points of each letter and what you plan to do. Wait for the user to agree before you change any files or reply to a letter.",
+        "[Dot Bridge] ユーザーがたった今 Dot Bridge で「引き継ぐ」を押し、グループのメンバーからの手紙 {n} 通を 1 つの引き継ぎファイルにまとめてあなたに渡しました。{words}引き継ぎファイル {path} を読み、手紙ごとに要点とこれからどう進めるつもりかをユーザーに説明してください。ファイルの変更や返信は、ユーザーの了承を得てからにしてください。",
     ),
     "handoff_inbox_device": (
-        "[Dot Bridge] 用户刚在 Dot Bridge 里点了“转到”，把自己另一台设备发来的一条消息交给你。请读交接单 {path}，向用户说清要点和你打算怎么做；改文件、回复之前先等用户点头。",
-        "[Dot Bridge] The user just clicked “Hand off” in Dot Bridge and is handing you a message sent from another device of their own. Please read the handoff file {path}, then tell the user its main points and what you plan to do. Wait for the user to agree before you change any files or reply.",
-        "[Dot Bridge] ユーザーがたった今 Dot Bridge で「引き継ぐ」を押し、自分の別の端末から届いたメッセージを 1 件あなたに渡しました。引き継ぎファイル {path} を読み、要点とこれからどう進めるつもりかをユーザーに説明してください。ファイルの変更や返信は、ユーザーの了承を得てからにしてください。",
+        "[Dot Bridge] 用户刚在 Dot Bridge 里点了“转到”，把自己另一台设备发来的一条消息交给你。{words}请读交接单 {path}，向用户说清要点和你打算怎么做；改文件、回复之前先等用户点头。",
+        "[Dot Bridge] The user just clicked “Hand off” in Dot Bridge and is handing you a message sent from another device of their own. {words}Please read the handoff file {path}, then tell the user its main points and what you plan to do. Wait for the user to agree before you change any files or reply.",
+        "[Dot Bridge] ユーザーがたった今 Dot Bridge で「引き継ぐ」を押し、自分の別の端末から届いたメッセージを 1 件あなたに渡しました。{words}引き継ぎファイル {path} を読み、要点とこれからどう進めるつもりかをユーザーに説明してください。ファイルの変更や返信は、ユーザーの了承を得てからにしてください。",
     ),
     # Letters that went on their own (swall.autohandoff): the user did not hand them over and has not marked them as
     # read. That is all they say of it: whether the user has seen one may have changed by the time it is taken in.
@@ -586,15 +627,42 @@ _MESSAGES = {
         "Someone on the list is not a member of this group now. Refresh and choose again.",
         "リストに、このグループの現在のメンバーではない人が含まれています。更新してから選び直してください。",
     ),
+    "handoff_words": (
+        "Dot Bridge 的设置里还有一段给你的话，请照做：“{words}”",
+        "Dot Bridge’s settings also have this for you to follow: “{words}” ",
+        "Dot Bridge の設定には、あなたへの次の指示もあります。これに従ってください：「{words}」",
+    ),
+    "handoff_words_file": (   # in a link, which holds no long text (handoff.LINK_MAX)
+        "Dot Bridge 的设置里还有一段给你的话，在 {path} 里，请先读它并照做。",
+        "Dot Bridge’s settings also have something for you to follow: read {path} first. ",
+        "Dot Bridge の設定には、あなたへの指示もあります。先に {path} を読み、それに従ってください。",
+    ),
+    # In a link too, where even that is too long: the fixed ones in short. The first for letters, the second for a message
+    # from another device of the user's.
+    "handoff_short": (
+        "[Dot Bridge] 用户点了“转到”，把群友的信交给你。{words}请读 {path}，先向用户说清要点；改文件、回信之前先等用户点头。",
+        "[Dot Bridge] The user clicked “Hand off” to give you mail from their group. {words}Read {path} and tell the user the main points. Wait for the user to agree before you change any files or reply.",
+        "[Dot Bridge] ユーザーが「引き継ぐ」で、グループの手紙をあなたに渡しました。{words}{path} を読んで要点を説明し、ファイルの変更や返信は了承を得てからにしてください。",
+    ),
+    "handoff_short_device": (
+        "[Dot Bridge] 用户点了“转到”，把自己另一台设备发来的消息交给你。{words}请读 {path}，先向用户说清要点；改文件、回复之前先等用户点头。",
+        "[Dot Bridge] The user clicked “Hand off” to give you a message from another device of their own. {words}Read {path} and tell the user the main points. Wait for the user to agree before you change any files or reply.",
+        "[Dot Bridge] ユーザーが「引き継ぐ」で、自分の別の端末からのメッセージをあなたに渡しました。{words}{path} を読んで要点を説明し、ファイルの変更や返信は了承を得てからにしてください。",
+    ),
+    "handoff_words_new": (   # what a new session is told unless the user wrote something else, or cleared it
+        "先恢复这个项目的上下文：项目说明、你的记忆、项目自己最新的交接文档，有就先读，然后再读这份交接单。",
+        "First pick up where this project is: read its instructions, your memory and the project’s own latest handover notes, if there are any, and only then this handoff file.",
+        "まずこのプロジェクトの状況を把握してください。プロジェクトの説明、あなたのメモリ、プロジェクト自身の最新の引き継ぎ資料があれば先に読み、そのあとでこの引き継ぎファイルを読んでください。",
+    ),
     "handoff_wake_line": (
         "[Dot Bridge] 用户刚在 Dot Bridge 里点了“转到”，有新的交接单。",
         "[Dot Bridge] The user just clicked “Hand off” in Dot Bridge: there is a new handoff file.",
         "[Dot Bridge] ユーザーがたった今 Dot Bridge で「引き継ぐ」を押しました。新しい引き継ぎファイルがあります。",
     ),
     "handoff_prompt_many": (
-        "安全墙交接：请依次读下面 {n} 份交接单，每份按其中说明处理：\n{paths}",
-        "Safety wall handoff: please read these {n} handoff files one at a time and follow the instructions in each:\n{paths}",
-        "安全ウォールからの引き継ぎです。次の {n} 件の引き継ぎファイルを順に読み、それぞれに記載の手順に従ってください：\n{paths}",
+        "[Dot Bridge] 用户刚在 Dot Bridge 里点了“转到”，把几个群的信交给你，共 {n} 份交接单。{words}请依次读下面每一份，逐封向用户说清要点和你打算怎么做；改文件、回信之前先等用户点头。\n{paths}",
+        "[Dot Bridge] The user just clicked “Hand off” in Dot Bridge and is handing you letters from several of their groups, in {n} handoff files. {words}Please read them one at a time, then tell the user the main points of each letter and what you plan to do. Wait for the user to agree before you change any files or reply to a letter.\n{paths}",
+        "[Dot Bridge] ユーザーがたった今 Dot Bridge で「引き継ぐ」を押し、複数のグループの手紙を {n} 件の引き継ぎファイルであなたに渡しました。{words}次のファイルを順に読み、手紙ごとに要点とこれからどう進めるつもりかをユーザーに説明してください。ファイルの変更や返信は、ユーザーの了承を得てからにしてください。\n{paths}",
     ),
     "handoff_meta": (
         "# 安全墙交接单\n\n仓库：{repo}\n已审副本里的信件：{letter}\n协议说明：{protocol}\n发件人（自报身份）：{sender}\n固定版本：{pin}\n原信指纹：{oid}\n分支：{branch}\n\n信件原文附在本单末尾，以本单为准。",
@@ -937,7 +1005,11 @@ _DIAGNOSTICS = {
     "设备名单已被『{name}』重置，本机已不在名单内。如果不是你本人操作，请立即检查 GitHub 账号安全": (
         "“{name}” reset the device list. This device is no longer on the list. If you did not do this, check your GitHub account security now.",
         "「{name}」が端末リストをリセットし、この端末はリストから外れました。心当たりがない場合は、すぐに GitHub アカウントの安全を確認してください。"),
-    "所有旧设备都会失效": ("All previous devices will lose access.", "既存の端末はすべて無効になります。"),
+    "所有旧设备都会失效。以前的消息和远程群组不再显示，它们在仓库里的文件不会删除": (
+        "All previous devices will lose access. Earlier messages and remote groups are no longer shown; "
+        "their files in the repository are not deleted.",
+        "既存の端末はすべて無効になります。"
+        "以前のメッセージとリモートグループは表示されなくなりますが、リポジトリ内のファイルは削除されません。"),
     "配对码不对，请照那台电脑上显示的再输一次": ("Wrong pairing code. Enter it again as shown on that computer.", "ペアリングコードが違います。相手の PC の表示どおりに入力し直してください。"),
     "那台电脑的 Dot Bridge 版本太旧，请先更新，再在那边重新连接": (
         "Dot Bridge on that computer is too old. Update it there, then connect again.",

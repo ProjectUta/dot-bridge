@@ -1,6 +1,7 @@
 """Remote groups between two computers of one user, over a real Git repository; only GitHub and the AI are replaced."""
 import contextlib
 import io
+import itertools
 import json
 import os
 import shutil
@@ -487,7 +488,7 @@ class RemoteGroupTests(RemoteGroupsFixture):
         self.assertEqual(str(folder), str(self.folders["notebook"]))
         self.assertEqual(argv[:3], ["claude", "--permission-mode", "acceptEdits"])
         note, = self.b._store.handoff_dir(self.b._store.read()["devices"]["repo"]["key"]).glob("*.md")
-        self.assertIn(str(note), argv[3])
+        self.assertIn(str(note), argv[-1])
         text = note.read_text("utf-8")
         message, = self.rows(self.b)
         for part in ("Water the plants", "Garden", "Desk", "remote-answer", message["id"],
@@ -820,6 +821,196 @@ class RemoteGroupTests(RemoteGroupsFixture):
 
     # ---- Once in a folder, and not in another
 
+    def heard(self):
+        run, = self.b._store.read()["remote"]["runs"].values()
+        return run.get("heard")
+
+    def test_a_session_that_was_opened_is_heard_of_once_and_for_all(self):
+        def silent(later):
+            return [message for message, _ in groups.silent(self.b._store.read(), self.gid, time.time() + later)]
+
+        self.hooked()
+        self.say("Water the plants")
+        self.assertTrue(self.begin())
+        message = self.rows(self.b)[0]["id"]
+        self.assertEqual((self.heard(), silent(groups.SILENT - 5), silent(groups.SILENT + 5)), (False, [], [message]))
+        self.assertEqual(groups.silent(self.b._store.read(), "0" * 32, time.time() + groups.SILENT + 5), [])
+        self.session("Another")                               # not the one that was opened
+        self.begin(groups.SILENT + 5)
+        self.assertIs(self.heard(), False)
+        key = self.session("New", opened=self.launched[0][1][groups.session_ask.OPENED])
+        self.assertTrue(self.begin(groups.SILENT + 5))
+        self.assertEqual((self.heard(), silent(groups.SILENT + 10)), (True, []))
+        self.assertEqual(self.rows(self.b)[0]["to"][0]["state"], "started")
+        session_inbox.forget(self.b._store.data, "New")       # it has ended, its work done or not
+        self.assertTrue(key)
+        self.begin(groups.SILENT + 60)
+        self.assertEqual((self.heard(), silent(groups.SILENT + 60)), (True, []))
+
+    def test_an_answer_or_a_day_is_the_end_of_waiting_to_hear_of_a_session(self):
+        for name in ("answer", "day"):
+            with self.subTest(name):
+                self.setUp()
+                self.hooked()
+                self.say("Water the plants")
+                self.begin()
+                self.assertIs(self.heard(), False)
+                if name == "answer":
+                    self.ai(self.b, "New", self.rows(self.b)[0]["id"], "Watered")
+                self.assertTrue(self.begin(groups.SILENT if name == "answer" else groups.SILENT_FOR + 5))
+                self.assertIs(self.heard(), True)
+
+    def test_only_a_session_that_would_say_so_is_waited_to_be_heard_of(self):
+        self.hooked()
+        self.say("Water the plants")
+        with patch.object(handoff, "available_targets", return_value=["codex-cli"]):
+            self.assertTrue(self.begin())
+        self.assertIsNone(self.heard())                       # Codex has no hooks of ours
+        self.assertEqual(groups.silent(self.b._store.read(), self.gid, time.time() + groups.SILENT + 5), [])
+
+    def test_a_folder_without_our_hooks_is_not_waited_on(self):
+        self.hooked()
+        self.say("Water the plants")
+        with patch.object(hooks, "takes_handoffs", return_value=False):
+            self.assertTrue(self.begin())
+        self.assertIsNone(self.heard())
+
+    def test_what_waits_for_an_open_session_is_not_silent(self):
+        self.hooked()
+        self.session("There")
+        self.say("Water the plants")
+        self.begin()
+        for later in (groups.SILENT + 5, groups.BUSY + 5):    # it is at something else, for as long as that takes
+            self.begin(later)
+            self.assertEqual(groups.silent(self.b._store.read(), self.gid, time.time() + later), [])
+
+    # ---- Which came first
+
+    @contextlib.contextmanager
+    def clock(self):
+        """Time stands still; .ahead: by how many seconds the clock of the computer that acts now is ahead."""
+        self.ahead, start = 0, int(time.time())
+        with patch.object(groups.p, "now", side_effect=lambda: groups._iso(start + self.ahead)):
+            yield
+
+    def writes(self, api, body, to=None, ahead=0):
+        """It reaches the other computer. Returns the message."""
+        self.ahead = ahead
+        self.act(api, "send", group=self.gid, to=[self.peer] if to is None else to, body=body)
+        self.ahead = 0
+        for one in (api, self.b if api is self.a else self.a):
+            self.sync(one)
+        return next(m for m in self.rows(api) if m["body"] == body)
+
+    def bodies(self):
+        """The messages as each computer shows them, which is the same."""
+        one, two = ([m["body"] for m in self.rows(api)] for api in (self.a, self.b))
+        self.assertEqual(one, two)
+        return one
+
+    def test_what_is_written_after_another_was_seen_comes_after_it(self):
+        """All in one second, whichever of the two has the lower ID; the last word is from the one that wrote less."""
+        for order in ("aabab", "bbaba"):
+            with self.subTest(order):
+                self.setUp()
+                with self.clock():
+                    for number, name in enumerate(order, 1):
+                        self.writes(getattr(self, name), str(number))
+                    self.assertEqual(self.bodies(), list("12345"))
+                    self.assertEqual([self.group(api)["last_preview"] for api in (self.a, self.b)], ["5", "5"])
+                    self.assertEqual([item["body"] for item, *_ in groups.due(self.b._store.read())], list("12345"))
+
+    def test_a_clock_that_is_ahead_is_followed_a_little_way(self):
+        with self.clock():
+            first = self.writes(self.a, "First", [], ahead=groups.AHEAD - 5)
+            again = self.writes(self.a, "Again", [])                  # its clock has been set right
+            self.assertEqual(again["at"], first["at"])
+            second = self.writes(self.b, "Second", [])
+            self.assertEqual(self.bodies(), ["First", "Again", "Second"])
+            self.assertEqual(p.timestamp(second["at"]), p.timestamp(first["at"]) + 1)
+            # It leaves by its own clock, before what it has written by the other's: that stays what it wrote.
+            self.act(self.b, "state", group=self.gid, state="left")
+            self.sync(self.b)
+            self.sync(self.a)
+            self.assertEqual([d["name"] for d in self.group(self.a)["devices"]], ["Desk"])
+            self.assertEqual([m["body"] for m in self.rows(self.a)], ["First", "Again", "Second"])
+            self.assertFalse(self.a.client_devices_status()["notices"])
+
+    def test_a_clock_that_is_wrong_takes_nobody_with_it(self):
+        with self.clock():
+            wrong = self.writes(self.a, "From next year", ahead=365 * 86400)
+            honest = self.writes(self.b, "By the right clock", [])
+            self.assertEqual(p.timestamp(honest["at"]), p.timestamp(wrong["at"]) - 365 * 86400)
+            self.assertEqual(self.bodies(), ["By the right clock", "From next year"])
+            # An answer to it comes after it, and so does what that computer writes once its clock is right.
+            self.ai(self.b, "New", wrong["id"], "The answer")
+            self.sync(self.b)
+            self.sync(self.a)
+            self.writes(self.a, "Set right", [], ahead=10)
+            self.assertEqual(self.bodies(), ["By the right clock", "From next year", "The answer", "Set right"])
+
+    def test_the_date_of_a_message(self):
+        noon = p.timestamp("2026-01-02T12:00:00Z")
+        for seen, expected in (([], 0), ([("b", -9)], 0), ([("b", -1)], 0), ([("b", 0)], 1), ([("b", 5), ("c", 3)], 6),
+                               ([("a", 0)], 0), ([("a", 7), ("b", 2)], 7), ([("a", 2), ("b", 7)], 8),
+                               ([("b", groups.AHEAD)], groups.AHEAD + 1), ([("b", groups.AHEAD + 1)], 0),
+                               ([("b", groups.AHEAD + 1), ("c", 4)], 5), ([("a", groups.AHEAD + 1)], 0)):
+            with self.subTest(seen), patch.object(groups.p, "now", return_value=groups._iso(noon)):
+                rows = [{"from": by, "at": groups._iso(noon + ahead)} for by, ahead in seen]
+                self.assertEqual(p.timestamp(groups.after(rows, "a")) - noon, expected)
+
+    def test_the_order_is_the_same_whichever_came_first(self):
+        """What older versions wrote, which date by their clocks alone."""
+        def item(id, by, seq, second, **more):
+            return dict(id=id, **{"from": by * 32}, seq=seq, at=f"2026-01-02T12:00:{second:02}Z", **more)
+
+        for low, high in ("ab", "ba"):
+            for expected in (
+                    [item("asked", high, 5, 7), item("answer", low, 1, 7, answers="asked"), item("on", low, 2, 7)],
+                    # In the same second, as every version before showed them.
+                    [item("first", high, 1, 7), item("second", low, 2, 7), item("third", high, 3, 7)],
+                    # A clock that is behind, one that was set back, a message that is not there, what cannot be.
+                    [item("asked", high, 1, 9), item("answer", low, 5, 3, answers="asked")],
+                    [item("one", low, 3, 9), item("two", low, 4, 1), item("other", high, 9, 9, answers="two")],
+                    [item("early", high, 8, 1), item("lost", low, 2, 5, answers="not here"), item("late", high, 9, 6)],
+                    [item("x", low, 1, 1, answers="y"), item("y", low, 2, 1)]):
+                for given in itertools.permutations(expected):
+                    self.assertEqual([m["id"] for m in groups.in_order(given)], [m["id"] for m in expected])
+        self.assertEqual(groups.in_order([]), [])
+
+    def test_a_group_every_computer_has_left_is_no_longer_shown(self):
+        def shown(api):
+            return [(g["joined"], g["unread"], [d["name"] for d in g["devices"]])
+                    for g in api.client_remote_status()["groups"]]
+
+        def waiting(api):
+            return groups.news(api._store.read())
+
+        self.say("Water the plants")
+        self.run_due(self.b)
+        self.ai(self.b, "There", self.rows(self.b)[0]["id"], "Watered")
+        self.sync(self.b)
+        self.sync(self.a)
+        self.assertEqual((shown(self.a), len(waiting(self.a))), ([(True, 1, ["Desk", "Notebook"])], 1))
+        # It left with that unread: it cannot open the group, so nothing there waits for it.
+        self.act(self.a, "state", group=self.gid, state="left")
+        self.assertEqual((shown(self.a), waiting(self.a)), ([(False, 0, ["Notebook"])], []))
+        # One that is merely paused, or was not seen for long, has not left.
+        self.sync(self.a)
+        self.sync(self.b)
+        self.act(self.b, "state", group=self.gid, state="paused")
+        self.sync(self.b)
+        self.sync(self.a)
+        self.assertEqual(shown(self.a), [(False, 0, ["Notebook"])])
+        self.act(self.b, "state", group=self.gid, state="left")
+        self.assertEqual(shown(self.b), [])
+        self.assertEqual(shown(self.a), [(False, 0, ["Notebook"])])   # it has not heard of that yet
+        self.sync(self.b)
+        self.sync(self.a)
+        self.assertEqual(shown(self.a), [])
+        # Its messages are where they were, for a window that is still open.
+        self.assertEqual([m["body"] for m in self.rows(self.a)], ["Water the plants", "Watered"])
+
     def test_messages_that_come_together_open_one_terminal(self):
         self.hooked()
         for body in ("One", "Two", "Three"):
@@ -1054,7 +1245,7 @@ class RemoteGroupTests(RemoteGroupsFixture):
                             ("Bash", dict(command="/tmp/x " + bash)), ("Bash", dict(command="X=1 " + bash)),
                             ("Bash", dict(command=bash + " > /tmp/x")), ("Bash", dict(command=bash + "\recho more")),
                             ("PowerShell", dict(command=command + " | iex")),
-                            ("PowerShell", dict(command=command.replace("& ", "& & "))),
+                            ("PowerShell", dict(command="& & " + command.removeprefix("& "))),
                             ("Bash", {}), ("Bash", dict(command=["rm"]))):
             with self.subTest(tool=tool, **given):
                 self.assertFalse(allowed(tool, **given))

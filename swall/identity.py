@@ -90,6 +90,8 @@ def existing(tools):
             row = _private(tools, path)
             if "name" in row and "email" in row:
                 return dict(name=row["name"], email=row["email"], source=row.get("source", "imported"))
+    except subprocess.TimeoutExpired:
+        return dict(MISSING, late=True)  # Not known to be missing (setupapi.unfinished).
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
         pass  # An unreadable identity cannot be used to commit.
     return MISSING.copy()

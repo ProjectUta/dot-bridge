@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -30,6 +31,8 @@ SIGN_IN = running.sign_in
 
 class RunningCase(unittest.TestCase):
     def setUp(self):
+        # Off Windows a run that ends leaves SIGTERM ignored (health.finish), and what later tests start would inherit it.
+        self.addCleanup(signal.signal, signal.SIGTERM, signal.getsignal(signal.SIGTERM))
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.data = Path(temp.name) / "data"

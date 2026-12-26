@@ -65,6 +65,10 @@ SCHEMA = {
     "default_workdir": Key((str, type(None)), None),
     "device_save_dir": Key(str, None),         # None: device_files.receive_folder
     "device_handoff_folder": Key(str, None),   # where AI sessions for device messages work (handoff.workspace_view)
+    # What the user has added to a handoff's prompt, for a session opened for it and for one that was open already; ""
+    # adds nothing. Never saved: the default in the display language (handoff.words).
+    "handoff_words_new": Key(str, None),
+    "handoff_words_running": Key(str, None),
     # The AI instructions this installation writes (swall.hooks): both on unless the user turned them off. One version
     # had a single switch for both, project_instructions: where that was turned off, the global one is off too, until
     # it has a value of its own (_write_locked gives it one as soon as the other is changed here).

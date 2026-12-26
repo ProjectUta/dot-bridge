@@ -382,7 +382,7 @@ def _setup_hint(data, config=None):
     # A broken installation must never suppress the independent health verdict.
     try:
         from swall import i18n, locations, setupapi
-        if not setupapi.required_ready(locations.root_of_data(data), config):
+        if setupapi.unfinished(locations.root_of_data(data), config):
             return i18n.t("setup_needed", i18n.current(data))
     except REPORT_ERRORS:
         pass

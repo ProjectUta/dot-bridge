@@ -142,12 +142,15 @@ class SchemaTests(unittest.TestCase):
         keys = written_keys(code_sources())
         self.assertGreater(len(keys), 15)   # the pattern still finds the writers
         self.assertEqual({key: files for key, files in keys.items() if key not in SCHEMA}, {})
-        # client_set_preferences writes the keys it accepts (auto_handoff_paused goes to config.json: autohandoff.pause).
+        # client_set_preferences writes the keys it accepts (auto_handoff_paused goes to config.json: autohandoff.pause;
+        # handoff_words to a key for each kind of session).
         from swall import clientapi
         import inspect
         accepted = set(re.findall(r'"([a-z_]+)"', re.search(r"values\.keys\(\) - \{([^}]*)\}",
                                                            inspect.getsource(clientapi.ClientApi)).group(1)))
-        self.assertEqual(accepted - set(SCHEMA), {"global_confirm", "auto_handoff_paused"})
+        self.assertEqual(accepted - set(SCHEMA), {"global_confirm", "auto_handoff_paused", "handoff_words"})
+        from swall import handoff
+        self.assertLessEqual(set(handoff.WORDS.values()), set(SCHEMA))
 
     def test_positive_control_a_key_written_outside_the_schema_is_found(self):
         source = ('backends.update_setting(self._store.data, "secret_mode", True)\n'

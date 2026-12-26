@@ -20,6 +20,7 @@ goes on exchanging device messages (inside .bridge/ it would stop, device_repo.s
 The folder of a group is only ever kept on this computer (state["remote"]["bindings"]).
 """
 import contextlib
+import heapq
 import json
 import os
 import re
@@ -62,9 +63,17 @@ ORDERS = ("withdraw", "move", "open", "continue")
 BEGUN = "那边已经开始做了，没有改"
 AI_LIMIT = 30   # pieces of work AI sessions give each other before the user speaks again
 AI_STOP = "AI 之间互相派的活已满 30 件，先停在这里，等用户说话"
+PURPOSES = {None: "remote-group", "members": "remote-member", "letters": "remote-letter",
+            "receipts": "remote-receipt", "orders": "remote-order"}   # what each kind of file is signed as
 FILE = re.compile(r"([0-9a-f]{32})/(?:group\.json|(members|letters|receipts|orders)/([0-9a-f-]+)\.json)")
 SMALL = 8192
 STARTING = 120   # seconds a start may take before it counts as one that was interrupted
+# Seconds until a session that was opened and has not been heard of counts as silent (one took 27 on a computer at its
+# limit), and for how long it does.
+SILENT, SILENT_FOR = 180, 86400
+# How far ahead of this computer's clock another's may be, in seconds, for what is written here still to be dated after
+# what came from there (after). An hour, by a clock set by hand to the wrong season, still is.
+AHEAD = 7200
 # A message left for an open session, in seconds: taken back from one that did not hear the bell, unless it is for that
 # very session; the sender is told that it waits. One that is at work is waited for as long as it takes.
 UNHEARD, BUSY = 60, 15
@@ -206,7 +215,8 @@ def collect(config, repo, snap, before=None):
     """What the repository says of the remote groups at this commit: {"groups", "messages"}; only what a device of the
     list signed. Anything else there is left out and noticed, one file at a time. before: what it said when this
     computer last looked. A group a device since removed had made is as it was then (stray, until one of the list signs
-    it anew: _adopt), as that device can still sign and may still write there."""
+    it anew: _adopt), as that device can still sign and may still write there. One this computer has never seen, as
+    after a reset, is left out without a word, but for what nobody of the list has signed in it."""
     result = dict(groups={}, messages={})
     if snap.status != "active":
         return result
@@ -235,7 +245,7 @@ def collect(config, repo, snap, before=None):
             blobs.update(snap.git.blobs(batch, max_letter_bytes=max(SMALL, config["max_letter_bytes"])))
             batch, size = [], 0
     keys = {id: member["public"] for id, member in snap.roster.members.items()}
-    known, unknown = (before or {}).get("groups", {}), set()
+    known, unknown, former = (before or {}).get("groups", {}), set(), set()
     # A group's own file first, then who is in it, then the messages, then what became of them.
     order = {None: 0, "members": 1, "letters": 2, "receipts": 3, "orders": 4}
     for (directory, leaf), (match, entry) in sorted(names.items(), key=lambda row: (order[row[1][0][2]], row[0])):
@@ -249,9 +259,20 @@ def collect(config, repo, snap, before=None):
                     result["groups"][gid] = dict(id=gid, name=row["name"], at=row["at"], by=row["from"], members={}, ai=0)
                 except (ValueError, KeyError, TypeError):
                     unknown.add(gid)
-                    if gid not in known:
+                    if gid in known:
+                        result["groups"][gid] = dict(known[gid], members={}, ai=0, stray=True)
+                    elif _former(snap.roster, kind, p.parse(raw), gid):
+                        former.add(gid)
+                    else:
                         raise
-                    result["groups"][gid] = dict(known[gid], members={}, ai=0, stray=True)
+                continue
+            if gid in former:
+                row = p.parse(raw)
+                if row["from"] in keys:
+                    p.require(row["group"] == gid)
+                    p.verify(keys[row["from"]], PURPOSES[kind], row)
+                else:
+                    p.require(_former(snap.roster, kind, row, gid))
                 continue
             if gid not in result["groups"] and gid in unknown:
                 continue   # noticed once
@@ -259,16 +280,17 @@ def collect(config, repo, snap, before=None):
             group = result["groups"][gid]
             if kind == "members":
                 p.require(row.get("from") == name and row.get("state") in MEMBER_STATES)
-                if name in snap.roster.known and name not in keys:
-                    continue   # removed from the list: it is in no group any more, and nothing is wrong
-                _signed(keys, "remote-member", row, {"group", "from", "at", "state", "joined", "sig"}, gid)
+                _signed(snap.roster.known, "remote-member", row, {"group", "from", "at", "state", "joined", "sig"}, gid)
                 p.timestamp(row["joined"])
+                if name not in keys:
+                    continue   # removed from the list: it is in no group any more, and nothing is wrong
                 group["members"][name] = dict(state=row["state"], at=row["at"], joined=row["joined"])
                 continue
             # A device since removed says nothing any more, but for what became of a message at it, and which orders
             # of its were followed (_course).
             p.require(row.get("from") in snap.roster.known)
             if row["from"] not in keys and (kind == "letters" or row.get("do") == "continue"):
+                p.verify(snap.roster.known[row["from"]], PURPOSES[kind], row)
                 continue
             if kind == "letters":
                 p.require(name == f'{row["from"]}-{row["seq"]}')
@@ -313,6 +335,10 @@ def collect(config, repo, snap, before=None):
         except (ValueError, KeyError, TypeError):
             snap.notice(BAD, directory, leaf)
     return result
+
+
+def _former(roster, kind, row, gid):
+    return row["group"] == gid and roster.former(PURPOSES[kind], row)
 
 
 def _made(keys, row, gid):
@@ -376,9 +402,9 @@ def _seed(store, data):
     return p.load_seed(store, member)
 
 
-def _queue(state, data, seed, purpose, name, row):
-    """One signed file into the outbox, to go out with the next sync (device_mail.deliver)."""
-    envelope = p.sign(seed, purpose, dict(row, **{"from": data["repo"]["me"], "at": p.now()}))
+def _queue(state, data, seed, purpose, name, row, at=None):
+    """One signed file into the outbox, to go out with the next sync (device_mail.deliver). at: its date, now."""
+    envelope = p.sign(seed, purpose, dict(row, **{"from": data["repo"]["me"], "at": at or p.now()}))
     task = outbox._task(data["repo"], "device", name, data["pin"], envelope=envelope)
     # A device's own state of a group is one file it writes again: only the last one counts.
     for key, other in list(state["outbox"].items()):
@@ -434,8 +460,10 @@ def _join(state, store, seed, gid, folder, permissions, share, session=""):
 
 def _member(state, seed, gid, said, joined):
     data = state["devices"]
-    _queue(state, data, seed, "remote-member", path(gid, "members", data["repo"]["me"]),
-           dict(group=gid, state=said, joined=joined))
+    me = data["repo"]["me"]
+    # Not before what it has written there itself, or that would count as written after it left (collect).
+    at = max([p.now(), *(m["at"] for m in _view(state)["messages"].values() if (m["group"], m["from"]) == (gid, me))])
+    _queue(state, data, seed, "remote-member", path(gid, "members", me), dict(group=gid, state=said, joined=joined), at)
 
 
 def _iso(at):
@@ -699,6 +727,44 @@ def _view(state):
     return result
 
 
+def in_order(messages):
+    """Messages, the first one first, the same on every computer that has them: by their dates (after); but what a
+    computer wrote itself goes as it numbered it, and an answer after what it answers, whatever their dates say. An
+    older version dates by its clock alone, and a clock may be set back."""
+    rows = {}
+    for m in messages:
+        rows.setdefault(m["id"], m)
+    key = {id: (m["at"], m["seq"], m["from"], id) for id, m in rows.items()}
+    last, before, after = {}, {}, {}
+    for id, m in sorted(rows.items(), key=lambda row: row[1]["seq"]):
+        before[id] = {last.get(m["from"]), m.get("answers")} & rows.keys()
+        last[m["from"]] = id
+        for first in before[id]:
+            after.setdefault(first, []).append(id)
+    result, ready = [], [key[id] for id in rows if not before[id]]
+    heapq.heapify(ready)
+    while ready:
+        id = heapq.heappop(ready)[-1]
+        result.append(rows.pop(id))
+        for later in after.get(id, ()):
+            before[later].discard(id)
+            if not before[later]:
+                heapq.heappush(ready, key[later])
+    return result + sorted(rows.values(), key=lambda m: key[m["id"]])   # nothing, unless one answers what came later
+
+
+def after(messages, me):
+    """The date of a message written here now, after these: a second after the last that others wrote, as far as this
+    computer knows, so that it comes after them everywhere, though they wrote in the same second or their clocks are
+    ahead. A clock that is ahead by more than AHEAD is wrong, and not followed: until that time comes, what is from
+    there stays below what is written here, but for the answers to it (in_order)."""
+    now = p.now()
+    far = _iso(p.timestamp(now) + AHEAD)
+    seen = [m for m in messages if m["at"] <= far]
+    mine, others = (max((m["at"] for m in seen if (m["from"] == me) is here), default="") for here in (True, False))
+    return max(now, mine, others and _iso(p.timestamp(others) + 1))
+
+
 def _given(messages, gid):
     """How many pieces of work AI sessions have given each other in the group, ever."""
     return sum(len(m["to"]) for m in messages.values() if m["group"] == gid and "by" in m and "answers" not in m)
@@ -726,10 +792,11 @@ def _news(view, item, me, read):
 
 def news(state):
     """The IDs of what the user has not seen yet, and of what waits for their answer, seen or not, for the tray
-    (state.device_waiting; seen, it does not blink: state.quiet_keys)."""
+    (state.device_waiting; seen, it does not blink: state.quiet_keys). Nothing of a group this computer has left: it
+    cannot be opened here."""
     me, read, view = state["devices"]["repo"]["me"], state.get("remote", {}).get("read", []), _seen(state)
-    return [key for item in view["messages"].values() for key in _news(view, item, me, read)] + list(
-        state.get("remote", {}).get("asks", {}))
+    return [key for item in view["messages"].values() if _binding(state, item["group"])
+            for key in _news(view, item, me, read)] + list(state.get("remote", {}).get("asks", {}))
 
 
 def mark_read(store, gid):
@@ -748,7 +815,7 @@ def mark_read(store, gid):
 
 
 def status(store):
-    """Every group for the sidebar, the ones this computer is in first."""
+    """Every group for the sidebar, the ones this computer is in first. One that every computer has left is no more."""
     state = store.read()
     data = state.get("devices", {})
     local = state.get("remote", {})
@@ -760,17 +827,19 @@ def status(store):
     rows = []
     for gid, group in view["groups"].items():
         binding = _binding(state, gid)
-        mine = [m for m in view["messages"].values() if m["group"] == gid]
-        last = max(mine, key=lambda m: (m["at"], m["seq"]), default=None)
+        inside = [id for id, member in group["members"].items() if id in names and member["state"] != "left"]
+        if binding is None and not inside:
+            continue
+        mine = in_order(m for m in view["messages"].values() if m["group"] == gid)
+        last = mine[-1] if mine else None
         rows.append(dict(
             id=gid, name=group["name"], joined=binding is not None, folder=binding and binding["folder"],
             permissions=binding["permissions"] if binding else "", paused=bool(binding and binding.get("paused")),
             share=binding is None or binding.get("share", True), session=binding.get("session", "") if binding else "",
             ai_stopped=_stopped(view, gid),
-            devices=sorted((dict(id=id, name=names[id], local=id == me, state=member["state"])
-                            for id, member in group["members"].items() if id in names and member["state"] != "left"),
-                           key=lambda d: d["name"].casefold()),
-            unread=sum(bool(_news(view, m, me, local.get("read", []))) for m in mine),
+            devices=sorted((dict(id=id, name=names[id], local=id == me, state=group["members"][id]["state"])
+                            for id in inside), key=lambda d: d["name"].casefold()),
+            unread=sum(bool(_news(view, m, me, local.get("read", []))) for m in mine) if binding else 0,
             asks=sum(gid in of for of in local.get("asks", {}).values()),
             asks_new=any(gid in of and key not in local.get("read", []) for key, of in local.get("asks", {}).items()),
             last_at=last and last["at"], last_preview=" ".join(last["body"].split())[:100] if last else ""))
@@ -798,8 +867,8 @@ def messages(store, gid):
                  mine=m["from"] == data["repo"]["me"], delivery=m.get("delivery", "published"),
                  from_name=names[m["from"]], to=[there(m, target, row) for target, row in _course(view, m).items()
                                                  if not (row["gone"] and row["went"])])
-            for m in view["messages"].values() if m["group"] == gid and m["from"] in names]
-    return dict(ok=True, messages=sorted(rows, key=lambda m: (m["at"], m["seq"])))
+            for m in in_order(m for m in view["messages"].values() if m["group"] == gid) if m["from"] in names]
+    return dict(ok=True, messages=rows)
 
 
 def send(config, store, gid, to, body, *, answers=None, by=None):
@@ -827,9 +896,11 @@ def send(config, store, gid, to, body, *, answers=None, by=None):
             if answers is None and to:
                 p.require(me + "/" + by["id"] not in to, "不能给自己派活")
                 p.require(not _stopped(view, gid), AI_STOP)
-        example = dict(row, **{"from": me, "at": p.now()}, sig="0" * 128)
+        at = after([m for m in view["messages"].values() if m["group"] == gid], me)
+        example = dict(row, **{"from": me, "at": at}, sig="0" * 128)
         p.require(len(p.canonical(example)) <= config["max_letter_bytes"], "信件超过大小上限")
-        job = _queue(state, data, _seed(store, data), "remote-letter", path(gid, "letters", f'{me}-{row["seq"]}'), row)
+        name = path(gid, "letters", f'{me}-{row["seq"]}')
+        job = _queue(state, data, _seed(store, data), "remote-letter", name, row, at)
         data["seq"] = row["seq"]
     return dict(ok=True, queued=True, job=job)
 
@@ -1015,7 +1086,7 @@ def _follows(said, before):
 # ---- What was sent to this computer
 
 def due(state):
-    """[(message, target, whether a new session is to take it)] to begin now, oldest first: at this computer, in a group
+    """[(message, target, whether a new session is to take it)] to begin now, in_order: at this computer, in a group
     it is in, not begun before. By what the repository has, not by what still waits to go there."""
     data = state.get("devices", {})
     local = state.get("remote", {})
@@ -1030,7 +1101,8 @@ def due(state):
         course = _course(view, item)
         rows += [(item, target, course[target]["open"]) for target in mine if target in course
                  and _wish(course[target]) is None and _meant(state, item, course[target]["joined"])]
-    return sorted(rows, key=lambda row: (row[0]["at"], row[0]["from"], row[0]["seq"], row[1]))
+    place = {item["id"]: number for number, item in enumerate(in_order(view["messages"].values()))} if rows else {}
+    return sorted(rows, key=lambda row: (place[row[0]["id"]], row[1]))
 
 
 def _said(run):
@@ -1088,6 +1160,8 @@ def _followed(store, state, now):
     runs, view = state.get("remote", {}).get("runs", {}), _view(state)
     messages, me = view["messages"], state["devices"]["repo"]["me"]
     for key, run in runs.items():
+        if run.get("heard") is False and _heard(store, run, messages, now):
+            moved[key] = run["state"], dict(heard=True)
         if run["state"] not in ("starting", "handed", "again", "closed", "failed") or device_of(run["target"]) != me:
             continue
         age, change, item = now - run["at"], None, messages.get(run["message"])
@@ -1126,6 +1200,25 @@ def _followed(store, state, now):
             if target in mine and change:
                 moved[_run_key(item["id"], target)] = None, dict(_run(item, target), **change)
     return moved
+
+
+def _heard(store, run, messages, now):
+    """Whether the session that was opened for this has been heard of, or need not be waited for any more. For good: its
+    record goes when it ends."""
+    item = messages.get(run["message"])
+    return (item is None or now - run["at"] > SILENT_FOR
+            or any(m.get("answers") == run["message"] for m in messages.values())
+            or any(row.get("opened") == _file(run["message"]) for row in session_inbox.recorded(store.data).values()))
+
+
+def silent(state, gid, now):
+    """[(message, when)] of this group whose session was opened here, and that has not been heard of since. It may wait
+    at a question of the AI's own that comes before the task, or have been closed. Only of an AI whose sessions say
+    that they are there (_open)."""
+    seen = _seen(state)["messages"]
+    return [(run["message"], run["at"]) for run in state.get("remote", {}).get("runs", {}).values()
+            if run["state"] == "started" and run.get("heard") is False and SILENT < now - run["at"] <= SILENT_FOR
+            and seen.get(run["message"], {}).get("group") == gid]
 
 
 def _is_open(store, state, item, target):
@@ -1319,6 +1412,6 @@ def _open(config, store, item, binding):
                                   env=NO_TIME_LIMIT | {session_ask.OPENED: path.name})
     if result["outcome"] != "started":
         return dict(state="failed", code="open_failed")
-    # Its hooks will say that it is there (_coming).
-    return dict(state="started", **({"opening": session_inbox.folder_key(folder)} if target == "claude-cli"
-                                    and hooks.takes_handoffs(_root(store), folder) else {}))
+    # Its hooks will say that it is there (_coming, _heard).
+    return dict(state="started", **({"opening": session_inbox.folder_key(folder), "heard": False}
+                                    if target == "claude-cli" and hooks.takes_handoffs(_root(store), folder) else {}))

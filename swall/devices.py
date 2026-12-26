@@ -10,7 +10,7 @@ import time
 from . import device_cloud, device_mail, device_protocol as p, device_repo as remote, groupadmin, i18n, outbox, send
 from .groups import delivery_guard, groups_of_repo
 from .state import FileLock
-from . import device_files, hooks, locations
+from . import device_files, hooks, locations, remote_groups
 
 STALE = "设备预览已过期或内容已变化，请重新预览"
 START = ("enable", "join", "reset")
@@ -58,26 +58,26 @@ def sidebar(state, data):
     me = repo.get("me")
     rows = {m["id"]: dict(m, local=m["id"] == me, last_preview="", last_at=None, unread=0)
             for m in data.get("members", [])}
-    latest = {}
-    def include(item, files):
+    written, latest = {}, {}
+    def include(id, item, files):
         peer = item["to"] if item["from"] == me else item["from"]
         if peer not in rows:
             return
-        row = rows[peer]
         if item["to"] == me != peer and not item.get("read"):
-            row["unread"] += 1
-        stamp = (item["at"], item["seq"])
-        if stamp > latest.get(peer, ("", 0)):
-            latest[peer] = stamp
-            title = item.get("card", {}).get("repo") or item.get("body") or (files[0]["name"] if files else "")
-            row.update(last_at=item["at"], last_preview=" ".join(title.split())[:100])
-    for item in data.get("messages", {}).values():
+            rows[peer]["unread"] += 1
+        written.setdefault(peer, []).append(dict(item, id=id, files=files))
+    for id, item in data.get("messages", {}).items():
         if {"from", "to", "at", "seq"} <= item.keys():
-            include(item, item.get("files"))
+            include(id, item, item.get("files"))
     for task in state["outbox"].values():
         if (task["kind"] == "device" and task["group"] == repo.get("key")
                 and task["identity"] == outbox._identity(repo) and not {"message", "group"} & task["envelope"].keys()):
-            include(task["envelope"], task.get("sources"))
+            include(task["id"], task["envelope"], task.get("sources"))
+    for peer, items in written.items():
+        item = remote_groups.in_order(items)[-1]
+        latest[peer], files = (item["at"], item["seq"]), item["files"]
+        title = item.get("card", {}).get("repo") or item.get("body") or (files[0]["name"] if files else "")
+        rows[peer].update(last_at=item["at"], last_preview=" ".join(title.split())[:100])
     ordered = sorted(rows.values(), key=lambda r: r["name"].casefold())
     return sorted(ordered, key=lambda r: latest.get(r["id"], ("", 0)), reverse=True)
 
@@ -283,7 +283,7 @@ def _plan(action, values, repo, snap):
             p.name_check(name, roster.members.values())
         else:
             p.name_check(name)
-            plan["warning"] = "所有旧设备都会失效"
+            plan["warning"] = "所有旧设备都会失效。以前的消息和远程群组不再显示，它们在仓库里的文件不会删除"
         return dict(plan, name=name, devices=list(roster.members.values()))
     p.require(snap.status == "active", snap.warning or "本机尚未加入")
     target = values.get("id")

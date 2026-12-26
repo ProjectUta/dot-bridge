@@ -1,5 +1,9 @@
 DotBridgeI18n.add("preview", {
   "zh": {
+    "handoff_words_new": "先恢复这个项目的上下文：项目说明、你的记忆、项目自己最新的交接文档，有就先读，然后再读这份交接单。",
+    "handoff_words_line": "[Dot Bridge] 用户刚在 Dot Bridge 里点了“转到”，把一封群友的信交给你。{words}请读交接单 {path}，向用户说清要点和你打算怎么做；改文件、回信之前先等用户点头。",
+    "handoff_words_line_open": "[Dot Bridge] 用户刚在 Dot Bridge 里点了“转到”，把一封群友的信交给你。{words}请读交接单 {path}，向用户说清要点和你打算怎么做；改文件、回信之前先等用户点头。要是信跟你手头的事不相干、像是转错了会话，先说出来：用户在 Dot Bridge 里再点一次“转到”就能交给别的会话。",
+    "handoff_words_wrap": "Dot Bridge 的设置里还有一段给你的话，请照做：“{words}”",
     "setup_git_missing": "找不到可用的 git（需要 2.32 及以上）",
     "setup_gh_missing": "找不到可用的 gh",
     "gh_auth_timeout": "等待 GitHub 授权超时。请重新登录，在浏览器中输入新验证码并完成授权。",
@@ -54,7 +58,7 @@ DotBridgeI18n.add("preview", {
     "device_action_invalid": "无效的设备操作",
     "preview_again": "请重新预览",
     "device_repo_visibility": "仅本人及仓库协作者可见",
-    "device_reset_all_warning": "所有旧设备都会失效",
+    "device_reset_all_warning": "所有旧设备都会失效。以前的消息和远程群组不再显示，它们在仓库里的文件不会删除",
     "device_api_reply": "先核对导出功能的表头，再补回归测试。",
     "device_code_wrong": "配对码不对，请照那台电脑上显示的再输一次",
     "device_id_invalid": "无效的设备标识",
@@ -137,6 +141,10 @@ DotBridgeI18n.add("preview", {
     "subgroup_own_clone": "小群只能使用 Dot Bridge 管理的专用克隆目录，不能复用工作树"
   },
   "en": {
+    "handoff_words_new": "First pick up where this project is: read its instructions, your memory and the project’s own latest handover notes, if there are any, and only then this handoff file.",
+    "handoff_words_line": "[Dot Bridge] The user just clicked “Hand off” in Dot Bridge and is handing you a letter from a member of their group. {words}Please read the handoff file {path}, then tell the user its main points and what you plan to do. Wait for the user to agree before you change any files or reply to the letter.",
+    "handoff_words_line_open": "[Dot Bridge] The user just clicked “Hand off” in Dot Bridge and is handing you a letter from a member of their group. {words}Please read the handoff file {path}, then tell the user its main points and what you plan to do. Wait for the user to agree before you change any files or reply to the letter. If it has nothing to do with what you are working on, and looks like it went to the wrong session, say so first: the user can hand it to another one by clicking “Hand off” in Dot Bridge again.",
+    "handoff_words_wrap": "Dot Bridge’s settings also have this for you to follow: “{words}” ",
     "setup_git_missing": "No usable git found (2.32 or later required).",
     "setup_gh_missing": "No usable gh found.",
     "gh_auth_timeout": "GitHub authorization timed out. Sign in again and enter the new code in your browser to finish.",
@@ -191,7 +199,7 @@ DotBridgeI18n.add("preview", {
     "device_action_invalid": "Invalid device action.",
     "preview_again": "Preview again.",
     "device_repo_visibility": "Visible to you and repository collaborators.",
-    "device_reset_all_warning": "All previous devices will lose access.",
+    "device_reset_all_warning": "All previous devices will lose access. Earlier messages and remote groups are no longer shown; their files in the repository are not deleted.",
     "device_api_reply": "Check the export's headers first, then add the regression tests.",
     "device_code_wrong": "Wrong pairing code. Enter it again as shown on that computer.",
     "device_id_invalid": "Invalid device ID.",
@@ -274,6 +282,10 @@ DotBridgeI18n.add("preview", {
     "subgroup_own_clone": "Subgroups must use Dot Bridge's own managed clone folder and cannot reuse a working tree"
   },
   "ja": {
+    "handoff_words_new": "まずこのプロジェクトの状況を把握してください。プロジェクトの説明、あなたのメモリ、プロジェクト自身の最新の引き継ぎ資料があれば先に読み、そのあとでこの引き継ぎファイルを読んでください。",
+    "handoff_words_line": "[Dot Bridge] ユーザーがたった今 Dot Bridge で「引き継ぐ」を押し、グループのメンバーからの手紙を 1 通あなたに渡しました。{words}引き継ぎファイル {path} を読み、要点とこれからどう進めるつもりかをユーザーに説明してください。ファイルの変更や返信は、ユーザーの了承を得てからにしてください。",
+    "handoff_words_line_open": "[Dot Bridge] ユーザーがたった今 Dot Bridge で「引き継ぐ」を押し、グループのメンバーからの手紙を 1 通あなたに渡しました。{words}引き継ぎファイル {path} を読み、要点とこれからどう進めるつもりかをユーザーに説明してください。ファイルの変更や返信は、ユーザーの了承を得てからにしてください。いま進めている作業と関係がなく、セッションを間違えて渡されたように見えるときは、先にそう伝えてください。Dot Bridge でもう一度「引き継ぐ」を押せば、別のセッションに渡せます。",
+    "handoff_words_wrap": "Dot Bridge の設定には、あなたへの次の指示もあります。これに従ってください：「{words}」",
     "setup_git_missing": "git が見つかりません（2.32 以降が必要です）。",
     "setup_gh_missing": "gh が見つかりません。",
     "gh_auth_timeout": "GitHub の認証がタイムアウトしました。再度ログインし、ブラウザで新しいコードを入力して認証を完了してください。",
@@ -328,7 +340,7 @@ DotBridgeI18n.add("preview", {
     "device_action_invalid": "無効な端末操作です。",
     "preview_again": "再プレビューしてください。",
     "device_repo_visibility": "自分とリポジトリの共同作業者に表示されます。",
-    "device_reset_all_warning": "既存の端末はすべて無効になります。",
+    "device_reset_all_warning": "既存の端末はすべて無効になります。以前のメッセージとリモートグループは表示されなくなりますが、リポジトリ内のファイルは削除されません。",
     "device_api_reply": "まずエクスポートの見出しを確認し、それから回帰テストを追加してください。",
     "device_code_wrong": "ペアリングコードが違います。相手の PC の表示どおりに入力し直してください。",
     "device_id_invalid": "無効な端末 ID です。",
