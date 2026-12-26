@@ -868,10 +868,14 @@ def link_workdir(config_path, store, key, workdir, *, session_hooks=None, runnin
         if previous and not same:   # changing or unlinking takes back first
             kept = not hooks.take_back(root, previous, entry.get("me"), undo, config=config, leaving=entry)
         written = running = False
+        linking = False
         if folder:
+            # Link sends the current reminder value. Changing either tick alone leaves removed instructions out.
+            reminder = hooks.active(root, folder) if same else None
+            linking = not same or (running_hooks is None and session_hooks in (None, reminder))
             want = True if running_hooks else session_hooks
             if want is None:
-                want = hooks.active(root, folder) if same else hooks.wanted_in(root, config, store.data, folder)
+                want = reminder if same else hooks.wanted_in(root, config, store.data, folder)
             if session_hooks is False and same:   # turned off: the folder's tick, for every group that works there
                 hooks.take_back(root, folder, entry.get("me"), undo)
             elif running_hooks is False and same:
@@ -887,8 +891,7 @@ def link_workdir(config_path, store, key, workdir, *, session_hooks=None, runnin
             write_json(config_path, config)
         undo.pop_all()
         if not legacy_hooks:
-            # CLAUDE.local.md: a new folder gets it unless the user has turned it off; the old one loses it.
-            hooks.reconcile(root, config, store.data, add=[folder] if folder and not same else ())
+            hooks.reconcile(root, config, store.data, add=[folder] if linking else ())
         status = i18n.t("project_linked" if folder else "workdir_unlinked", i18n.current(store.data))
         result = dict(ok=True, status=status, key=key, workdir=entry.get("workdir"),
                       project_folder=project_folder(entry), session_hooks=written, running_hooks=running)

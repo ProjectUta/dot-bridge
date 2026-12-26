@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from main import entry
-from swall import groups, i18n, outbox, scan, send, webui
+from swall import bridgeroot, groups, i18n, outbox, scan, send, webui
 from tests.test_outbox import A, ARCHIVE, GROUP, INBOX, OTHER, OutboxFixture
 
 
@@ -32,6 +32,23 @@ class SendCliTests(OutboxFixture):
 
     def preview(self, *args, **kwargs):
         return self.cli("--group", GROUP, "--body-stdin", *args, **kwargs)
+
+    def test_unchecked_names_at_the_reviewed_tip_block_preview_and_confirm(self):
+        from tests.test_bridgeroot import commit_files
+
+        tip = commit_files(self.remote, {".Bridge/PROTOCOL.md": b"other"}, self.folder)
+        self.reader.fetch("main")
+        with self.store.edit() as state:
+            state["repos"][GROUP].update(last_sha=tip, checked_sha=tip, approved_sha=tip,
+                                         scan_inputs=bridgeroot.name_check(False))
+        preview = self.preview("--type", "闲聊")
+        with self.store.edit() as state:
+            state["repos"][GROUP]["scan_inputs"].pop("name_check_version")
+        with self.subTest(step="confirm"), groups.delivery_guard(self.repo, self.store):
+            self.cli("--confirm", preview["preview_hash"], code=1)
+            self.assertFalse(self.store.read()["outbox"])
+        with self.subTest(step="preview"):
+            self.assertIn("审核", self.preview("--type", "闲聊", code=1)["error"])
 
     def test_only_checked_status_can_supply_preview_text(self):
         from swall import statuscheck
@@ -270,7 +287,8 @@ class SendCliTests(OutboxFixture):
         reviewed = commit_files(self.remote, {letter: b"first"}, self.folder)
         self.reader.fetch("main")
         with self.store.edit() as state:
-            state["repos"][GROUP].update(checked_sha=reviewed, approved_sha=reviewed)
+            state["repos"][GROUP].update(last_sha=reviewed, checked_sha=reviewed, approved_sha=reviewed,
+                                         scan_inputs=bridgeroot.name_check(False))
         self.preview("--type", "闲聊")
         self.remote.run("update-ref", "refs/heads/main", base)
         commit_files(self.remote, {letter: b"second"}, self.folder)

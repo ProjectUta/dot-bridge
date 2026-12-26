@@ -225,6 +225,9 @@ def warnings_since(git, previous, pinned, config, repo, gh_runner, *, include_pe
             for sha, path, modes, carried, _, new_oid in touches_in_range:
                 if sha and path in (own_commits.get(sha) or ()):
                     continue
+                if path in alarms:
+                    flagged.append((sha, path, carried))
+                    continue
                 if bridgeroot.in_other_group(own.root, path):
                     # Another group's folder: out of a checkout that leaves it out, else only a group's own files.
                     if not (bridge and subgroups_hidden or subgroup_path_allowed(sha, path, modes, new_oid)):

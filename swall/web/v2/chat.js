@@ -2248,14 +2248,13 @@
     part(acts, "actions").className = "msg-actions";
     // The actions seen since the letter was opened. One that is done with (read, handed off, the reply field is
     // open) goes grey in its place until the letter is closed: the others and the text below do not move.
-    // fresh: the first drawing since the letter was opened. What is offered then stays, greyed when done; nothing
-    // new joins the row while it is open (it would move what is below): unread here or unignored, the letter waits
-    // again, and its other actions are there once it is opened again. So too the record's lines below.
+    // fresh: the first drawing since the letter was opened. Cancelling a pending receipt brings back Mark as read.
+    // Other new actions wait until the letter is opened again so they do not move the text below.
     var fresh = !state.actionsOffered;
     var offered = state.actionsOffered = state.actionsOffered || {};
     var now = {};
     function offer(name, btn, label) {
-      if (!fresh && !offered[name]) return;
+      if (!fresh && !offered[name] && !(name === "read" && offered.readPending)) return;
       now[name] = btn;
       offered[name] = label;
     }
@@ -2275,6 +2274,7 @@
       });
       offer("read", readBtn, "chat.mark_read_btn");
     }
+    offered.readPending = msg.read_pending;
 
     var handoffs = Array.isArray(msg.handoffs) ? msg.handoffs : [];
     var lastHandoff = handoffs.length ? handoffs[handoffs.length - 1] : null;

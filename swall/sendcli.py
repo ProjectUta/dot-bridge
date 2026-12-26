@@ -141,10 +141,14 @@ def _build(config, repo, store, saved, gh_runner):
         if repo.get("github") and not bridgeupgrade._has_push(config, repo, gh_runner, store):
             raise ValueError("没有推送权限")
     tip, root = git.pin(repo["branch"]), bridgeroot.bridge_root(repo)
+    key = group_key(repo)
     if tip != pin:
         if not _others_only(git, root, pin, tip):
             raise ValueError("请先在审核窗口审过再发信")
         pin = tip   # only other groups' folders changed since the review: draft on the remote's latest commit
+    elif bridgeroot.new_alarms(git, state["repos"][key], pin, root, repo.get("scope") == "bridge",
+                               bridgeroot.subgroups_hidden(store, key, repo)):
+        raise ValueError("请先在审核窗口审过再发信")
     contracts = git.contracts(pin, root).decode("utf-8")
     roster = parser.roster_table(contracts)
     members = parser.membership(store.read(), group_key(repo), contracts)

@@ -1914,6 +1914,7 @@ const asked = [];
 const page = card({
   client_retry_outbox: id => { asked.push(["retry", id]); chat.messages[1].next_attempt = 0; return {ok: true, queued: true, groups: ["o/g"]}; },
   client_cancel_outbox: ids => { asked.push(["cancel", ids]);
+    chat.messages[1] = letter("2.md", {pending: true, unread: true, seen: true, queue_key: "q2"});
     return {ok: true, results: [{id: ids[0], outcome: "cancelled", group: "o/g", filename: "2.md", kind: "read"}], groups: ["o/g"]}; }});
 run(async () => {
   await page.ready;
@@ -1935,6 +1936,7 @@ run(async () => {
   page.fire(status().querySelectorAll(".msg-record-link")[1], "click");
   await page.settle();
   assert.deepEqual(asked, [["retry", "t1"], ["cancel", ["t1"]]]);
+  assert.ok(second.querySelectorAll(".msg-actions button").some(b => text(b) === "Mark as read" && !b.disabled));
   assert.equal(toast(), "");
 });
 """)
