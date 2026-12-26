@@ -538,7 +538,8 @@ before = set(sys.modules)
 import main
 blocked = {"swall.scan", "swall.analyze", "swall.webui", "webview",
            "swall.tray.win", "swall.tray.mac", "AppKit", "objc"}
-with patch("swall.tray.core._platform") as platform:
+# On a Mac the display language is asked of the system through objc, where none is saved yet: that is no part of this.
+with patch("swall.i18n._mac_preferred_languages", return_value=["en"]), patch("swall.tray.core._platform") as platform:
     assert main.entry(["tray"], data=Path(sys.argv[2])) == 0
     platform.assert_called_once()
 loaded = set(sys.modules) - before
