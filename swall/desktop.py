@@ -387,6 +387,24 @@ def queue_ui_request(data, owner, action, focus=None, *, started_ms=None, panel=
     return True
 
 
+def request_chat(data, group, *, automatic=None):
+    """Use the same scan envelope for a resident shell, a cold start, or a race between them.
+    A balloon click needs only a group. An automatic request must still match the original letter."""
+    from .state import FileLock, read_json
+    if automatic and sys.platform == "win32":
+        from .win_dock import full_screen
+        if full_screen():
+            return
+    focus = dict(group=group, automatic=automatic)
+    lock = FileLock(data / "ui.lock", None)
+    if lock.active() and queue_ui_request(data, read_json(lock.path), "scan", focus):
+        return
+    if automatic and sys.platform == "darwin":
+        return  # starting AppKit can activate it
+    if is_running(data):
+        launch("review", focus=focus)
+
+
 def focus_review(data, *, started_ms=None, action="toggle", panel=None, opens=False):
     """Toggle the verified drawer. None means the window is closing or has just gone: a new one can be opened."""
     from . import health

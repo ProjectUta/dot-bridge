@@ -1301,6 +1301,7 @@
     return {
       open: openModal,
       isOpen: function () { return Boolean(activeModal && activeModal.isOpen()); },
+      isBusy: function () { return Boolean(activeModal && activeModal.isBusy()); },
       footer: function () { return activeModal ? activeModal.footer : null; },
       dismiss: function () {
         if (activeModal) activeModal.close();
@@ -3847,9 +3848,6 @@
         "codex-cli": "card_target_codex",
         "agy": "card_target_agy",
         "antigravity": "card_target_agy",
-        "api-openai": "card_target_api_openai",
-        "api-anthropic": "card_target_api_anthropic",
-        "api-gemini": "card_target_api_gemini",
         "manual": "card_target_manual"
       };
       return map[id] ? t(map[id]) : id;
@@ -5755,6 +5753,7 @@
       syncSidebarLayout: syncSidebarLayout,
       sendMessage: sendMessage,
       onLanguageChange: onLanguageChange,
+      isBusy: function () { return isSending() || modalHost.isBusy(); },
       modalFooter: function () { return modalHost.footer(); },
       isModalOpen: function () { return modalHost.isOpen(); },
       closeModal: function () { return modalHost.closeIfAllowed(); },

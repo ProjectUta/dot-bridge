@@ -333,6 +333,17 @@ class ReviewTests(RepositoryFixture):
         self.commit({f".bridge/inbox/20261204-0900-plain.md": letter})
         self.assertEqual(self.warnings(), [])
 
+    def test_colliding_letter_credits_the_commit_that_added_it(self):
+        path = ".bridge/inbox/" + HELLO.replace("hello", "Hello")
+        tip = self.commit({path: LETTER.encode()})
+        self.reader.fetch("main")
+        found, authors, commits = warnings_since(self.reader, self.previous(), tip, {}, dict(scope="bridge"), None)
+        self.assertIn(path, found)
+        name, email = self.reader.commit_author(tip)
+        self.assertIn(path, authors)
+        self.assertIn(f"{name} <{email}>", authors[path][0])
+        self.assertEqual(commits[path], [[tip, authors[path][0]]])
+
     def test_two_letters_that_differ_only_in_case_warn(self):
         """T5 (F-case run3), in the default group and, unless left out, in another group."""
         upper, lower = "20261205-0900-Plan.md", "20261205-0900-plan.md"

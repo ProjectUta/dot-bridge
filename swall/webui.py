@@ -38,7 +38,7 @@ from .leaving import Leaving
 from .parser import FormatError, parse_letter
 from .scan import ack as acknowledge
 from .send import MAX_REPLY_CHARS, deliver, inbox_url, letter_timestamp_and_title, make_preview
-from .state import FileLock, LockBusy, _mutex, _plain_directory, queued_reads, read_json, safe_child, write_json
+from .state import FileLock, LockBusy, _mutex, _plain_directory, queued_reads, quiet_keys, read_json, safe_child, write_json
 
 
 _METHODS = ("get_state", "select", "send", "mark_read", "mark_read_many", "handoff_preview", "handoff_confirm",
@@ -440,6 +440,7 @@ class Api(ClientApi):
     set_close_action = _persist(ClientApi.set_close_action)
     set_hotkey = _persist(ClientApi.set_hotkey)
     set_remarks = _persist(ClientApi.set_remarks)
+    client_set_auto_popup = _persist(ClientApi.client_set_auto_popup)
     set_reminder_mode = _persist(ClientApi.set_reminder_mode)
     client_search_messages = _read(ClientApi.client_search_messages)
     drawer_data = _read(ClientApi.drawer_data)
@@ -624,10 +625,12 @@ class Api(ClientApi):
 
     def get_settings(self, group=None):
         lang = self._lang()
-        options = backends.analysis_options(self._config, self._store.data)["options"]
+        saved_settings = self._settings()
+        targets = self._target_view(fresh=True, settings=saved_settings)
+        apps = {row["id"] for row in targets["options"] if row["kind"] == "app"}
+        options = backends.analysis_options(self._config, self._store.data, apps=apps)["options"]
         for option in options:
             option["detail"] = i18n.diagnostic(option["detail"], lang)
-        saved_settings = self._settings()
         from . import running
         tray_enabled = running.autostart(self._store.data, prefs.value(saved_settings, "tray_enabled"))
         close_action = self._close_action(saved_settings)
@@ -650,7 +653,7 @@ class Api(ClientApi):
                 "skip_notice": t("no_ai_confirm", lang), "options": options, "language": lang, "tray_enabled": tray_enabled,
                 "portable": locations.bundled(locations.root_of_data(self._store.data)),
                 "close_action": close_action, "hotkey": hotkey, "remarks": remarks, "reminder_mode": reminder_mode, **group_settings,
-                "handoff_targets": self._target_view(fresh=True, settings=saved_settings),
+                "handoff_targets": targets,
                 "languages": [{"id": k, "label": v} for k, v in i18n.LANGS.items()]}
 
     @_persist
@@ -671,7 +674,7 @@ class Api(ClientApi):
             raise ValueError(t("backend_not_ready", self._lang()))
         backends.save_selection(self._config, self._store.data, id)
         lang = self._lang()
-        label = backends.label(id, lang)
+        label = backends.label(id, lang, self._config)
         return {"ok": True, "message": label if id == "none" else t("backend_set", lang, label=label)}
 
     def get_state(self, version=None):
@@ -718,10 +721,10 @@ class Api(ClientApi):
             error = i18n.diagnostic(error, lang, fallback="technical_error")
             letter = dict(caption, repo=item["repo"], filename=item["filename"], commit=item["pinned"],
                           can_reply_all=_reply_all(item, repo), **_letter_content(item, source, analysis, error, status),
-                          analysis_backend_label=backends.label(item.get("analysis_backend"), lang),
+                          analysis_backend_label=backends.label(item.get("analysis_backend"), lang, self._config),
                           analysis_error=None if analysis else error or t("pending", lang))
             if no_ai:
-                letter.update(analysis_backend_label=backends.label(backend, lang), analysis_error=None)
+                letter.update(analysis_backend_label=backends.label(backend, lang, self._config), analysis_error=None)
             elif not analysis:
                 letter["analysis"] = prior_risk(item, reader)
             del letter["time"]
@@ -747,7 +750,7 @@ class Api(ClientApi):
                              "first_run": initial, "files": files})
             if initial and record.get("first_members"):
                 warnings[-1]["members"] = record["first_members"]
-        return {"mode": "drawer", "language": lang, "backend": {"id": backend, "label": backends.label(backend, lang)},
+        return {"mode": "drawer", "language": lang, "backend": {"id": backend, "label": backends.label(backend, lang, self._config)},
                 "handoff_targets": self._target_view(settings=settings),
                 "me": me, "letters": letters, "current": current, "letter": letter,
                 "warnings": warnings, "busy": self._write_lock.locked()}
@@ -1430,19 +1433,24 @@ def _dismiss(window):
     Thread(target=run, name="dotbridge-dismiss", daemon=True).start()
 
 
-_ASK_WAIT = 1.5  # seconds the page may take to show the card that asks what closing does
+_ASK_WAIT = 1.5  # seconds to wait for a page to answer
 
 
 def _page_asks(window):
     """Closed from outside its page (Alt+F4, the taskbar): whether the page now asks what closing does. A page that
     has not loaded, has no backend or does not answer cannot."""
+    return _page_agrees(window, "askClose")
+
+
+def _page_agrees(window, method):
+    """Ask outside the window lock. A missing or unresponsive page cannot agree."""
     answer, answered = [], Event()
 
     def run():
         with suppress(Exception):
             if window.events.loaded.is_set():
                 answer.append(window.evaluate_js(
-                    "Boolean(window.DotBridgeV2 && window.DotBridgeV2.askClose && window.DotBridgeV2.askClose())"))
+                    f"Boolean(window.DotBridgeV2 && window.DotBridgeV2.{method} && window.DotBridgeV2.{method}())"))
         answered.set()
     Thread(target=run, name="dotbridge-ask", daemon=True).start()
     return answered.wait(_ASK_WAIT) and answer == [True]
@@ -1644,6 +1652,15 @@ def _chat_reveal(window, api):
     a hidden form, so the form would show again on the taskbar."""
     def show():
         card = api._chat_card
+        if card is not None and card.quiet is True:
+            if sys.platform == "win32":
+                from System import Action
+                from .win_dock import show_quietly
+                form = window.native
+                form.Invoke(Action(lambda: show_quietly(form.Handle.ToInt64())))
+            elif sys.platform == "darwin":
+                card.motion.order_front()
+            return
         if sys.platform == "win32" and str(window.native.WindowState) == "Minimized":
             window.show()
             window.restore()
@@ -2554,8 +2571,8 @@ def _client_result(api, name, operation, *args, **kwargs):
             row["error"] = message
         if "masked_tail" in row:
             row["masked_tail"] = "••••" if row.get("configured") else None
-        if row.get("id") == "api-openai":
-            row["label"] = t("openai_label", lang)
+        if isinstance(row.get("id"), str) and isinstance(row.get("label"), str):
+            row["label"] = backends.entry_label(row["id"], row["label"], lang)
         if row.get("available") is False and row.get("detail"):
             row["detail"] = i18n.diagnostic(row["detail"], lang)
         return row
@@ -2582,10 +2599,91 @@ def _expose(window, api, methods=_METHODS):
     window.expose(*functions)
 
 
+def _can_popup(api):
+    if api._present_chat is None:
+        return False
+    if sys.platform == "win32":
+        from .win_dock import full_screen
+        return not full_screen()
+    if sys.platform == "darwin":
+        motion = api._chat_card and api._chat_card.motion
+        with suppress(OSError):
+            return bool(motion and motion.on_active_space() is True and motion.miniaturized() is False)
+    return False
+
+
+def _chat_in_view(api):
+    if not api._chat_open:
+        return False
+    try:
+        if sys.platform == "win32" and api._chat_window is not None:
+            form = api._chat_window.native
+            return str(form.WindowState) != "Minimized" and form.Visible
+        if sys.platform == "darwin" and api._chat_card and api._chat_card.motion:
+            return api._chat_card.motion.visible()
+    except (AttributeError, OSError):
+        pass
+    return None  # Unknown visibility: refresh without changing groups.
+
+
+def _mail_still_eligible(api, group, key):
+    state, items = api._checked_queue()
+    item = next((i for i in items if i["repo"] == group and api._store.item_key(i) == key), None)
+    return (item is not None and key not in quiet_keys(state)
+            and notices.popup_allowed(api._settings(), state, item, api._repos[group].get("me")))
+
+
+def _mail_open(api, focus, started_ms):
+    group, key = focus["group"], focus["automatic"]
+    if group not in api._repos:
+        return
+    if key is None:   # explicit click, even after the message has been read
+        return api._show_chat(api._group_chat_target(group, None), started_ms)
+    current, opened = api._chat_target, api._chat_open
+    if _can_popup(api) and _mail_still_eligible(api, group, key):
+        in_view = _chat_in_view(api)
+        if in_view is not False:
+            # Keep the current page, including any submission in progress. No reveal animation.
+            api._refresh(groups=[group])
+            if not in_view or api._leaving.over or not api._chat_open:
+                return
+            if sys.platform == "win32":
+                from System import Action
+                from .win_dock import raise_quietly
+                form = api._chat_window.native
+                form.Invoke(Action(lambda: raise_quietly(form.Handle.ToInt64())))
+            elif sys.platform == "darwin":
+                api._chat_card.motion.order_front()
+            return
+        # Card.prepare switches composers and saves the previous group's draft.
+        same = current and current.get("group") == group
+        keep = opened and same
+        if current and not same:
+            keep = not _page_agrees(api._chat_window, "canSwitchForMail")
+        target = current if keep else api._group_chat_target(group, None)
+        # The user may have restored or changed chats while the page answered.
+        if _chat_in_view(api) is False:
+            with api._window_lock:
+                if api._chat_target is current and api._chat_open == opened and not api._leaving.over:
+                    if keep and opened:
+                        # No prepare: reveal the existing page and let Card refresh it in place.
+                        api._present_chat(True, None, started_ms, quiet=True)
+                        return
+                    return api._show_chat(target, started_ms, quiet=True)
+    api._refresh(groups=[group])
+
+
 @_windows_only
 def _scan_open(api, focus):
     # Revalidate the focus if a letter or warning changed while the shell started.
     started_ms = time.time_ns() // 1_000_000
+    if isinstance(focus, dict):
+        try:
+            return _mail_open(api, focus, started_ms)
+        except Exception as error:
+            with suppress(Exception):
+                api._store.log_event("mail_open", error=type(error).__name__)
+            return
     if not isinstance(focus, list) or len(focus) != 2:
         return
     if isinstance(focus[1], str) and focus[1].startswith(changes.WARNING_FOCUS_PREFIX):
@@ -3399,6 +3497,19 @@ def _choose_folder(api, start=None, *, unopened=None, chat=False):
 
 
 class _Wizard(Api):
+    def client_setup_status(self):
+        # The wizard runs in its own process, without the drawer's config watcher.
+        # Re-check should also pick up API edits made in Settings meanwhile.
+        if self._config_path is not None and self._write_lock.acquire(blocking=False):
+            try:
+                config = locations.read_config(self._config_path)
+                self._config["api_backends"] = config.get("api_backends", {})
+            except FileNotFoundError:
+                pass
+            finally:
+                self._write_lock.release()
+        return super().client_setup_status()
+
     def client_handshake(self):
         result = super().client_handshake()   # saves the display language first, as the full client does
         if getattr(self, "_acknowledge", None):

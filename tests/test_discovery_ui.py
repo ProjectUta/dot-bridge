@@ -510,8 +510,16 @@ run(async () => {
   await start(page);
   assert.deepEqual(names(), ALL.slice(0, 2));
   const settingsBox = "setting-found-ignored";
-  page.fire($("open-settings-btn"), "click");
-  await page.settle();
+  const openGeneral = async () => {
+    page.fire($("open-settings-btn"), "click");
+    await page.settle();
+    const general = $("settings-open-general");
+    assert.ok(!hidden(general) && !general.disabled);
+    page.fire(general, "click");
+    await page.settle();
+    assert.ok(!hidden($("settings-general")));
+  };
+  await openGeneral();
   assert.ok(!hidden($(settingsBox)));
   assert.deepEqual(names(settingsBox), [ALL[2], ALL[3]]);
   const before = lines(settingsBox);
@@ -522,14 +530,12 @@ run(async () => {
   assert.deepEqual(ignored.slice(), ["demo/notes"]);
   assert.deepEqual(names(), ALL.slice(0, 3));
   page.fire($("close-settings-btn"), "click");
-  page.fire($("open-settings-btn"), "click");
-  await page.settle();
+  await openGeneral();
   assert.deepEqual(names(settingsBox), [ALL[3]]);
   page.fire(act(0, settingsBox), "click");
   await page.settle();
   page.fire($("close-settings-btn"), "click");
-  page.fire($("open-settings-btn"), "click");
-  await page.settle();
+  await openGeneral();
   assert.ok(hidden($(settingsBox)));                                 // none: nothing about it
 });
 """)

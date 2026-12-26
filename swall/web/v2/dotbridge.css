@@ -3183,6 +3183,16 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
   font-size: var(--df-fs-sm);
   line-height: 1.4;
 }
+.send-confirm-status summary {
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.send-confirm-status pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .send-confirm-status.is-hidden-el {
   display: none;
 }
@@ -3395,6 +3405,45 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
 }
 .hotkey-tray-note {
   margin-top: var(--df-sp-4);
+}
+
+/* The heading can take focus as soon as the card opens. Keep the closing transition. */
+#settings-card.is-open {
+  transition-property: transform, opacity;
+}
+#settings-card .is-hidden-el {
+  display: none;
+}
+#settings-heading {
+  margin: 0;
+  flex: 1;
+}
+#settings-back {
+  font-size: var(--df-fs-lg);
+}
+.setting-summary {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.setting-gh {
+  padding: var(--df-sp-5);
+  border: var(--df-bw-1) solid var(--hairline);
+  border-radius: var(--df-rad-md);
+  background: var(--surface-subtle);
+  overflow-wrap: anywhere;
+}
+.setting-gh-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--df-sp-3);
+}
+#setting-gh-device {
+  user-select: text;
+}
+#setting-gh-code {
+  user-select: all;
+  font-size: var(--df-fs-lg);
 }
 
 /* What goes along with a handoff: a field for each kind of session, and the whole prompt as it stands. The fields and
@@ -4609,6 +4658,25 @@ html[data-theme="dark"] .group-menu-item.is-danger:hover:not(:disabled) {
   color: var(--blue);
   width: var(--df-size-14);
   text-align: center;
+}
+.group-menu-item:focus-visible {
+  outline: none;
+  box-shadow: var(--df-shadow-inset-focus);
+}
+.group-menu-toggle[aria-busy="true"] {
+  cursor: progress;
+}
+.switch-btn.group-menu-switch {
+  display: inline-block;
+  width: var(--df-size-32);
+  height: var(--df-size-18);
+}
+.switch-btn.group-menu-switch .switch-knob {
+  width: var(--df-size-14);
+  height: var(--df-size-14);
+}
+.switch-btn.group-menu-switch.is-on .switch-knob {
+  transform: translateX(var(--df-size-14));
 }
 
 /* 侧边栏内滑出面板（添加群组 / 建桥 / 邀请）：从顶栏下面开始，窗口照样能拖动、最小化和关闭 */
@@ -11619,15 +11687,88 @@ button.device-hc-chain-step:hover {
 }
 
 .setting-api-panel {
+  padding: var(--df-sp-4) var(--df-sp-5) 0;
+  border-top: var(--df-bw-1) solid var(--hairline);
+}
+
+.setting-api-tabs,
+.setting-api-row,
+.setting-api-choice {
   display: flex;
-  flex-direction: column;
-  gap: var(--df-sp-4);
+  align-items: center;
+  gap: var(--df-sp-3);
+}
+
+.setting-api-tabs {
+  align-items: stretch;
+  padding: var(--df-sp-1);
+  border-radius: var(--df-rad-md);
+  background: var(--surface-subtle);
+}
+
+.setting-api-tabs .btn-soft {
+  flex: 1;
+  padding: var(--df-sp-4);
+  white-space: normal;
+  background: transparent;
+}
+
+.setting-api-tabs .btn-soft[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--surface);
+}
+
+.setting-api-row {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding-bottom: var(--df-sp-4);
+}
+
+#setting-ai-list > .setting-api-row {
   padding-top: var(--df-sp-4);
   border-top: var(--df-bw-1) solid var(--hairline);
 }
 
-.setting-api-panel.is-hidden-el {
-  display: none;
+.setting-api-row .setting-field,
+.setting-api-choice {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.setting-api-row .setting-field {
+  gap: var(--df-sp-1);
+}
+
+.setting-api-row button {
+  padding: var(--df-sp-2) var(--df-sp-4);
+  font-size: var(--df-fs-xs);
+}
+
+#setting-api-advanced summary,
+.setting-api-choice {
+  cursor: pointer;
+}
+
+.setting-api-choice {
+  padding: var(--df-sp-2) 0;
+}
+
+.setting-api-choice input {
+  flex-shrink: 0;
+}
+
+#setting-api-available,
+#setting-api-models {
+  max-height: calc(var(--df-sp-10) * 7);
+  overflow-y: auto;
+}
+
+#setting-api-available {
+  display: block;
+  border-radius: var(--df-rad-md);
+  padding: var(--df-sp-4);
+  background: var(--surface-subtle);
 }
 
 .setting-api-url-row {
@@ -11641,48 +11782,13 @@ button.device-hc-chain-step:hover {
   min-width: 0;
 }
 
-.setting-api-reset-btn {
+.setting-api-url-row button {
   flex-shrink: 0;
-  white-space: nowrap;
 }
 
 .setting-api-mono {
   font-family: var(--df-mono);
   font-size: var(--df-fs-md);
-}
-
-.setting-api-key-head {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--df-sp-3);
-}
-
-.setting-api-status-pill {
-  padding: var(--df-sp-1) var(--df-sp-3);
-  border-radius: var(--df-rad-pill);
-  font-size: var(--df-fs-2xs);
-  font-weight: 600;
-}
-
-.setting-api-status-pill.is-saved {
-  background: var(--df-ok-soft);
-  color: var(--df-ok-fg);
-}
-
-.setting-api-status-pill.is-unsaved {
-  background: var(--surface-hover);
-  color: var(--ink-muted);
-}
-
-.setting-api-del-btn {
-  margin-left: auto;
-  padding: var(--df-sp-1) var(--df-sp-4);
-  font-size: var(--df-fs-xs);
-}
-
-.setting-api-del-btn.is-hidden-el {
-  display: none;
 }
 
 .setting-api-feedback {

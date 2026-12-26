@@ -190,7 +190,7 @@ def credentials(root):
     (with both brands there the older one could never move). One the local file cannot be read for
     stays, and the step is tried again."""
     # Serialize copy/readback/deletion against concurrent local saves.
-    for provider in credstore.PROVIDERS:
+    for provider in credstore.install_ids(root):
         dest = credstore._file(root, provider)
         for brand in (credstore._BRAND, credstore._LEGACY):
             key = credstore._target(provider, brand, root=root)

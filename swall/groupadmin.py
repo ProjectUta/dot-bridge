@@ -92,18 +92,24 @@ def _clone_error():
     return i18n.coded(ValueError("请选择新目录、空目录或此仓库的克隆根目录"), "clone_invalid")
 
 
+def subgroup_clone_error():
+    return i18n.coded(ValueError("小群需要独立的稀疏克隆，请留空克隆目录或选择新目录或空目录。已有工作树可以关联为工作目录。"),
+                      "subgroup_own_clone")
+
+
 def clone_destination(store, key, value=None, *, github, staging=None):
     """(folder, whether it is a clone to use as it is) for the clone of the group key: value, a folder the user
     chose, or Dot Bridge's own. A clone that is there already must be one of the repository github."""
+    invalid = subgroup_clone_error if key.count("/") == 2 else _clone_error
     default = clone_path(store, key)
     if value is None:
         dest = default
     else:
         if not isinstance(value, (str, Path)) or not str(value).isprintable() or not Path(value).is_absolute():
-            raise _clone_error()
+            raise invalid()
         dest = Path(value)
         if _configured(dest) != dest or (dest != default and _overlap(dest, store.data.resolve())):
-            raise _clone_error()
+            raise invalid()
     if dest == default:
         if dest.parent.exists():
             raise i18n.coded(ValueError("克隆目标已存在"), "clone_exists")
@@ -111,17 +117,19 @@ def clone_destination(store, key, value=None, *, github, staging=None):
     if not os.path.lexists(dest):
         parent = next((p for p in dest.parents if os.path.lexists(p)), None)
         if parent is None or not _plain_directory(parent):
-            raise _clone_error()
+            raise invalid()
         return dest, False
     if not _plain_directory(dest):
-        raise _clone_error()
+        raise invalid()
     if not any(item != staging for item in dest.iterdir()):
         return dest, False
+    if key.count("/") == 2:
+        raise subgroup_clone_error()
     try:
         _clone_root(dest, github)
         check_origin(Git(dest, create_hooks=False), github)
     except (OSError, RuntimeError, ValueError) as error:
-        raise _clone_error() from error
+        raise invalid() from error
     return dest, True
 
 
@@ -616,6 +624,8 @@ def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, d
                 return dict(listed, can_request=added["can_request"])
         return added
     dest, reuse = clone_destination(store, key, clone_dir, github=github)
+    if group is not None and reuse:
+        raise subgroup_clone_error()
     folder = check_folders(store, config["repos"], asked, dest, workdir)
     root = locations.root_of_config(config_path)
     # 未审文件不检出。预检只使用自动清理的临时克隆，发布时在目标卷上暂存。
@@ -837,7 +847,7 @@ def link_workdir(config_path, store, key, workdir, *, session_hooks=None, runnin
         key = group_key(entry)
         root = locations.root_of_config(config_path)
         dest = _configured(entry["path"])
-        previous = _configured(entry["workdir"]) if entry.get("workdir") else None
+        previous = hooks.workdir(entry, root) if workdir is not None or entry.get("workdir") else None
         if legacy_hooks:
             if (not hooks.legacy_hook_target(entry) or workdir is None or _configured(workdir) != dest
                     or session_hooks is None and running_hooks is None):
@@ -858,10 +868,14 @@ def link_workdir(config_path, store, key, workdir, *, session_hooks=None, runnin
         if previous and not same:   # changing or unlinking takes back first
             kept = not hooks.take_back(root, previous, entry.get("me"), undo, config=config, leaving=entry)
         written = running = False
+        linking = False
         if folder:
+            # Link sends the current reminder value. Changing either tick alone leaves removed instructions out.
+            reminder = hooks.active(root, folder) if same else None
+            linking = not same or (running_hooks is None and session_hooks in (None, reminder))
             want = True if running_hooks else session_hooks
             if want is None:
-                want = hooks.active(root, folder) if same else hooks.wanted_in(root, config, store.data, folder)
+                want = reminder if same else hooks.wanted_in(root, config, store.data, folder)
             if session_hooks is False and same:   # turned off: the folder's tick, for every group that works there
                 hooks.take_back(root, folder, entry.get("me"), undo)
             elif running_hooks is False and same:
@@ -877,8 +891,7 @@ def link_workdir(config_path, store, key, workdir, *, session_hooks=None, runnin
             write_json(config_path, config)
         undo.pop_all()
         if not legacy_hooks:
-            # CLAUDE.local.md: a new folder gets it unless the user has turned it off; the old one loses it.
-            hooks.reconcile(root, config, store.data, add=[folder] if folder and not same else ())
+            hooks.reconcile(root, config, store.data, add=[folder] if linking else ())
         status = i18n.t("project_linked" if folder else "workdir_unlinked", i18n.current(store.data))
         result = dict(ok=True, status=status, key=key, workdir=entry.get("workdir"),
                       project_folder=project_folder(entry), session_hooks=written, running_hooks=running)
@@ -969,8 +982,9 @@ def _remove_plan(store, config, entry, *, include_clone=True):
             raise ValueError("旧版全局备注无法归属到唯一群组")
         settings["remarks"] = {group_key(config["repos"][0]): remarks}
     for field in PER_GROUP:
+        entries = prefs.value(settings, field)
         for alias in aliases:
-            settings.get(field, {}).pop(alias, None)
+            entries.pop(alias, None)
     # Joined, it is no longer one to ignore; left later, it is found again (swall.discovery).
     prefs.value(settings, "discovery_ignored").pop(key.casefold(), None)
     for alias in aliases:

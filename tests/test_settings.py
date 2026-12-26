@@ -135,7 +135,7 @@ class SchemaTests(unittest.TestCase):
         self.assertIs(clientapi.THEMES, settings.THEMES)
         from swall.tray import core
         self.assertEqual(core.DEFAULT_HOTKEY, SCHEMA["hotkey"].default)
-        self.assertEqual(settings.PER_GROUP, ("remarks", "starred", "group_reminder_modes"))
+        self.assertEqual(settings.PER_GROUP, ("remarks", "starred", "group_reminder_modes", "auto_popup"))
         self.assertTrue(all(SCHEMA[key].default == {} for key in settings.PER_GROUP))
 
     def test_every_key_the_code_writes_is_in_the_schema(self):
@@ -202,6 +202,15 @@ class ReaderTests(unittest.TestCase):
         from swall.state import Store
         self.store = Store(Path(temp.name) / "data")
         self.store.data.mkdir()
+
+    def test_other_versions_group_preferences_survive_saving(self):
+        data = self.store.data
+        other = {"last_chat_by_repo": {"o/g": "o/g/chat"}, "group_colors": {"o/g/chat": "blue"}}
+        settings.write(data, other)
+        self.assertEqual(settings.load(data), other)
+        settings.write_one(data, "last_chat_group", "o/g")
+        settings.update_group(data, "auto_popup", "o/g", lambda _: True)
+        self.assertEqual(settings.read(data), dict(other, last_chat_group="o/g", auto_popup={"o/g": True}))
 
     def test_files_from_devices_go_to_the_receive_folder_when_the_saved_one_is_not_a_folder_name(self):
         # A hand-broken device_save_dir: the preferences show the receive folder, and receiving a file failed.

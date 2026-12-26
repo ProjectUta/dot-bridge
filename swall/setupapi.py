@@ -10,6 +10,7 @@ import sys
 import time
 from threading import Event, Lock, Thread
 import uuid
+import webbrowser
 
 from install_snapshot import install_command
 
@@ -20,6 +21,9 @@ from .state import FileLock, _mutex
 
 SETUP_STEPS = ("prefs", "tools", "github", "ai", "finish")
 HEALTH_TTL = 30
+DESKTOP_DOWNLOADS = {"claude": "https://claude.com/download",
+                     "codex": "https://chatgpt.com/codex/download/",
+                     "agy": "https://antigravity.google/download/"}
 GUIDES = {"codex": "https://developers.openai.com/codex/cli/",
           "claude": "https://code.claude.com/docs/en/setup",
           "agy": "https://antigravity.google/cli"}
@@ -143,8 +147,10 @@ def unfinished(root, config=None):
 
 def summary(root, config):
     return dict(_required_status(root, config, initialize=True),
-                cli=[cli_status(config, name) for name in backends.LABELS],
-                api=[apibackends.status(config, name) for name in apibackends.LABELS])
+                cli=[dict(cli_status(config, name), desktop_installed=ai_tools.app_installed(name))
+                     for name in backends.LABELS],
+                catalog=apibackends.CATALOG,
+                api=[apibackends.status(config, name) for name in apibackends.entries(config)])
 
 
 class Job:
@@ -223,10 +229,10 @@ class SetupApi:
             if all(tool["available"] for tool in tools.values()):
                 login = ghauth.status(toolrun.Tools(self._config, root=root), timeout=2)
             problems = self._cache_health(tools, login, cli_status(self._config, cli) if cli else None)
-        if backend in apibackends.LABELS and not apibackends.status(self._config, backend)["configured"]:
+        if apibackends.is_entry_id(backend) and not apibackends.status(self._config, backend)["configured"]:
             problems.append(("ai", "key_missing"))
         lang = self._lang()
-        label = backends.label(backend, lang)
+        label = backends.label(backend, lang, self._config)
         return [dict(step=step, code=code, message=i18n.t("health_" + code, lang, label=label))
                 for step, code in problems]
 
@@ -285,7 +291,41 @@ class SetupApi:
     def client_setup_install_poll(self, job, cancel=False):
         return self._poll_setup("install", job, cancel)
 
-    def client_setup_gh_login(self, confirmed=False):
+    def client_settings_gh_status(self):
+        """Probe just the selected gh, without setup's installer, identity or AI checks."""
+        root = locations.root_of_config(self._group_config_path())
+        tools = toolrun.Tools(self._config, root=root)
+        result = dict(ok=True, login=None, can_logout=ghauth.can_logout(tools))
+        try:
+            tools.path("gh")
+        except (OSError, ValueError, runtime.SetupError):
+            return dict(result, state="missing")
+        account = ghauth.status(tools, timeout=2)
+        result["login"] = account["login"]
+        if account["plaintext"] is not False:
+            return dict(result, state="insecure", detail=i18n.diagnostic(account["error"], self._lang()))
+        if account["offline"]:
+            return dict(result, state="offline")
+        if account.get("invalid"):
+            return dict(result, state="invalid")
+        return dict(result, state="signed_in" if account["logged_in"] else "signed_out")
+
+    def client_settings_gh_logout(self, confirmed=False):
+        root = locations.root_of_config(self._group_config_path())
+        tools = toolrun.Tools(self._config, root=root)
+        if confirmed is not True or not ghauth.can_logout(tools):
+            return dict(ok=False, error=i18n.t("bad_args", self._lang()))
+        with self._setup_lock:
+            if self._setup_job and not self._setup_job.poll()["done"]:
+                return dict(ok=False, error=i18n.t("已有引导操作正在进行", self._lang()))
+            try:
+                ghauth.logout(tools)
+            except (OSError, ValueError, runtime.SetupError):
+                return dict(ok=False, error=i18n.t("操作失败，请检查网络、磁盘或权限", self._lang()))
+            self._health_cache = None
+            return dict(ok=True)
+
+    def client_setup_gh_login(self, confirmed=False, reauthenticate=False):
         if confirmed is not True:
             return dict(ok=False, error="请确认使用共享的 GitHub 登录")
 
@@ -294,7 +334,11 @@ class SetupApi:
             if not all(runtime.detect(root, self._config, tool)["available"] for tool in ("git", "gh")):
                 raise runtime.SetupError("请先准备 Git 和 gh")
             tools = toolrun.Tools(self._config, root=root)
-            login = ghauth.login(tools, job.report, job.sign_in)
+            job.sign_in.reauthenticate = reauthenticate is True
+            try:
+                login = ghauth.login(tools, job.report, job.sign_in)
+            finally:
+                self._health_cache = None
             if login.get("error"):
                 return dict(github=login, ok=False, error=login["error"])
             author = identity.ensure(tools, login["login"])
@@ -316,6 +360,12 @@ class SetupApi:
     def client_setup_gh_cancel(self):
         """Not an error when no sign-in runs: it may have ended a moment ago, or been cancelled already."""
         return dict(ok=True, running=self._stop_sign_in())
+
+    def client_setup_open_desktop(self, backend):
+        """Only open a known product download page. The renderer never supplies a URL."""
+        if not isinstance(backend, str) or backend not in DESKTOP_DOWNLOADS:
+            return dict(ok=False)
+        return dict(ok=webbrowser.open(DESKTOP_DOWNLOADS[backend]))
 
     def client_setup_open_cli(self, backend, action, confirmed=False, expected=None):
         with self._leaving.work("client_setup_open_cli") as running:

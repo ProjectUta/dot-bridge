@@ -330,7 +330,7 @@ def migrate_handoffs(store, repos):
                 records = state.setdefault("handoffs", {}).setdefault(store.key("devices", card), [])
                 if any("migrated_at" in r for r in records):
                     continue
-                from .apibackends import LABELS
+                from .apibackends import is_entry_id
                 from .device_protocol import timestamp
                 try:
                     at = timestamp(row.get("continued_at"))
@@ -339,7 +339,7 @@ def migrate_handoffs(store, repos):
                 target = row.get("continued_by")
                 # An API that version "continued" it with only answered: it is advice now, and the card is not
                 # continued (no reply was kept, so there is nothing to open).
-                api = target in LABELS
+                api = is_entry_id(target)
                 records.insert(0, dict(id=uuid.uuid4().hex, at=at, target=target if isinstance(target, str) else None,
                                        mode="advice" if api else "new", workspace=None, note=None, token=None,
                                        outcome="advised" if api else "legacy", session=None, claimed_at=None,

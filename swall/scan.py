@@ -225,6 +225,9 @@ def warnings_since(git, previous, pinned, config, repo, gh_runner, *, include_pe
             for sha, path, modes, carried, _, new_oid in touches_in_range:
                 if sha and path in (own_commits.get(sha) or ()):
                     continue
+                if path in alarms:
+                    flagged.append((sha, path, carried))
+                    continue
                 if bridgeroot.in_other_group(own.root, path):
                     # Another group's folder: out of a checkout that leaves it out, else only a group's own files.
                     if not (bridge and subgroups_hidden or subgroup_path_allowed(sha, path, modes, new_oid)):
@@ -493,12 +496,29 @@ def resident_notifications():
     return sys.platform == "win32"
 
 
+def _popup(store, settings, state, items, fresh, mes):
+    if not fresh:
+        return
+    from .notices import popup_allowed
+    try:
+        for item in reversed(items):   # Store.snapshot sorts by filename, then group
+            group = item["repo"]
+            if (group in mes and store.item_key(item) in fresh
+                    and popup_allowed(settings, state, item, mes[group])):
+                desktop.request_chat(store.data, group, automatic=store.item_key(item))
+                break
+    except Exception as error:
+        with contextlib.suppress(Exception):
+            store.log_event("auto_popup", error=type(error).__name__)
+
+
 def maybe_launch_ui(store, repos, launch, config=None):
     """config: config.json as the scan read it; None: this installation's (toolrun.configuration), as main.py health
     reads it. Judged against none, every installed copy would count as paused (backends.mode)."""
-    from .notices import LETTER, reminds
+    from .notices import LETTER, mail_group, reminds
     # The tray needs fresh letter identities even while the review window is open.
-    state, items = store.snapshot(tray_repos=[group_key(repo) for repo in repos])
+    seen = set()
+    state, items = store.snapshot(tray_repos=[group_key(repo) for repo in repos], previous_letters=seen)
     settings = prefs.load(store.data)
     mes = {group_key(repo): repo.get("me") for repo in repos}
 
@@ -518,6 +538,7 @@ def maybe_launch_ui(store, repos, launch, config=None):
         # Confirming a warning starts the reminder timing again (ack), but does not make the letters new.
         previous = set((state.get("last_ui_launch") or {}).get("attention", ())).union(
             state.get("attention_before_ack", ()))
+        group_error = None
         with store.edit() as live:
             live["last_ui_launch"] = {"time": time.time(), "attention": sorted(security | mail)}
             live.pop("attention_before_ack", None)
@@ -525,11 +546,32 @@ def maybe_launch_ui(store, repos, launch, config=None):
             live["scan_mail"] = sorted((set(live.get("scan_mail", ())) | (mail - previous)) & (mail - quiet))
             # Only short, single-line sender IDs go into the fixed balloon template.
             queued = set(live["scan_mail"])
-            senders = {(item.get("parsed") or {}).get("sender") for item in items if store.item_key(item) in queued}
+            waiting = [item for item in items if store.item_key(item) in queued]
+            senders = {(item.get("parsed") or {}).get("sender") for item in waiting}
+            live.pop("scan_group", None)
+            if waiting:
+                try:
+                    live["scan_group"] = mail_group(state, repos, waiting)
+                except Exception as error:
+                    group_error = type(error).__name__
             live["scan_senders"] = sorted(name for name in senders if isinstance(name, str)
                                           and re.fullmatch(r"[\w.@-]{1,40}", name))[:3]
+        if group_error:  # log_event takes the same lock as edit
+            with contextlib.suppress(Exception):
+                store.log_event("scan_group", error=group_error)
         _hook("note_ui", "ok")
+        _popup(store, settings, state, items, queued - previous - seen, mes)
         return
+
+    if sys.platform == "darwin":
+        # Only new security requests take precedence. An old alert in another group need not block mail.
+        errors = [item for item in items if item.get("format_error")]
+        security = pending_keys(dict(state, tray_letters=[store.item_key(i) for i in errors]))
+        previous = (state.get("last_ui_launch") or {}).get("attention", ())
+        if not security.difference(previous):
+            fresh = set(state["tray_letters"]) - seen - quiet_keys(state)
+            _popup(store, settings, state, items, fresh, mes)
+        items = errors
 
     # 托盘保留完整队列，只有允许提醒的群的信参与弹窗去重和焦点选择。Warnings and malformed letters are of the security
     # kind (notices.reminds): they remind in every group, in do not disturb too, as on Windows.
@@ -731,7 +773,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
             _hook("note_locked")
             migrate(store, config["repos"], config_path)
             sleep = _refreshing(sleep, lock.refresh)
-            from .handoff import sweep
+            from .handoff import _waiting, sweep, withdraw_auto
             failures.extend(sweep(store))
             state = store.read()
             migrating = state.get("version", 0) < STATE_VERSION
@@ -796,6 +838,18 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                     inputs.update(bridgeroot.name_check(bridgeroot.subgroups_hidden(store, group, repo)))
                     inputs["max_letter_bytes"] = config["max_letter_bytes"]
                     previous = {item["filename"]: item for item in pending if item["repo"] == group}
+                    queued = {store.item_key(i) for i in previous.values()
+                              if _waiting(state.get("handoffs", {}), (store.item_key(i),), auto=True)}
+
+                    def take_back(keys):
+                        if keys:
+                            with store.edit() as live:
+                                withdraw_auto(store, live, keys)
+                            queued.difference_update(keys)
+
+                    # A session can claim the old note even while the next analysis is running.
+                    take_back({store.item_key(i) for i in previous.values() if store.item_key(i) in queued
+                               and (i.get("analysis_pending") or not analysis_cache_matches(i, repo["me"], lang))})
                     outdated = [item for item in previous.values()
                                 if not item.get("format_error") and item.get("analysis_version") != SCHEMA_VERSION]
                     if outdated:
@@ -856,6 +910,8 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                     warnings, authors, commits = warnings_since(
                         git, record, pin, config, repo, gh_runner, refresh=lock.refresh, pending_authors=pending_authors,
                         accepted=accepted, subgroups_hidden=inputs["subgroups_hidden"], own_commits=own_commits)
+                    if warnings:
+                        take_back(queued)
                     details = changes.prepare(git, store, group, record, pin, warnings, lock.refresh, lang,
                                               bridge_only=repo.get("scope") == "bridge", root=root)
                     # 整仓模式没有 approved_sha。保留最后一次完整且无待审告警的协议基准。
@@ -1037,6 +1093,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                         identity = {"version": statuscheck.CHECK_VERSION, "blob_id": soid, "sha": pin}
                         if ssize > config["max_letter_bytes"]:
                             checked_status[sname] = identity | statuscheck.oversize_result(config["max_letter_bytes"])
+                            take_back(queued)
                             suspicious_status.append(sname)
                             continue
                         if not no_ai and (not allowed or not _may_analyze(budget, config)):
@@ -1055,6 +1112,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                                 **identity, "safe": False,
                                 "risk_level": "high", "summary": statuscheck.NOT_UTF8,
                             }
+                            take_back(queued)
                             suspicious_status.append(sname)
                             continue
                         if no_ai or _quitting():
@@ -1081,6 +1139,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                             "summary": sresult.get("summary", ""), "reason": sresult.get("reason", ""),
                         }
                         if not safe:
+                            take_back(queued)
                             suspicious_status.append(sname)
                             store.log("状态文件存在可疑内容", group, sname)  # i18n: log
                     failed_checks = [entry for entry in checked_status.values() if entry.get("error")]
@@ -1285,7 +1344,7 @@ def _snapshot_report(config, repo, store, git, gh_runner, part=False, borrowed=F
     from . import groupadmin, repoinfo
     lang = i18n.current(store.data)
     backend, warning = backends.selection(config, store.data)
-    mode = backends.label(backend, lang)
+    mode = backends.label(backend, lang, config)
     elsewhere = "\n[bridge] " + i18n.t("session_borrowed", lang) if borrowed else ""
     pin = git.pin(repo["branch"], optional=True)
     if not pin:
@@ -1501,7 +1560,7 @@ def _runtime_checks(config, data, lines, good, *, installing=False, lang="zh"):
     backend, _ = backends.selection(config, data)
     if installing:   # the backend config.json is being installed with, not yet a choice of the user's (mode)
         backend = config.get("ai_backend", backend)
-    if installing and backend in backends.apibackends.LABELS:
+    if installing and backends.apibackends.is_entry_id(backend):
         # API credentials belong to the wizard. Never probe a vault at install time.
         lines.append(say("backend_later", backend=backend))
     elif installing and backend in backends.LABELS:

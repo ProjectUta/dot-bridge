@@ -252,6 +252,26 @@ class FlowTests(HookFixture):
         self.assertEqual(self.settings_file.read_bytes(), self.original)
         self.assertEqual(self.status(self.work_dir), shown)   # both the user's: as git status showed them before
 
+    def test_relinking_the_same_folder_restores_only_its_section(self):
+        self.add(workdir=self.work_dir)
+        api = self.api()
+        self.turn_global(api, True)
+        local = self.work_dir / hooks.RULES
+        self.assertIn(hooks.BEGIN.encode(), local.read_bytes())
+        self.assertIn(hooks.BEGIN.encode(), self.global_file.read_bytes())
+        local.write_bytes(b"local")
+        self.global_file.write_bytes(b"global")
+        for option in (dict(session_hooks=False), dict(session_hooks=True),
+                       dict(running_hooks=True), dict(running_hooks=False)):
+            self.assertTrue(api.client_link_workdir(KEY, str(self.work_dir), **option)["ok"])
+            self.assertEqual(local.read_bytes(), b"local")
+        self.assertTrue(api.client_link_workdir(KEY, str(self.work_dir))["ok"])
+        self.assertTrue(local.read_bytes().startswith(b"local\n" + hooks.BEGIN.encode()))
+        local.unlink()
+        self.assertTrue(api.client_link_workdir(KEY, str(self.work_dir), session_hooks=True)["ok"])
+        self.assertIn(hooks.BEGIN.encode(), local.read_bytes())
+        self.assertEqual(self.global_file.read_bytes(), b"global")
+
     def test_turning_the_global_files_on_needs_what_was_shown(self):
         # Once turned off, nothing reaches a global file without the user: not starting, not linking, not a request
         # that was not shown what it writes.

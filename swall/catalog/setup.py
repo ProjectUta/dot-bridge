@@ -227,6 +227,10 @@ DIAGNOSTICS = {
     "请确认使用共享的 GitHub 登录": ("Confirm using the shared GitHub sign-in.", "共有の GitHub ログインを使うことを確定してください。"),
 
     # apibackends.py and credstore.py
+    "API 显示名称无效": ("Invalid API display name.", "API の表示名が無効です。"),
+    "获取可用模型失败，请手动添加模型": (
+        "Could not fetch models. Add a model by name.", "モデルを取得できませんでした。手動で追加してください。"),
+
     # Same wording as i18n.py's openai_label, which the client uses for this label.
     "OpenAI 兼容 API": ("OpenAI-compatible API", "OpenAI 互換 API"),
     "无效的 API 服务商": ("Invalid API provider.", "API プロバイダーが無効です。"),

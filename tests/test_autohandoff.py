@@ -1071,7 +1071,7 @@ class ApiTests(_Auto):
 
 
 class ScanTests(_Auto):
-    def test_a_scan_sends_it(self):
+    def scan_and_queue(self):
         write_json(self.path, self.config)
         self.push(1)
         self.push(2, login="Thistle")
@@ -1090,5 +1090,46 @@ class ScanTests(_Auto):
         self.assertEqual(failures, [])
         self.assertFalse([c for c in logged.call_args_list if c.args[0] == "自动交给 AI 失败"], logged.call_args_list)
         self.assertEqual((self.sent(1), self.sent(2)), (["queued_for_session"], []))
+        return config
+
+    def test_a_scan_sends_it(self):
+        self.scan_and_queue()
         self.assertEqual(self.why(2), ("pusher_other", "Thistle"))
         self.assertNotIn(name(1), json.dumps(self.records(A) + self.records(B)))
+
+    def test_withdraw_before_reanalysis_and_send_again(self):
+        self.enterContext(patch.object(groupadmin, "ROOT", self.folder / "installation"))
+        config = self.scan_and_queue()
+        for change in (dict(analysis_language="ja"), dict(analysis_version=0)):
+            item = next(i for i in self.store.pending() if i["filename"] == name(1))
+            self.store.put(dict(item, **change))
+            seen = []
+
+            def analyze(*args, **kwargs):
+                seen.append(self.records(name(1))[-1].get("code"))
+                return VALID, None
+
+            with patch.object(scanning, "resident_notifications", return_value=False), \
+                    patch.object(autohandoff, "TRIES", 1):
+                self.assertEqual(scanning.scan(config, self.store, analyzer=analyze, launch=Mock(),
+                                               sleep=lambda _: None, gh_runner=self.log), [])
+            self.assertEqual(seen, ["withdrawn_off"])
+            self.assertEqual(self.sent(1)[-1], "queued_for_session")
+
+    def test_withdraw_on_warning_before_scan_end(self):
+        self.enterContext(patch.object(groupadmin, "ROOT", self.folder / "installation"))
+        config = self.scan_and_queue()
+        # Neither the language change nor the warning should recall the user's own delivery.
+        self.assertTrue(self.api.handoff_confirm(self.preview(name(2))["token"], "claude-cli", "running",
+                                                 base.key(SESSION))["ok"])
+        manual = next(i for i in self.store.pending() if i["filename"] == name(2))
+        self.store.put(dict(manual, analysis_language="ja"))
+        (self.peer.repo / ".bridge/contracts.md").write_text(ROSTER + "\n", encoding="utf8")
+        self.commit()
+        with patch.object(autohandoff, "run"), patch.object(scanning, "resident_notifications", return_value=False):
+            self.assertEqual(scanning.scan(config, self.store, analyzer=Mock(return_value=(VALID, None)),
+                                           change_analyzer=Mock(return_value=({"summary": "", "detail": ""}, None)),
+                                           launch=Mock(), sleep=lambda _: None, gh_runner=self.log), [])
+        self.assertTrue(self.store.read()["repos"][GROUP]["pending_warnings"])
+        self.assertEqual(self.sent(1), ["unclaimed"])
+        self.assertEqual(self.records(name(2))[-1]["outcome"], "queued_for_session")

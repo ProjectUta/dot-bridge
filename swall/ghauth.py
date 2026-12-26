@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import webbrowser
 from threading import Event, Lock, Thread, Timer
@@ -19,6 +20,7 @@ AUTH_TIMEOUT = 90
 STOP_TIMEOUT = 5
 CLOSE_TIMEOUT = .25
 STATUS = ["auth", "status", "--active", "--hostname", "github.com", "--json", "hosts"]
+INVALID_TOKEN = re.compile(r"invalid token|token.*(?:invalid|expired)|expired token|bad credentials|http 401", re.I)
 TOKEN = re.compile(r"(?i)(?:gh[pousr]_|github_pat_)[\w-]+|(?:bearer|oauth_token|token)\s*[:= ]\s*\S+")
 # gh before 2.106: "First copy your one-time code: ABCD-1234"; later: "One-time code (ABCD-1234) copied to clipboard".
 CODE = re.compile(r"(?i)\bone[- ]time code(?::\s*|\s*\(\s*)([A-Z0-9]{4}-[A-Z0-9]{4})\b")
@@ -70,6 +72,12 @@ def plaintext(login=None):
         return None
 
 
+def _login_name(row):
+    login = row.get("login")
+    if isinstance(login, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", login) and not TOKEN.search(login):
+        return login
+
+
 def _active(raw):
     try:
         document = json.loads(raw)
@@ -80,8 +88,8 @@ def _active(raw):
     for row in rows if isinstance(rows, list) else ():
         if not isinstance(row, dict) or row.get("active") is not True or row.get("state") != "success":
             continue
-        login = row.get("login")
-        if isinstance(login, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", login) and not TOKEN.search(login):
+        login = _login_name(row)
+        if login:
             return login, row.get("tokenSource")
     return None
 
@@ -103,8 +111,9 @@ def status(tools, *, timeout=20):
             if not credstore._access("github", "load", root=tools.root):
                 return signed_out
         except ValueError:
-            return dict(signed_out, error="无法解密 GitHub 凭据，请重新登录")
+            return dict(signed_out, invalid=True, error="无法解密 GitHub 凭据，请重新登录")
     login = source = None
+    invalid = None
     offline = True
     try:
         result = tools.run("gh", STATUS, timeout=timeout, cwd=tools.root)
@@ -120,14 +129,16 @@ def status(tools, *, timeout=20):
                 hosts = json.loads(result.stdout).get("hosts")
                 if isinstance(hosts, dict):
                     rows = hosts.get("github.com", [])
-                    signed_out = not rows or any(
-                        re.search(r"invalid token|token .* invalid|bad credentials|http 401",
-                                  str(r.get("error", "")), re.I) for r in rows if isinstance(r, dict))
+                    invalid = next((r for r in rows if isinstance(r, dict)
+                                    and INVALID_TOKEN.search(str(r.get("error", "")))), None)
+                    signed_out = not rows or invalid is not None
             offline = not signed_out
     except (OSError, SetupError, subprocess.SubprocessError, ValueError, AttributeError, TypeError):
         pass
+    row = dict(logged_in=bool(login), login=login, plaintext=False, offline=offline)
+    if invalid is not None:
+        row.update(invalid=True, login=_login_name(invalid))
     if private:
-        row = dict(logged_in=bool(login), login=login, plaintext=False, offline=offline)
         if offline:
             row["error"] = "无法验证 GitHub 登录，请检查网络后重新检测"
         return row
@@ -136,7 +147,7 @@ def status(tools, *, timeout=20):
         insecure = True
     elif login and source != "keyring" and not insecure:
         insecure = None
-    row = dict(logged_in=bool(login), login=login, plaintext=insecure, offline=offline)
+    row["plaintext"] = insecure
     if insecure:
         row["error"] = "gh 已将令牌明文写入 hosts.yml，请修复系统凭据库后重新登录"
     elif insecure is None:
@@ -158,6 +169,7 @@ class SignIn:
 
     def __init__(self, cancelled=None):
         self.cancelled = cancelled or Event()
+        self.reauthenticate = False
         self.closing = False
         self._lock = Lock()
         self._child = None
@@ -218,34 +230,54 @@ def cleanup_login(root):
 
 
 @contextmanager
-def _capture_login(tools, sign_in):
-    if not _portable(tools):
-        yield
-        return
+def _private_hosts(tools):
     folder = locations.gh_dir(tools.root)
     hosts = folder / "hosts.yml"
-    folder.mkdir(parents=True, exist_ok=True)
-    if folder.resolve() != folder or hosts.resolve() != hosts:
+    guard = folder / ".login.guard"
+    if folder.resolve() != folder or hosts.resolve() != hosts or guard.resolve() != guard:
         raise SetupError("私有 gh 配置不允许链接")
-    with _mutex(folder / ".login.guard", wait=0):
+    with _mutex(guard, wait=0):
         # Discard stale output from an interrupted login. Never import a
         # shared hosts file or reuse its token after a failed login.
         hosts.unlink(missing_ok=True)
         try:
-            completed = Event()
-            yield completed
-            if completed.is_set() and not sign_in.cancelled.is_set() and hosts.is_file() and hosts.resolve() == hosts:
-                tokens = set(re.findall(rb"(?m)^ +oauth_token: *([A-Za-z0-9_-]+) *\r?$", hosts.read_bytes()))
-                if len(tokens) == 1:
-                    credstore._access("github", "save", tokens.pop(), root=tools.root)
+            yield hosts
         finally:
             hosts.unlink(missing_ok=True)
+
+
+@contextmanager
+def _capture_login(tools, sign_in):
+    if not _portable(tools):
+        yield
+        return
+    with _private_hosts(tools) as hosts:
+        completed = Event()
+        yield completed
+        if completed.is_set() and not sign_in.cancelled.is_set():
+            output = hosts.read_bytes() if hosts.is_file() and hosts.resolve() == hosts else b""
+            tokens = set(re.findall(rb"(?m)^ +oauth_token: *([A-Za-z0-9_-]+) *\r?$", output))
+            if len(tokens) != 1:
+                raise SetupError("GitHub 登录未完成，请检查网络或重新登录")
+            credstore._access("github", "save", tokens.pop(), root=tools.root)
+
+
+def can_logout(tools):
+    return sys.platform == "win32" and _portable(tools)
+
+
+def logout(tools):
+    """Drop only this install's sealed token. gh auth logout could touch a shared keyring."""
+    if not can_logout(tools):
+        raise ValueError
+    with _private_hosts(tools):
+        credstore._local_access("github", "delete", root=tools.root)
 
 
 def login(tools, report, sign_in=None):
     sign_in = sign_in or SignIn()
     prior = status(tools)
-    if prior["logged_in"] or prior["plaintext"] is not False or prior["offline"]:
+    if (prior["logged_in"] and not sign_in.reauthenticate) or prior["plaintext"] is not False or prior["offline"]:
         return prior
     data = locations.data_dir(tools.root)
     data.mkdir(exist_ok=True)
@@ -278,7 +310,8 @@ def login(tools, report, sign_in=None):
                         break
                     Thread(target=_open_device_page, args=(webbrowser.open, sign_in.cancelled),
                            name="dotbridge-browser", daemon=True).start()
-            if child.wait() == 0 and completed is not None:
+            success = child.wait() == 0
+            if success and completed is not None:
                 completed.set()
         finally:
             timer.cancel()
@@ -292,6 +325,11 @@ def login(tools, report, sign_in=None):
         if opened:
             raise SetupError("等待 GitHub 授权超时。请重新登录，在浏览器中输入新验证码并完成授权。")
         raise SetupError("获取 GitHub 验证码超时。请检查网络和代理设置后重新登录。")
+    # A failed retry leaves the previous account intact. Its presence cannot prove success.
+    if prior["logged_in"] and (not success or sign_in.cancelled.is_set()):
+        if sign_in.cancelled.is_set():
+            raise Cancelled
+        raise SetupError("GitHub 登录未完成，请检查网络或重新登录")
     # Whether gh finished just before it was stopped is for gh to say, not for the request to cancel.
     final = status(tools)
     if not final["logged_in"] and "error" not in final:

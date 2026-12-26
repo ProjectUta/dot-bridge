@@ -1,12 +1,13 @@
 """Data and window operations exposed by the full client."""
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from datetime import date, datetime
 from functools import wraps
 import json
 from pathlib import Path
 import os
+import secrets
 import subprocess
 import sys
 import time
@@ -15,7 +16,7 @@ from . import apibackends, credstore, device_mail, devices, updates
 from . import device_files, device_project, discovery, groupinfo, hooks, locations, projects, remote_groups, remote_live
 from .setupapi import SETUP_STEPS, SetupApi
 from .bridgeroot import bridge_root, paths
-from .groups import analysis_allowed, group_github, group_key, group_label, require_writable
+from .groups import analysis_allowed, group_github, group_key, group_label, require_writable, shown_names
 from . import parser
 from .parser import valid_filename
 from . import repoinfo
@@ -28,9 +29,11 @@ SETUP_METHODS = ("client_handshake", "client_preferences", "client_set_preferenc
                   "client_devices_status", "client_devices_discover", "client_devices_start_preview",
                   "client_devices_start_confirm", "client_setup_status", "client_setup_install", "client_setup_install_poll",
                   "client_setup_gh_login", "client_setup_gh_poll", "client_setup_gh_cancel", "client_setup_open_cli",
+                  "client_setup_open_desktop",
                   "client_group_project_folders", "client_open_project_folder", "client_link_workdir",
-                  "client_api_providers", "client_api_save", "client_api_delete", "client_api_test")
+                  "client_api_list", "client_api_save", "client_api_delete", "client_api_test", "client_api_fetch_models")
 CLIENT_METHODS = SETUP_METHODS + ("open_setup_wizard", "client_setup_health", "client_devices_preview", "client_devices_confirm",
+                  "client_settings_gh_status", "client_settings_gh_logout",
                   "client_device_pick_files", "client_devices_choose_folder", "client_device_choose_save_path",
                   "client_device_save_screenshot",
                   "client_device_stage_begin", "client_device_stage_chunk",
@@ -50,8 +53,8 @@ CLIENT_METHODS = SETUP_METHODS + ("open_setup_wizard", "client_setup_health", "c
                   "client_groups", "client_discovered", "client_discovery_ignore",
                   "client_letters", "client_body", "client_search_messages", "client_status", "client_theme",
                   "set_theme", "set_tray_enabled", "client_uninstall", "set_close_action", "set_hotkey", "set_remarks",
-                  "set_reminder_mode", "set_group_label", "client_auto_handoff", "client_set_auto_handoff",
-                  "client_unlink_workdir",
+                  "set_reminder_mode", "client_set_auto_popup", "set_group_label", "client_auto_handoff",
+                  "client_set_auto_handoff", "client_unlink_workdir",
                   "client_choose_workdir", "client_workdir_candidates", "client_scan_now",
                   "client_open_group", "client_chat_target", "client_chat_focus",
                   "client_open_review", "drawer_data", "chat_data", "open_chat", "close_chat", "toggle_drawer", "star_topic",
@@ -100,13 +103,6 @@ def _roster(listed):
 
 QUIET_AFTER = 14 * 86400   # a group with no new letter for this long, and nothing to do, goes under "quiet"
 BANDS = ("active", "muted", "quiet")
-
-
-def shown_names(labels):
-    """The name each group is shown by ({key: label} → {key: name}): its label, or "label · key" when another group's
-    label is the same but for case, so that two groups never look alike in the sidebar, the chat card or a send."""
-    count = Counter(label.casefold() for label in labels.values())
-    return {key: f"{label} · {key}" if count[label.casefold()] > 1 else label for key, label in labels.items()}
 
 
 def activity_time(arrived, last_activity, now):
@@ -234,7 +230,7 @@ class ClientApi(SetupApi):
         return projects.choose(self._store, peer, project_id)
 
     def client_devices_messages(self, peer, project="all"):
-        return device_mail.messages(self._store, peer, project)
+        return device_mail.messages(self._store, peer, project, config=self._config)
 
     @_api_write
     def client_devices_send(self, values):
@@ -476,45 +472,80 @@ class ClientApi(SetupApi):
                  and analysis_allowed(repo, state["repos"].get(item["repo"], {})))
         return dict(analysis_state="none", analysis_notice=i18n.t("no_ai_notice", lang), handoff_ready=ready)
 
-    def client_api_providers(self):
-        return backends.analysis_options(self._config, self._store.data)
+    def client_api_list(self):
+        from . import setupapi, tools
+        config = self._config
+        rows = []
+        for name in tools.IDS:
+            cli = setupapi.cli_status(config, name)
+            rows.append(dict(id=name, kind="cli", label=cli["label"], installed=cli["installed"],
+                             logged_in=cli["logged_in"]))
+            rows.append(dict(id=name, kind="app", label=cli["label"], installed=tools.app(name).installed,
+                             logged_in=None))
+        return dict(ok=True, tools=rows, catalog=apibackends.CATALOG,
+                    api=[apibackends.status(config, name) for name in apibackends.entries(config)])
 
     @_api_write
-    def client_api_save(self, provider, key, model=None, base_url=None):
+    def client_api_save(self, entry, key=None):
         from .groupadmin import _read_config
         from .state import FileLock, _mutex, write_json
         path = self._group_config_path()
         with FileLock(self._store.data / "scan.lock"), _mutex(self._store.guard):
             config = _read_config(path)
-            fields = apibackends.proposed(config, provider, key, model, base_url)
             entries = config.setdefault("api_backends", {})
             if not isinstance(entries, dict):
                 raise ValueError("config.json 的 api_backends 必须是对象")
-            entries[provider] = fields
-            with credstore.replacing(provider, key, fields["base_url"]):
+            fields = apibackends.proposed(config, entry, key)
+            name = entry.get("id")
+            if not name:
+                name = "api-" + secrets.token_hex(4)
+                while name in entries:
+                    name = "api-" + secrets.token_hex(4)
+            entries[name] = fields
+            with credstore.replacing(name, key, fields["base_url"]) if key else nullcontext():
                 write_json(path, config)
             self._config["api_backends"] = entries
-        return dict(ok=True, configured=True)
+        return dict(ok=True, id=name)
 
     @_api_write
-    def client_api_delete(self, provider):
-        from .state import _mutex
-        with _mutex(self._store.data / ".settings.guard"):
+    def client_api_delete(self, id):
+        from .groupadmin import _read_config
+        from .state import FileLock, _mutex, write_json
+        path, data = self._group_config_path(), self._store.data
+        with FileLock(data / "scan.lock"), _mutex(self._store.guard), _mutex(data / prefs.GUARD):
+            config = _read_config(path)
+            if not apibackends.is_entry_id(id) or id not in apibackends.entries(config):
+                raise ValueError(i18n.t("arg_invalid", self._lang()))
             try:
                 active = backends.read_settings(self._store.data).get("ai_backend")
             except FileNotFoundError:
                 active = None
-            if active == provider:
-                raise ValueError(i18n.t("active_key", self._lang()))
-            credstore.delete(provider)
+            entries = config["api_backends"].copy()
+            del entries[id]
+            with credstore.deleting(id):
+                write_json(path, dict(config, api_backends=entries))
+                if active == id:
+                    try:
+                        # Pause for a new choice. Deleting a backend never confirms skipping analysis.
+                        prefs._write_locked(data, dict(ai_backend="none", ai_choice_pending=True))
+                    except Exception:
+                        write_json(path, config)
+                        raise
+            self._config["api_backends"] = entries
         return {"ok": True}
 
-    def client_api_test(self, provider, key=None, model=None, base_url=None):
+    def client_api_test(self, entry, key=None):
         try:
-            apibackends.test_connection(self._config, provider, key, model, base_url)
+            apibackends.test_connection(self._config, entry, key)
         except ValueError as error:
             return {"ok": False, "error": str(error)}
         return {"ok": True}
+
+    def client_api_fetch_models(self, entry, key=None):
+        try:
+            return dict(ok=True, models=apibackends.fetch_models(self._config, entry, key))
+        except ValueError as error:
+            return dict(ok=False, error=str(error))
 
     @contextmanager
     def _view_round(self, version):
@@ -598,6 +629,7 @@ class ClientApi(SetupApi):
             mode, follow = backends.reminder_setting(settings, group)
             summary = dict(group=group, label=label, me=repo["me"], scope=repo.get("scope", "repo"),
                            reminder_mode=mode, reminder_follow=follow, last_activity=None,
+                           auto_popup=prefs.value(settings, "auto_popup").get(group) is True,
                             exposure=repoinfo.exposure(state, repo.get("github")),
                             activity=activity_time(arrived.get(group), None, now))
             info = groupinfo.of(state, group)
@@ -727,6 +759,8 @@ class ClientApi(SetupApi):
         self._chat_cache.clear()
         self._drawer_cache = None
         self._seen_heads.clear()
+        with self._round_lock:
+            self._round_data = None
 
     def client_write_request(self, key, preview=None, confirmed=False):
         from .invites import request_access
@@ -1032,6 +1066,8 @@ class ClientApi(SetupApi):
         if group_info is not None and not isinstance(group_info, dict):
             raise ValueError(i18n.t("arg_invalid", self._lang()))
         about = {k: group_info.get(k) for k in ("name", "purpose", "project")} if group_info else {}
+        if about.get("purpose") == "":
+            about["purpose"] = None
         return create_subgroup(self._group_config_path(), self._store, link, group, platform=platform,
                                branch=branch, workdir=workdir, clone_dir=clone_dir, **about)
 
@@ -1640,6 +1676,24 @@ class ClientApi(SetupApi):
         backends.update_group_setting(self._store.data, "remarks", group, lambda _: cleaned)
         return {"ok": True, "remarks": cleaned}
 
+    def _save_group_choice(self, field, group, choice):
+        def override(_):
+            # Removal holds the same settings lock. A stale window cannot restore a removed group.
+            if self._config_path is not None:
+                from .groupadmin import _read_config
+                if not any(group_key(r) == group for r in _read_config(self._config_path)["repos"]):
+                    raise ValueError(i18n.t("missing_repo", self._lang()))
+            return choice
+
+        return backends.update_group_setting(self._store.data, field, group, override)
+
+    def client_set_auto_popup(self, group, on):
+        if not isinstance(on, bool) or group is None:
+            raise ValueError(i18n.t("arg_invalid", self._lang()))
+        group = self._settings_group(group)
+        self._save_group_choice("auto_popup", group, on or None)
+        return dict(ok=True, group=group, auto_popup=on)
+
     def set_reminder_mode(self, mode, group=None):
         if mode not in backends.REMINDER_MODES and not (group is not None and mode == "follow"):
             raise ValueError(i18n.t("arg_invalid", self._lang()))
@@ -1648,16 +1702,7 @@ class ClientApi(SetupApi):
             result = dict(ok=True, reminder_mode=mode)
         else:
             group = self._settings_group(group)
-
-            def override(_):
-                # 移除群也持有设置锁。旧窗口不能把刚清理的群覆盖写回来。
-                if self._config_path is not None:
-                    from .groupadmin import _read_config
-                    if not any(group_key(r) == group for r in _read_config(self._config_path)["repos"]):
-                        raise ValueError(i18n.t("missing_repo", self._lang()))
-                return None if mode == "follow" else mode
-
-            settings = backends.update_group_setting(self._store.data, "group_reminder_modes", group, override)
+            settings = self._save_group_choice("group_reminder_modes", group, None if mode == "follow" else mode)
             effective, follow = backends.reminder_setting(settings, group)
             result = dict(ok=True, reminder_mode=effective, group=group, follow=follow)
         health.ring(self._store.data)
@@ -1725,6 +1770,7 @@ class ClientApi(SetupApi):
     def client_chat_focus(self, group, focus=None):
         target = self._group_chat_target(group, focus)
         self._chat_target = target
+        self._chat_cache.pop(group, None)
         self._remember_chat_group(group)
         return {"ok": True, **target}
 
@@ -1739,7 +1785,7 @@ class ClientApi(SetupApi):
             raise ValueError(i18n.t("arg_invalid", self._lang()))
         return self._show_chat(target, started_ms, page=True)
 
-    def _show_chat(self, target, started_ms, *, page=False):
+    def _show_chat(self, target, started_ms, *, page=False, quiet=False):
         """page: the sidebar's page asks. It goes on working after the sidebar has been put away or closed, and opens
         a group that was added meanwhile. No window comes up then: the card comes back with the sidebar."""
         with self._window_lock:
@@ -1749,10 +1795,13 @@ class ClientApi(SetupApi):
             self._leaving.reopen()
             self._chat_target = target
             if "group" in target:
+                self._chat_cache.pop(target["group"], None)
                 self._remember_chat_group(target["group"])
             self._chat_restore = None
             self._chat_open = True
-            if self._present_chat is not None:
+            if quiet:
+                self._present_chat(True, target, started_ms, quiet=True)
+            elif self._present_chat is not None:
                 self._present_chat(True, target, started_ms)
             elif self._chat_window is not None:
                 self._chat_window.set_title(f"Dot Bridge · {target['label']}")

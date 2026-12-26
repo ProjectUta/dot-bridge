@@ -1530,7 +1530,9 @@ class Delivery(unittest.TestCase):
         return item
 
     def test_an_api_is_listed_for_cards_only_and_only_advises_without_local_paths(self):
-        provider = next(iter(handoff.apibackends.LABELS))
+        provider = "api-00112233"
+        self.config["api_backends"] = {provider: dict(label="Review", provider="custom", format="openai",
+                                                     model="m", models=["m"], base_url="https://api.example.invalid/v1")}
         host = dict(base_url="https://api.example.invalid/v1")
         self.enterContext(patch.object(handoff, "available_targets", return_value=["codex-cli"]))
         self.enterContext(patch.object(handoff.backends, "option", side_effect=lambda _, key: dict(available=key == provider)))
@@ -1539,6 +1541,7 @@ class Delivery(unittest.TestCase):
         self.assertEqual([o["id"] for o in view["options"]], ["codex-cli", "file", "clipboard", provider])
         self.assertEqual({k: view["options"][-1][k] for k in ("kind", "folder", "host")},
                          dict(kind="api", folder="no", host="api.example.invalid"))
+        self.assertEqual(view["options"][-1]["label"], "Review")
         self.assertNotEqual(view["suggested"], provider)
         for plain in (handoff.targets(self.config, self.store.data, devices=True),
                       handoff.targets(self.config, self.store.data)):
@@ -1571,12 +1574,15 @@ class Delivery(unittest.TestCase):
         reply = handoff.note_path(self.store, record["note"]).read_text(encoding="utf-8")
         self.assertTrue(reply.startswith("# Advice from ") and "Review changes" in reply and "check tests" in reply)
         row, = mail.messages(self.store, self.peer["id"])["messages"]
+        self.assertEqual(api.client_devices_messages(self.peer["id"])["messages"][0]["handoffs"][0]["label"], "Review")
         # Advice does not continue the card; it is still unread and can be continued.
         self.assertEqual((row["card_state"], row["read"], row["handoffs"][0]["outcome"]), ("pending", False, "advised"))
         self.assertEqual(self.store.read()["outbox"], {})
 
     def test_a_card_goes_to_an_api_an_ai_and_again_after_it_is_marked_as_read(self):
-        provider = next(iter(handoff.apibackends.LABELS))
+        provider = "api-1234abcd"
+        self.config["api_backends"] = {provider: dict(label="Advice", provider="custom", format="openai",
+                                                     model="m", models=["m"], base_url="https://api.example.invalid/v1")}
         item = self.card_item()
         key = self.store.key("devices", item["id"])
         api = webui.Api(self.config, self.store)
