@@ -46,7 +46,7 @@ ALLOWED = {
     ("swall/i18n.py", 'settings.get("language")'):
         "i18n.effective: a saved language this version does not know is Chinese, not the system's",
     ("swall/clientapi.py", 'read_settings(self._store.data).get("ai_backend")'):
-        "deleting an API key: the key of the backend saved as chosen stays, also while the analysis is paused",
+        "deleting an API entry resets a matching saved choice, even while analysis is paused",
     ("swall/portable.py", '"tray_enabled" not in saved'):
         "a portable copy's first start: a new copy starts at sign-in unless the user chose already",
     ("swall/portable.py", 'saved["tray_enabled"]'):

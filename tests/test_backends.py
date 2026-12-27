@@ -161,11 +161,11 @@ class BackendTests(unittest.TestCase):
 
     def test_api_selection_requires_config_and_key_and_never_resolves_a_cli(self):
         from swall import apibackends, credstore
-        config = {"api_backends": apibackends.DEFAULTS}
+        config = {"api_backends": {key: dict(row, model="custom") for key, row in apibackends.DEFAULTS.items()}}
         with patch.object(credstore, "_load", return_value=None) as load:
             for name in apibackends.LABELS:
-                self.assertIn(name, backends.ANALYSIS_LABELS)
-                self.assertEqual(backends.LABELS.get(name), apibackends.LABELS[name])
+                self.assertTrue(backends.is_analysis_id(name))
+                self.assertEqual(backends.label(name, "zh", config), apibackends.LABELS[name])
                 self.assertFalse(backends.option(config, name)["available"])
                 with self.assertRaisesRegex(ValueError, "密钥"):
                     backends.save_selection(config, self.data, name)
@@ -178,7 +178,7 @@ class BackendTests(unittest.TestCase):
                 self.assertEqual(backends.selection({}, self.data), (name, ""))
                 self.assertNotIn(load.return_value, str(backends.read_settings(self.data)))
                 load.return_value = None
-        for entry in ({"model": "test"}, {"base_url": "https://example.invalid"}, {}):
+        for entry in ({"model": "test"}, {"base_url": "https://example.invalid"}, {"model": ""}):
             with patch.object(credstore, "_load", return_value="canary-key-1234"):
                 self.assertFalse(backends.option({"api_backends": {"api-openai": entry}}, "api-openai")["available"])
 

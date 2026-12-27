@@ -3,11 +3,7 @@
   "update_source": "ProjectUta/dot-bridge",
   "claude_path": "%USERPROFILE%\\.local\\bin\\claude.exe",
   "ai_backend": "claude",
-  "api_backends": {
-    "api-anthropic": {"model": "claude-haiku-5-5", "base_url": "https://api.anthropic.com/v1"},
-    "api-openai": {"model": "gpt-5.4-mini", "base_url": "https://api.openai.com/v1"},
-    "api-gemini": {"model": "gemini-3.6-flash", "base_url": "https://generativelanguage.googleapis.com/v1beta"}
-  },
+  "api_backends": {},
   "codex_path": "codex",
   "agy_path": "agy",
   "antigravity_project": "",

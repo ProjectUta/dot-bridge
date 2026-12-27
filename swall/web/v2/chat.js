@@ -798,7 +798,13 @@
   function restoreOutboxDraft(msg) {
     var visit = state.groupVisit;
     window.DotBridgeData.outboxDraft(msg.outbox_id).then(function (res) {
-      if (visit !== state.groupVisit) return;
+      if (visit !== state.groupVisit) {
+        if (res.ok) {
+          returnedDrafts.set(res.group, Object.assign({}, res, { replaceId: msg.outbox_id }));
+          if (res.group === state.groupId) applyReturnedDraft();
+        }
+        return;
+      }
       if (!res.ok) return showToast(res.error || T("chat.draft_read_failed"));
       if (composerInputEl.value && composerInputEl.value !== res.body) {
         showToast(T("chat.draft_input_busy"));
@@ -812,11 +818,10 @@
   // before it went out (sent again, it is a new letter: id null; its subject is kept all the same).
   function fillComposer(res, outboxId) {
     clearReplyTarget(false);
-    if (res.reply_to) activateReplyForMessage({ filename: res.reply_to });
+    if (res.reply_to) activateReplyForMessage(findMessageByFilename(res.reply_to));
     state.typeIdx = Math.max(0, MSG_TYPES.indexOf(res.letter_type));
-    state.mentionOn = res.mention;
-    chipMentionEl.classList.toggle("is-on", state.mentionOn);
-    chipMentionEl.setAttribute("aria-pressed", String(state.mentionOn));
+    setMention(res.mention);
+    state.loadedGroupId = state.groupId;
     state.selectedRecipients = res.to.slice();
     state.editingOutbox = { id: outboxId || null, group: state.groupId, subject: res.subject };
     composerInputEl.value = res.body;
@@ -2243,14 +2248,13 @@
     part(acts, "actions").className = "msg-actions";
     // The actions seen since the letter was opened. One that is done with (read, handed off, the reply field is
     // open) goes grey in its place until the letter is closed: the others and the text below do not move.
-    // fresh: the first drawing since the letter was opened. What is offered then stays, greyed when done; nothing
-    // new joins the row while it is open (it would move what is below): unread here or unignored, the letter waits
-    // again, and its other actions are there once it is opened again. So too the record's lines below.
+    // fresh: the first drawing since the letter was opened. Cancelling a pending receipt brings back Mark as read.
+    // Other new actions wait until the letter is opened again so they do not move the text below.
     var fresh = !state.actionsOffered;
     var offered = state.actionsOffered = state.actionsOffered || {};
     var now = {};
     function offer(name, btn, label) {
-      if (!fresh && !offered[name]) return;
+      if (!fresh && !offered[name] && !(name === "read" && offered.readPending)) return;
       now[name] = btn;
       offered[name] = label;
     }
@@ -2270,6 +2274,7 @@
       });
       offer("read", readBtn, "chat.mark_read_btn");
     }
+    offered.readPending = msg.read_pending;
 
     var handoffs = Array.isArray(msg.handoffs) ? msg.handoffs : [];
     var lastHandoff = handoffs.length ? handoffs[handoffs.length - 1] : null;
@@ -2620,9 +2625,10 @@
     // Everyone in the group but me is listed, the muted ones too; those are not chosen by default.
     var others = allMembers.filter(function (m) { return m.id !== me && !m.departed; });
     state.otherMembers = others;
+    if (state.data.load_failed) return;
 
     if (state.loadedGroupId !== gid) {
-      state.loadedGroupId = gid;
+      state.loadedGroupId = others.length ? gid : null;
       state.selectedRecipients = defaultRecipients().map(function (m) { return m.id; });
     } else {
       var validIds = others.map(function (m) { return m.id; });
@@ -3228,6 +3234,7 @@
         if (noticeText || m.pending) drawn.notice = { text: noticeText, lang: DotBridgeI18n.lang() };
         else if (drawn.notice && drawn.notice.lang === DotBridgeI18n.lang()) noticeText = drawn.notice.text;
       }
+      if (m.analysis_failed) noticeText = T("chat.analysis_failed");
       if (noticeText) {
         var notice = document.createElement("div");
         notice.className = "msg-format-error";
@@ -3458,10 +3465,15 @@
         var statusParts = [];
         if (preview.status_path) statusParts.push(preview.status_path);
         if (preview.status_new_text) {
-          sendConfirmStatusEl.textContent = T("chat.status_new_profile", { path: preview.status_path });
+          clearChildren(sendConfirmStatusEl);
+          var profile = document.createElement("details");
+          var summary = document.createElement("summary");
+          summary.textContent = T("chat.status_new_profile", { path: preview.status_path });
+          profile.appendChild(summary);
           var profilePreview = document.createElement("pre");
           profilePreview.textContent = preview.status_new_text;
-          sendConfirmStatusEl.appendChild(profilePreview);
+          profile.appendChild(profilePreview);
+          sendConfirmStatusEl.appendChild(profile);
         } else {
           if (preview.status_line) statusParts.push(preview.status_line);
           sendConfirmStatusEl.textContent = T("chat.status_update", { detail: statusParts.join(" · ") });
@@ -3514,6 +3526,7 @@
         ? preview.text
         : draftSpec.text;
       sendConfirmEl.classList.remove("is-hidden-el");
+      sendConfirmPreviewEl.parentNode.scrollTop = 0;
       // The confirmation takes the composer's place: the input and its Send come back with "back to edit". The
       // focus goes to the panel, not to a button, so a stray Enter sends nothing.
       composerEl.classList.add("is-confirming");
@@ -3535,6 +3548,12 @@
     if (!val) {
       showToast(T("chat.body_required"));
       composerInputEl.focus();
+      return;
+    }
+    if (!state.otherMembers.length && normalizeMembers(state.data && state.data.members).some(function (m) {
+      return m.id === state.me && !m.departed;
+    })) {
+      showToast(T("chat.only_member"));
       return;
     }
     if (!state.selectedRecipients.length) {
@@ -3560,19 +3579,11 @@
     });
   }
 
-  // 底部输入框的回复发出（或已进发送队列）后退出回复，和点回复条的 ✕ 一样：
-  // 收件人、类型回到回复前的普通写信，光标回到输入框。发送失败时不调用，回复状态和草稿都留着。
-  function endReplyAfterSend(draft) {
-    if (draft.kind !== "message" || !draft.replyTo) return;
-    if (!state.replyTarget || state.replyTarget.filename !== draft.replyTo) return;
-    clearReplyTarget(true);
-    composerInputEl.focus();
-  }
-
   function confirmSend() {
     if (!state.pendingDraft) return;
     var draft = state.pendingDraft;
     var visit = state.groupVisit;
+    var sent = draft.kind === "message" ? JSON.stringify(composerSnapshot()) : null;
     hideSendConfirm(false);
     sendingGroups.add(draft.group);
     renderComposerChrome();
@@ -3598,23 +3609,29 @@
         showToast(res.error || T(draft.kind === "reply" ? "chat.reply_send_failed" : "chat.send_failed"));
         return;
       }
-      if (visit !== state.groupVisit) {
-        // The input now belongs to another conversation. Only retire the saved copy we sent.
-        if (draft.kind === "message" && (composerDrafts.get(draft.group) || "").trim() === draft.text.trim()) {
+      if (sent) {
+        var active = state.groupId === draft.group && !(devicesChat && devicesChat.isActive());
+        var current = active ? composerSnapshot() : composerDrafts.get(draft.group);
+        // A later edit (even just a change of recipients) belongs to the next letter.
+        if (JSON.stringify(current) === sent) {
           composerDrafts.delete(draft.group);
+          if (active) {
+            restoreComposer(draft.group);
+            syncGroupMembers();
+            renderRecipientPicker();
+            renderReplyBar();
+            if (draft.replyTo) composerInputEl.focus();
+          }
         }
-        return;
       }
+      if (visit !== state.groupVisit) return;
       if (res && res.queued) {
-        if (draft.sourceInput && draft.sourceInput.value.trim() === draft.text.trim()) draft.sourceInput.value = "";
-        if (state.editingOutbox && state.editingOutbox.id === draft.replaceId) state.editingOutbox = null;
         if (draft.kind === "reply") {
           chatFeedEl.querySelectorAll(".reply-inline-input[data-reply-for]").forEach(function (field) {
             if (field.getAttribute("data-reply-for") === draft.replyTo && field.value.trim() === draft.text.trim()) field.value = "";
           });
         }
         showToast(T("chat.send_queued"));
-        endReplyAfterSend(draft);
         if (!composerInputEl.value) applyReturnedDraft();
         return;
       }
@@ -3625,8 +3642,6 @@
         refreshLocal();
         showToast((res && res.message) || T("chat.reply_added"));
       } else {
-        composerInputEl.value = "";
-        endReplyAfterSend(draft);
         refreshLocal().then(function () {
           scrollToEnd();
           updateJumpLatestVisibility();
@@ -3739,6 +3754,7 @@
         suspicious_instructions: m.suspicious_instructions || [],
         handoff_ready: m.handoff_ready,
         analysis_notice: m.analysis_notice,
+        analysis_failed: m.analysis_failed,
         key_points: Array.isArray(m.key_points) ? m.key_points : [],
         reply_count: typeof m.reply_count === "number" ? m.reply_count : 0,
         read_by_me: typeof m.read_by_me === "boolean" ? m.read_by_me : null,
@@ -3811,6 +3827,37 @@
   }
 
   var composerDrafts = new Map();
+
+  function composerSnapshot() {
+    return {
+      text: composerInputEl.value,
+      reply: state.replyTarget,
+      beforeReply: state.savedRecipientsBeforeReply,
+      recipients: state.loadedGroupId ? state.selectedRecipients.slice() : null,
+      mention: state.mentionOn,
+      typeIdx: state.typeIdx,
+      editing: state.editingOutbox || null
+    };
+  }
+
+  function restoreComposer(group) {
+    var draft = composerDrafts.get(group);
+    composerInputEl.value = draft ? draft.text : "";
+    state.replyTarget = draft ? draft.reply : null;
+    state.savedRecipientsBeforeReply = draft ? draft.beforeReply : null;
+    state.editingOutbox = draft ? draft.editing : null;
+    state.typeIdx = draft ? draft.typeIdx : MSG_TYPES.length - 1;
+    setMention(draft && draft.mention);
+    state.loadedGroupId = draft && draft.recipients ? group : null;
+    state.selectedRecipients = state.loadedGroupId ? draft.recipients.slice() : [];
+  }
+
+  function hasComposerDraft() {
+    return composerInputEl.value || state.replyTarget || state.editingOutbox || state.mentionOn ||
+      state.typeIdx !== MSG_TYPES.length - 1 ||
+      JSON.stringify(state.selectedRecipients) !== JSON.stringify(defaultRecipients().map(function (m) { return m.id; }));
+  }
+
   // A returned draft waits until its own group is shown and the composer is free.
   var returnedDrafts = new Map();
   function applyReturnedDraft() {
@@ -3819,7 +3866,7 @@
     var typed = composerInputEl.value.trim();
     if (typed && typed !== (draft.body || "").trim()) return;
     returnedDrafts.delete(state.groupId);
-    fillComposer(draft, null);
+    fillComposer(draft, draft.replaceId);
   }
 
   function leaveGroup() {
@@ -3827,7 +3874,10 @@
     state.groupVisit++;
     window.DotBridgeHandoff.leave();
     state.bodyLoading = {};
-    if (state.groupId) composerDrafts.set(state.groupId, composerInputEl.value);
+    if (state.groupId) {
+      if (hasComposerDraft()) composerDrafts.set(state.groupId, composerSnapshot());
+      else composerDrafts.delete(state.groupId);
+    }
     setToDropdownOpen(false);
     setMembersPanelOpen(false);
     hideSendConfirm(false);
@@ -3838,7 +3888,7 @@
     if (state.groupId === group) return;
     if (findDialog.open) findDialog.close();
     leaveGroup();
-    composerInputEl.value = composerDrafts.get(group) || "";
+    restoreComposer(group);
   }
 
   var devicesChat = window.DotBridgeDevices
@@ -3971,7 +4021,7 @@
       if (devicesChat && devicesChat.isActive()) {
         devicesChat.exit();
         renderComposerChrome();
-        composerInputEl.value = composerDrafts.get(state.groupId) || "";
+        restoreComposer(state.groupId);
         state.lastDataSig = "";
         backFromDevice = true;
       }
@@ -4025,7 +4075,6 @@
             state.scrollToLatest = true;
             state.reviewState = null;
             state.lastDataSig = "";
-            clearReplyTarget(false);
             renderFeed();
           } else {
             showToast(chatData.error || T("chat.chat_load_failed"));
@@ -4099,11 +4148,6 @@
           state.seenCalled = {};
           state.markReadBusy = {};
           state.ackedKey = null;
-          state.replyTarget = null;
-          state.savedRecipientsBeforeReply = null;
-          // A new letter in a group for chatting (the purpose in its reviewed GROUP.md) starts as 闲聊; a draft
-          // already in the composer is left as it is.
-          if (chatData.purpose === "闲聊" && !composerInputEl.value.trim()) state.typeIdx = MSG_TYPES.indexOf("闲聊");  // i18n: wire
         }
 
         state.me = chatData.me || "";
@@ -4117,6 +4161,12 @@
 
         syncGroupMembers();
         if (groupChanged || backFromDevice) applyReturnedDraft();
+        var keepDraft = (groupChanged || backFromDevice || !state.replyTarget) ? hasComposerDraft()
+          : Boolean(composerInputEl.value || state.editingOutbox);
+        if (state.replyTarget && !findMessageByFilename(state.replyTarget.filename)) {
+          // A missing original turns the reply into a new letter with the same audience.
+          clearReplyTarget(false);
+        }
 
         var prevExpanded = state.expandedId;
         if (parsedFocus.kind === "warning") {
@@ -4125,7 +4175,7 @@
             state.focusId = null;
             if (state.expandedId !== null) {
               state.expandedId = null;
-              clearReplyTarget(true);
+              if (!keepDraft) clearReplyTarget(true);
             }
             state.lastAppliedFocus = parsedFocus.raw;
             state.shouldScrollFocus = true;
@@ -4137,7 +4187,7 @@
             state.expandedId = parsedFocus.filename;
             state.lastAppliedFocus = parsedFocus.raw;
             state.shouldScrollFocus = true;
-            if (prevExpanded !== parsedFocus.filename) {
+            if (prevExpanded !== parsedFocus.filename && !keepDraft) {
               var focusMsg = findMessageByFilename(parsedFocus.filename);
               if (focusMsg) {
                 activateReplyForMessage(focusMsg);
@@ -4159,7 +4209,6 @@
           state.expandedId = null;
           state.focusId = null;
           state.shouldScrollFocus = false;
-          clearReplyTarget(true);
         }
         var sha = chatData.sha || null;
         var revisionChanged = groupChanged || sha !== state.loadedSha;
@@ -4322,10 +4371,14 @@
     });
   });
 
-  chipMentionEl.addEventListener("click", function () {
-    state.mentionOn = !state.mentionOn;
+  function setMention(on) {
+    state.mentionOn = Boolean(on);
     chipMentionEl.classList.toggle("is-on", state.mentionOn);
-    chipMentionEl.setAttribute("aria-pressed", state.mentionOn ? "true" : "false");
+    chipMentionEl.setAttribute("aria-pressed", String(state.mentionOn));
+  }
+
+  chipMentionEl.addEventListener("click", function () {
+    setMention(!state.mentionOn);
     invalidateComposerDraft();
   });
 
@@ -4682,6 +4735,14 @@
   window.DotBridgeV2 = {
     refresh: refresh,
     focus: focusMessage,
+    canSwitchForMail: function () {
+      // Inline replies live in the open letter, outside the per-group composer.
+      var inlineDraft = Array.prototype.some.call(chatFeedEl.querySelectorAll(".reply-inline-input"),
+        function (field) { return Boolean(field.value); });
+      return !inlineDraft && !state.previewRequest && !sendingGroups.has(state.groupId) &&
+        !window.DotBridgeHandoff.isBusy() &&
+        !(devicesChat && devicesChat.isActive() && devicesChat.isBusy());
+    },
     // The window was closed: an open confirmation is a no. What has been confirmed goes on.
     dismiss: function () {
       window.DotBridgeHandoff.leave();

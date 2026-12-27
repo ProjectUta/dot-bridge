@@ -56,23 +56,17 @@
   var settingBackendLabelEl = document.getElementById("setting-backend-label");
   var settingBackendEl = document.getElementById("setting-backend");
   var settingBackendWhyEl = document.getElementById("setting-backend-why");
-  var settingApiPanelEl = document.getElementById("setting-api-panel");
-  var settingApiProtocolLabelEl = document.getElementById("setting-api-protocol-label");
-  var settingApiProtocolEl = document.getElementById("setting-api-protocol");
-  var settingApiUrlLabelEl = document.getElementById("setting-api-url-label");
-  var settingApiUrlEl = document.getElementById("setting-api-url");
-  var settingApiResetEl = document.getElementById("setting-api-reset");
-  var settingApiUrlHintEl = document.getElementById("setting-api-url-hint");
-  var settingApiModelLabelEl = document.getElementById("setting-api-model-label");
-  var settingApiModelEl = document.getElementById("setting-api-model");
-  var settingApiKeyLabelEl = document.getElementById("setting-api-key-label");
-  var settingApiSavedPillEl = document.getElementById("setting-api-saved-pill");
-  var settingApiDeleteEl = document.getElementById("setting-api-delete");
-  var settingApiKeyEl = document.getElementById("setting-api-key");
-  var settingApiKeyHintEl = document.getElementById("setting-api-key-hint");
-  var settingApiFeedbackEl = document.getElementById("setting-api-feedback");
-  var settingApiTestEl = document.getElementById("setting-api-test");
-  var settingApiSaveEl = document.getElementById("setting-api-save");
+  var apiAdd = document.getElementById("setting-api-add");
+  var apiProviderTab = document.getElementById("setting-api-provider-tab");
+  var apiCustomTab = document.getElementById("setting-api-custom-tab");
+  var apiProvider = document.getElementById("setting-api-provider");
+  var apiProtocol = document.getElementById("setting-api-protocol");
+  var apiUrl = document.getElementById("setting-api-url");
+  var apiReset = document.getElementById("setting-api-reset");
+  var apiName = document.getElementById("setting-api-name");
+  var apiModel = document.getElementById("setting-api-model");
+  var apiKey = document.getElementById("setting-api-key");
+  var apiMessage = document.getElementById("setting-api-feedback");
   var settingHandoffEl = document.getElementById("setting-handoff");
   var settingAutoPauseBtnEl = document.getElementById("setting-auto-pause-btn");
   var handoffDefaultBtnEl = document.getElementById("handoff-default-btn");
@@ -680,16 +674,8 @@
     });
   }
 
-  var HTTPS_PREFIX = "https:" + "//";
-  var DRAWER_API_FORMATS = {
-    "api-openai": { name: "OpenAI Chat Completions", base: HTTPS_PREFIX + "api.openai.com/v1", path: "/chat/completions" },
-    "api-anthropic": { name: "Anthropic Messages", base: HTTPS_PREFIX + "api.anthropic.com/v1", path: "/messages" },
-    "api-gemini": { name: "Gemini generateContent", base: HTTPS_PREFIX + "generativelanguage.googleapis.com/v1beta", path: "/models/{model}:generateContent" }
-  };
-  // The backend list's last entry: into the API settings, naming no API (an API not set up is not listed).
-  var API_SETUP = "set-up-api";
-
-
+  var API_PATHS = { openai: "/chat/completions", anthropic: "/messages", gemini: "/models/{model}:generateContent" };
+  var ADD_AI = "add-ai";
 
   function DF(key, vars) {
     return DotBridgeI18n.message("folders", key, vars);
@@ -1064,13 +1050,6 @@
     setupHealth: [],
     setupHealthSeq: 0,
     aiSectionOpen: false,
-    apiProviders: null,
-    apiSelectedProvider: "api-openai",
-    apiDrafts: {},
-    apiFeedback: { kind: "", text: "" },
-    apiBusy: false,
-    apiPendingBackend: null,
-    apiViaEntry: false,   // the API settings were opened with "Set up an API…": the list shows that entry
     projectFoldersByGroup: {},
     activeDrawerDialog: null,
     inviteFlow: {
@@ -1525,7 +1504,8 @@
     if (state.leaveBusy || state.muteBusy) return;
     closeContextMenu();
     resetRemarksState();
-    if (settingApiKeyEl) settingApiKeyEl.value = "";
+    apiKey.value = "";
+    apiDraft = null;
     state.leaveRequest += 1;
     state.leaveLoading = false;
     state.muteRequest += 1;
@@ -2980,6 +2960,88 @@
     return btn;
   }
 
+  function createMenuSwitchItem(opts) {
+    var btn = document.createElement("button");
+    btn.className = "group-menu-item group-menu-toggle";
+    btn.type = "button";
+    btn.setAttribute("role", "menuitemcheckbox");
+    btn.setAttribute("aria-checked", opts.checked ? "true" : "false");
+    btn.setAttribute("aria-busy", opts.busy ? "true" : "false");
+    if (opts.title) {
+      btn.title = opts.title;
+    }
+    if (opts.dataAttr) {
+      btn.setAttribute(opts.dataAttr, "1");
+    }
+
+    var textSpan = document.createElement("span");
+    textSpan.className = "group-menu-text";
+    textSpan.textContent = opts.label;
+    btn.appendChild(textSpan);
+
+    var sw = document.createElement("span");
+    sw.className = "switch-btn group-menu-switch" + (opts.checked ? " is-on" : "");
+    sw.setAttribute("aria-hidden", "true");
+    var knob = document.createElement("span");
+    knob.className = "switch-knob";
+    sw.appendChild(knob);
+    btn.appendChild(sw);
+
+    btn.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      opts.onClick();
+    });
+    return btn;
+  }
+
+  var autoPopupSaving = {};
+
+  function syncGroupAutoPopupControl(gid, on, busy) {
+    if (!groupContextMenuEl || state.menuGroup !== gid) return;
+    var btn = groupContextMenuEl.querySelector("[data-group-auto-popup]");
+    if (!btn) return;
+    btn.setAttribute("aria-checked", on ? "true" : "false");
+    btn.setAttribute("aria-busy", busy ? "true" : "false");
+    var sw = btn.querySelector(".switch-btn");
+    if (sw) sw.classList.toggle("is-on", Boolean(on));
+  }
+
+  function applyGroupAutoPopupValue(groupObj, gid, value) {
+    if (groupObj) groupObj.auto_popup = value;
+    var live = findGroupByKey(gid);
+    if (live) live.auto_popup = value;
+  }
+
+  function toggleGroupAutoPopup(groupObj) {
+    if (!groupObj || !groupObj.group) return;
+    var gid = groupObj.group;
+    if (autoPopupSaving[gid]) return;
+    var current = findGroupByKey(gid) || groupObj;
+    var prev = current.auto_popup === true;
+    var next = !prev;
+    autoPopupSaving[gid] = { pending: next };
+    applyGroupAutoPopupValue(groupObj, gid, next);
+    syncGroupAutoPopupControl(gid, next, true);
+    Promise.resolve().then(function () {
+      return window.DotBridgeData.setAutoPopup(gid, next);
+    }).catch(function (err) {
+      return { ok: false, error: (err && err.message) ? String(err.message) : "" };
+    }).then(function (res) {
+      delete autoPopupSaving[gid];
+      if (!res || res.ok === false) {
+        applyGroupAutoPopupValue(groupObj, gid, prev);
+        syncGroupAutoPopupControl(gid, prev, false);
+        showToast((res && typeof res.error === "string" && res.error.trim()) || T("shell.auto_popup_failed"));
+        return;
+      }
+      var finalOn = typeof res.auto_popup === "boolean" ? res.auto_popup : next;
+      applyGroupAutoPopupValue(groupObj, gid, finalOn);
+      syncGroupAutoPopupControl(gid, finalOn, false);
+      state.lastRenderSig = "";
+      refresh();
+    });
+  }
+
   function selectGroupReminderMode(groupObj, mode) {
     var gid = groupObj.group;
     var label = groupObj.label || gid;
@@ -3056,6 +3118,21 @@
       onClick: function () {
         closeGroupMenu();
         openSubgroupSheet(subgroupRepo);
+      }
+    }));
+
+    addMenuDivider(groupContextMenuEl);
+
+    var autoPopupPending = autoPopupSaving[groupObj.group];
+    var autoPopupOn = autoPopupPending ? autoPopupPending.pending : (groupObj.auto_popup === true);
+    groupContextMenuEl.appendChild(createMenuSwitchItem({
+      label: T("shell.menu_auto_popup"),
+      title: T("shell.menu_auto_popup_tip"),
+      checked: autoPopupOn,
+      busy: Boolean(autoPopupPending),
+      dataAttr: "data-group-auto-popup",
+      onClick: function () {
+        toggleGroupAutoPopup(groupObj);
       }
     }));
 
@@ -4045,6 +4122,7 @@
         scope: g.scope || "",
         reminder_mode: g.reminder_mode || "",
         reminder_follow: g.reminder_follow !== false,
+        auto_popup: g.auto_popup === true,
         readonly: Boolean(g.readonly),
         readonly_reason: g.readonly_reason || "",
         awaiting_write: Boolean(g.awaiting_write),
@@ -4779,30 +4857,200 @@
     });
   }
 
-  function getDrawerApiProvider(id) {
-    var list = (state.apiProviders && Array.isArray(state.apiProviders.providers))
-      ? state.apiProviders.providers
-      : [];
-    var targetId = id || state.apiSelectedProvider;
-    for (var i = 0; i < list.length; i += 1) {
-      if (list[i] && list[i].id === targetId) return list[i];
-    }
-    return list[0] || null;
+  function getActiveBackendLabel() {
+    var settings = state.settings || {};
+    var option = (settings.options || []).find(function (item) { return item.id === settings.backend; });
+    return option ? option.label : DF("ai_unset");
   }
 
-  function getActiveBackendLabel() {
-    var activeId = (state.settings && state.settings.backend) ||
-      (state.apiProviders && state.apiProviders.backend) || "";
-    if (!activeId) return DF("ai_unset");
-    var opts = [];
-    if (state.settings && Array.isArray(state.settings.options)) opts = opts.concat(state.settings.options);
-    if (state.apiProviders && Array.isArray(state.apiProviders.options)) opts = opts.concat(state.apiProviders.options);
-    for (var i = 0; i < opts.length; i += 1) {
-      if (opts[i] && opts[i].id === activeId && opts[i].label) return opts[i].label;
+  var settingsPage = "home";
+  var settingsTitles = {
+    home: "shell.settings_title", signin: "shell.settings_signin",
+    api: "folders.ai_add_api", general: "shell.settings_general", about: "shell.settings_about"
+  };
+  var settingsHeading = document.getElementById("settings-heading");
+  var settingsBack = document.getElementById("settings-back");
+
+  function showSettingsPage(page) {
+    var previous = settingsPage;
+    if (previous === "api") {
+      apiKey.value = "";
+      apiDraft = null;
+      previous = "signin";
     }
-    if (DRAWER_API_FORMATS[activeId]) return DRAWER_API_FORMATS[activeId].name;
-    return activeId;
+    settingsPage = page;
+    Object.keys(settingsTitles).forEach(function (id) {
+      document.getElementById("settings-" + id).classList.toggle("is-hidden-el", id !== page);
+    });
+    settingsBack.classList.toggle("is-hidden-el", page === "home");
+    setKeyText(settingsHeading, settingsTitles[page]);
+    settingsCardEl.scrollTop = 0;
+    ghConfirm.classList.add("is-hidden-el");
+    renderSettingsGh();
+    if (page !== "home") settingsHeading.focus();
+    else if (previous !== "home" && settingsCardEl.classList.contains("is-open")) {
+      document.getElementById("settings-open-" + previous).focus();
+    }
   }
+
+  function renderSettingsSummaries() {
+    if (!ghRequest) return;  // No settings card has been opened yet.
+    var settings = state.settings;
+    var language = settings && (settings.languages || []).find(function (o) { return o.id === settings.language; });
+    var account = ghStatus && ghStatus.login || ghStatusLabel();
+    var signin = document.getElementById("settings-summary-signin");
+    signin.textContent = T("shell.settings_accounts", { account: account, ai: getActiveBackendLabel() });
+    signin.title = signin.textContent;
+    document.getElementById("settings-summary-general").textContent = language ? language.label : "";
+    var st = state.appUpdateStatus;
+    var version = settingUpdateVersionEl.textContent;
+    document.getElementById("settings-summary-about").textContent =
+      st && st.ok !== false && typeof st.available === "string" && st.available.trim()
+        ? T("shell.settings_update_available", { version: version }) : version;
+  }
+
+  function openSettingsSetup(step) {
+    window.DotBridgeData.openSetupWizard(step).then(function (res) {
+      if (res && res.ok === false) {
+        showToast(res.error || DF("ai_op_fail"), 3000);
+        return;
+      }
+      closeAllCards();
+      if (res && res.message) showToast(res.message);
+    }).catch(function () {
+      showToast(DF("ai_op_fail"), 3000);
+    });
+  }
+
+  function settingsGoBack() {
+    showSettingsPage(settingsPage === "api" ? "signin" : "home");
+  }
+
+  function openAddAi() {
+    if (apiData) openApiEditor(null);
+    else showToast(DF("ai_op_fail"));
+  }
+
+  var ghStatus = null;
+  var ghRequest = 0;
+  var ghAction = "";
+  var ghLogin = document.getElementById("setting-gh-login");
+  var ghLogout = document.getElementById("setting-gh-logout");
+  var ghCancel = document.getElementById("setting-gh-cancel");
+  var ghConfirm = document.getElementById("setting-gh-confirm");
+  var ghKeep = document.getElementById("setting-gh-keep");
+
+  function ghStatusLabel() {
+    if (!ghStatus) return T("shell.gh_checking");
+    var labels = {
+      signed_in: "shell.gh_signed_in", signed_out: "shell.gh_signed_out", invalid: "shell.gh_invalid",
+      missing: "shell.gh_missing", insecure: "shell.gh_insecure", offline: "shell.gh_offline"
+    };
+    return T(labels[ghStatus.state] || "shell.gh_failed");
+  }
+
+  function renderSettingsGh() {
+    var status = ghStatus || {};
+    var login = status.login ? status.login + " · " : "";
+    var signingIn = ghAction === "login";
+    document.getElementById("setting-gh-status").textContent = signingIn ? T("shell.gh_wait") : login + ghStatusLabel();
+    var note = document.getElementById("setting-gh-note");
+    note.textContent = status.detail || (status.can_logout === false ? T("shell.gh_shared") : "");
+    note.classList.toggle("is-hidden-el", !note.textContent || signingIn);
+    setKeyText(ghLogin, status.state === "missing" || status.state === "insecure" ? "shell.settings_open_setup" : "shell.gh_relogin");
+    ghLogin.disabled = !ghStatus || Boolean(ghAction);
+    ghLogin.classList.toggle("is-hidden-el", signingIn);
+    ghLogout.classList.toggle("is-hidden-el", !status.can_logout || status.state === "signed_out" || signingIn);
+    ghLogout.disabled = Boolean(ghAction);
+    ghCancel.classList.toggle("is-hidden-el", !signingIn);
+    renderSettingsSummaries();
+  }
+
+  function fetchSettingsGh() {
+    if (ghAction) return;
+    var seq = ++ghRequest;
+    ghStatus = null;
+    renderSettingsGh();
+    window.DotBridgeData.settingsGhStatus().catch(function () { return null; }).then(function (res) {
+      if (seq !== ghRequest) return;
+      ghStatus = res && res.ok !== false ? res : { state: "failed" };
+      renderSettingsGh();
+    });
+  }
+
+  function showGhDevice(res) {
+    var code = res && res.phase === "device" && res.code;
+    document.getElementById("setting-gh-code").textContent = code || "";
+    document.getElementById("setting-gh-url").textContent = code && res.url || "";
+    document.getElementById("setting-gh-device").classList.toggle("is-hidden-el", !code);
+  }
+
+  function finishGhAction(res) {
+    ghAction = "";
+    showGhDevice(null);
+    if (!res || (res.ok === false && res.phase !== "cancelled")) {
+      showToast(res && res.error || T("shell.gh_failed"));
+    }
+    fetchSettingsGh();
+    fetchSetupHealth();
+  }
+
+  // Use the wizard's device job. Only its device phase may display the one-time code.
+  function pollSettingsLogin(job) {
+    window.DotBridgeData.setupGhPoll(job).then(function (res) {
+      if (!res || res.done || res.ok === false) {
+        finishGhAction(res);
+        return;
+      }
+      showGhDevice(ghCancel.disabled ? null : res);
+      setTimeout(function () { pollSettingsLogin(job); }, 750);
+    }).catch(function () { finishGhAction(null); });
+  }
+
+  ghLogin.addEventListener("click", function () {
+    if (ghAction || !ghStatus) return;
+    if (ghStatus.state === "missing" || ghStatus.state === "insecure") {
+      openSettingsSetup(ghStatus.state === "missing" ? "tools" : "github");
+      return;
+    }
+    ghConfirm.classList.add("is-hidden-el");
+    ghAction = "login";
+    ghCancel.disabled = true;
+    renderSettingsGh();
+    window.DotBridgeData.setupGhLogin(true, true).then(function (res) {
+      if (!res || !res.job || res.ok === false) {
+        finishGhAction(res);
+        return;
+      }
+      ghCancel.disabled = false;
+      pollSettingsLogin(res.job);
+    }).catch(function () { finishGhAction(null); });
+  });
+  ghCancel.addEventListener("click", function () {
+    ghCancel.disabled = true;
+    showGhDevice(null);
+    window.DotBridgeData.setupGhCancel().catch(function () { return null; }).then(function (res) {
+      if (!res || res.ok === false) {
+        ghCancel.disabled = false;
+        showToast(T("shell.gh_failed"));
+      }
+    });
+  });
+  ghLogout.addEventListener("click", function () {
+    ghConfirm.classList.remove("is-hidden-el");
+    ghKeep.focus();
+  });
+  ghKeep.addEventListener("click", function () {
+    ghConfirm.classList.add("is-hidden-el");
+    ghLogout.focus();
+  });
+  document.getElementById("setting-gh-signout").addEventListener("click", function () {
+    if (ghAction || !ghStatus || !ghStatus.can_logout || ghConfirm.classList.contains("is-hidden-el")) return;
+    ghConfirm.classList.add("is-hidden-el");
+    ghAction = "logout";
+    renderSettingsGh();
+    window.DotBridgeData.settingsGhLogout(true).then(finishGhAction, function () { finishGhAction(null); });
+  });
 
   function renderSettingsHealth() {
     if (!settingHealthListEl) return;
@@ -4818,8 +5066,9 @@
       var btn = document.createElement("button");
       btn.type = "button";
       btn.className = "setting-health-row";
-      btn.title = DF("health_fix_aria");
-      btn.setAttribute("aria-label", item.message + " " + DF("health_fix_aria"));
+      var signin = item.step === "github" || item.step === "ai" || item.code === "gh_missing";
+      btn.title = signin ? T("shell.settings_signin") : DF("health_fix_aria");
+      btn.setAttribute("aria-label", item.message + " " + btn.title);
 
       var iconWrap = document.createElement("span");
       iconWrap.className = "setting-health-icon";
@@ -4839,17 +5088,13 @@
       btn.appendChild(chev);
 
       btn.addEventListener("click", function () {
-        if (!window.DotBridgeData || typeof window.DotBridgeData.openSetupWizard !== "function") return;
-        window.DotBridgeData.openSetupWizard(item.step || null).then(function (res) {
-          if (res && res.ok === false) {
-            showToast(res.error || DF("ai_op_fail"), 3000);
-            return;
-          }
-          closeAllCards();
-          if (res && res.message) showToast(res.message);
-        }).catch(function () {
-          showToast(DF("ai_op_fail"), 3000);
-        });
+        if (!signin) {
+          openSettingsSetup(item.step || null);
+          return;
+        }
+        state.aiSectionOpen = item.step === "ai";
+        renderSettingsAiSection();
+        showSettingsPage("signin");
       });
 
       settingHealthListEl.appendChild(btn);
@@ -4871,31 +5116,111 @@
     });
   }
 
-  function fetchApiProviders() {
-    if (!window.DotBridgeData || typeof window.DotBridgeData.apiProviders !== "function") {
-      return Promise.resolve(null);
-    }
-    return Promise.resolve(window.DotBridgeData.apiProviders()).then(function (res) {
-      if (res && res.ok !== false) {
-        state.apiProviders = res;
-        var active = (state.settings && state.settings.backend) || res.backend;
-        if (active && DRAWER_API_FORMATS[active] && !state.apiPendingBackend) {
-          state.apiSelectedProvider = active;
-        }
-        renderSettingsAiSection();
-      }
-      return res;
-    }).catch(function () {
-      return null;
+  var apiData = null;
+  var apiLoading = false;
+  var apiListRequest = 0;
+  var apiDraft = null;
+  var apiDeleting = false;
+
+  function fetchApiList() {
+    var seq = ++apiListRequest;
+    apiLoading = true;
+    if (!apiData) renderAiList();
+    return window.DotBridgeData.apiList().catch(function () { return null; }).then(function (res) {
+      if (seq !== apiListRequest) return;
+      apiLoading = false;
+      apiData = res && res.ok ? res : null;
+      renderSettingsAiSection();
     });
   }
 
-  function updateDrawerApiKeyPlaceholder(prov) {
-    if (!settingApiKeyEl || !prov) return;
-    var urlChanged = settingApiUrlEl && settingApiUrlEl.value.trim() !== (prov.base_url || "");
-    settingApiKeyEl.placeholder = (prov.configured && !urlChanged)
-      ? DF("ai_key_placeholder_saved")
-      : DF("ai_key_placeholder_new");
+  function refreshAiSettings() {
+    fetchApiList();
+    fetchSetupHealth();
+    window.DotBridgeData.getSettings().then(renderSettingsModal).catch(function () {
+      showToast(T("shell.settings_load_failed"));
+    });
+  }
+
+  function aiButton(parent, label, click, danger) {
+    var button = document.createElement("button");
+    button.className = danger ? "btn-danger" : "btn-soft";
+    button.type = "button";
+    button.textContent = label;
+    button.addEventListener("click", click);
+    parent.appendChild(button);
+    return button;
+  }
+
+  function aiListRow(list, name, detail) {
+    var row = document.createElement("div");
+    row.className = "setting-api-row";
+    var copy = document.createElement("div");
+    copy.className = "setting-field";
+    var title = document.createElement("span");
+    title.className = "setting-label";
+    title.textContent = name;
+    var sub = document.createElement("span");
+    sub.className = "setting-sub";
+    sub.textContent = detail;
+    copy.append(title, sub);
+    row.appendChild(copy);
+    list.appendChild(row);
+    return row;
+  }
+
+  function confirmApiDelete(row, entry) {
+    clearChildren(row);
+    var note = document.createElement("div");
+    note.className = "setting-label";
+    note.textContent = entry.label + " · " + DF("ai_delete_title");
+    row.appendChild(note);
+    aiButton(row, DF("cancel"), renderAiList).focus();
+    aiButton(row, DF("ai_delete_confirm"), function () {
+      if (apiDeleting) return;
+      apiDeleting = true;
+      renderSettingsAiSection();
+      window.DotBridgeData.apiDelete(entry.id).catch(function () { return null; }).then(function (res) {
+        apiDeleting = false;
+        if (!res || !res.ok) {
+          renderSettingsAiSection();
+          showToast((res && res.error) || DF("ai_op_fail"));
+          return;
+        }
+        refreshAiSettings();
+      });
+    }, true);
+  }
+
+  function renderAiList() {
+    var list = document.getElementById("setting-ai-list");
+    clearChildren(list);
+    apiAdd.disabled = !apiData || apiDeleting;
+    if (!apiData) {
+      var status = aiListRow(list, T(apiLoading ? "shell.loading" : "shell.settings_load_failed"), "");
+      if (!apiLoading) aiButton(status, T("common.retry"), fetchApiList);
+      return;
+    }
+    var selected = chosenBackend(state.settings);
+    apiData.api.forEach(function (entry) {
+      var name = entry.id === selected ? entry.label + " · " + DF("ai_current") : entry.label;
+      var row = aiListRow(list, name, entry.model + " · " + DF(entry.configured ? "ai_key_saved" : "ai_unavailable"));
+      aiButton(row, DF("ai_edit"), function () { openApiEditor(entry); }).disabled = apiDeleting;
+      aiButton(row, DF("ai_delete_btn"), function () { confirmApiDelete(row, entry); }, true).disabled = apiDeleting;
+    });
+    apiData.tools.forEach(function (tool) {
+      if (!tool.installed) return;
+      var name = DF(tool.kind === "app" ? "ai_tool_app" : "ai_tool_cli", { name: tool.label });
+      if (tool.kind === "cli" && tool.id === selected) name += " · " + DF("ai_current");
+      var detail = DF("ai_installed");
+      if (typeof tool.logged_in === "boolean") {
+        detail += " · " + DF(tool.logged_in ? "ai_signed_in" : "ai_signed_out");
+      }
+      var row = aiListRow(list, name, detail);
+      if (tool.logged_in === false) {
+        aiButton(row, DF("ai_sign_in"), function () { openSettingsSetup("ai"); });
+      }
+    });
   }
 
   function renderSettingsAiSection() {
@@ -4907,9 +5232,7 @@
     if (settingAiBodyEl) settingAiBodyEl.classList.toggle("is-hidden-el", !open);
     if (settingBackendLabelEl) settingBackendLabelEl.textContent = DF("ai_backend_label");
 
-    // What can analyse on this device and the backend in use, as the backend lists them (analysis_options: the
-    // command lines detected here, the APIs set up here and no AI; one that cannot be used greyed out). An API
-    // that is not set up is not listed: the last entry, "Set up an API…", opens the API settings below.
+    // Keep analysis_options in order, with a single entry for each backend.
     var mergedOpts = [];
     var seenIds = {};
     var baseOpts = (state.settings && Array.isArray(state.settings.options)) ? state.settings.options : [];
@@ -4919,14 +5242,11 @@
         mergedOpts.push(opt);
       }
     });
-    var providers = (state.apiProviders && Array.isArray(state.apiProviders.providers)) ? state.apiProviders.providers : [];
-    mergedOpts.push({ id: API_SETUP, label: DF("ai_api_setup") });
-
-    var shownBackend = state.apiPendingBackend || chosenBackend(state.settings);
+    var selected = chosenBackend(state.settings);
     if (settingBackendEl) {
-      var viaEntry = state.apiPendingBackend && (state.apiViaEntry || !seenIds[state.apiPendingBackend]);
-      populateSelect(settingBackendEl, mergedOpts, viaEntry ? API_SETUP : shownBackend);
-      if (!shownBackend) {
+      // Editing a different API protocol does not select it until the key has been saved.
+      populateSelect(settingBackendEl, mergedOpts.concat({ id: ADD_AI, label: DF("ai_add") }), selected);
+      if (!selected) {
         var unsetOpt = document.createElement("option");
         unsetOpt.value = "";
         unsetOpt.disabled = true;
@@ -4934,136 +5254,225 @@
         settingBackendEl.insertBefore(unsetOpt, settingBackendEl.firstChild);
         settingBackendEl.value = "";
       }
-      settingBackendEl.disabled = state.apiBusy;
+      settingBackendEl.disabled = apiDeleting;
     }
     // The backend in use cannot be used now: why, in the words the setup pages show for it (its detail).
-    var inUse = baseOpts.filter(function (opt) { return opt && opt.id === chosenBackend(state.settings); })[0];
+    var inUse = baseOpts.find(function (opt) { return opt && opt.id === selected; });
     var why = inUse && inUse.available === false && typeof inUse.detail === "string" ? inUse.detail : "";
     if (settingBackendWhyEl) {
       settingBackendWhyEl.textContent = why;
       settingBackendWhyEl.classList.toggle("is-hidden-el", !why);
     }
 
-    var isApiSelected = Boolean(DRAWER_API_FORMATS[shownBackend]);
-    if (settingApiPanelEl) {
-      settingApiPanelEl.classList.toggle("is-hidden-el", !isApiSelected);
-    }
-    if (!isApiSelected) return;
-
-    if (DRAWER_API_FORMATS[shownBackend] && state.apiSelectedProvider !== shownBackend) {
-      state.apiSelectedProvider = shownBackend;
-    }
-
-    var prov = getDrawerApiProvider(state.apiSelectedProvider);
-    if (settingApiProtocolLabelEl) settingApiProtocolLabelEl.textContent = DF("ai_protocol_label");
-    if (settingApiProtocolEl) {
-      clearChildren(settingApiProtocolEl);
-      Object.keys(DRAWER_API_FORMATS).forEach(function (id) {
-        var matched = providers.find(function (p) { return p && p.id === id; });
-        var opt = document.createElement("option");
-        opt.value = id;
-        opt.textContent = DRAWER_API_FORMATS[id].name + (matched && matched.configured ? " ✓" : "");
-        settingApiProtocolEl.appendChild(opt);
-      });
-      if (prov) settingApiProtocolEl.value = prov.id;
-      settingApiProtocolEl.disabled = state.apiBusy || !prov;
-    }
-
-    [settingApiUrlEl, settingApiResetEl, settingApiModelEl, settingApiKeyEl, settingApiTestEl, settingApiSaveEl].forEach(function (ctrl) {
-      if (ctrl) ctrl.disabled = state.apiBusy || !prov;
-    });
-
-    if (!prov) return;
-    var fmt = DRAWER_API_FORMATS[prov.id] || DRAWER_API_FORMATS["api-openai"];
-
-    if (settingApiUrlLabelEl) settingApiUrlLabelEl.textContent = DF("ai_url_label");
-    if (settingApiResetEl) settingApiResetEl.textContent = DF("ai_reset_btn");
-    if (settingApiUrlHintEl) settingApiUrlHintEl.textContent = DF("ai_url_hint", { path: fmt.path });
-    if (settingApiModelLabelEl) settingApiModelLabelEl.textContent = DF("ai_model_label");
-    if (settingApiKeyLabelEl) settingApiKeyLabelEl.textContent = DF("ai_key_label");
-    if (settingApiKeyHintEl) settingApiKeyHintEl.textContent = DF(state.settings && state.settings.portable ? "ai_key_hint_local" : "ai_key_hint");
-
-    /* Key status shows ONLY saved or not saved; never displays any key characters */
-    if (settingApiSavedPillEl) {
-      settingApiSavedPillEl.textContent = DF(prov.configured ? "ai_key_saved" : "ai_key_unsaved");
-      settingApiSavedPillEl.className = "setting-api-status-pill " + (prov.configured ? "is-saved" : "is-unsaved");
-    }
-    if (settingApiDeleteEl) {
-      settingApiDeleteEl.textContent = DF("ai_delete_btn");
-      settingApiDeleteEl.classList.toggle("is-hidden-el", !prov.configured);
-      settingApiDeleteEl.disabled = state.apiBusy;
-    }
-
-    var draft = state.apiDrafts[prov.id] || {
-      model: prov.model || "",
-      base_url: prov.base_url || ""
-    };
-    state.apiDrafts[prov.id] = draft;
-
-    if (settingApiModelEl) {
-      if (document.activeElement !== settingApiModelEl) settingApiModelEl.value = draft.model;
-      settingApiModelEl.placeholder = prov.model || "";
-    }
-    if (settingApiUrlEl) {
-      if (document.activeElement !== settingApiUrlEl) settingApiUrlEl.value = draft.base_url;
-      settingApiUrlEl.placeholder = fmt.base;
-    }
-    updateDrawerApiKeyPlaceholder(prov);
-
-    if (settingApiFeedbackEl) {
-      var fbText = state.apiFeedback && state.apiFeedback.text ? state.apiFeedback.text : "";
-      settingApiFeedbackEl.textContent = fbText;
-      settingApiFeedbackEl.className = "setting-api-feedback" +
-        (fbText ? "" : " is-hidden-el") +
-        (state.apiFeedback.kind === "ok" ? " is-ok" : (state.apiFeedback.kind === "error" ? " is-error" : ""));
-    }
-
-    if (settingApiTestEl) settingApiTestEl.textContent = DF(state.apiBusy ? "ai_testing" : "ai_test_btn");
-    if (settingApiSaveEl) settingApiSaveEl.textContent = DF(state.apiBusy ? "ai_saving" : "ai_save_btn");
+    document.getElementById("setting-ai-fix").classList.toggle("is-hidden-el", !why || selected.startsWith("api-"));
+    renderAiList();
   }
 
-  function confirmDrawerApiAction(save) {
-    var prov = getDrawerApiProvider(state.apiSelectedProvider);
-    if (!prov || state.apiBusy) return;
-    var key = settingApiKeyEl ? settingApiKeyEl.value.trim() : "";
-    var model = settingApiModelEl ? settingApiModelEl.value.trim() : "";
-    var url = window.DotBridgeData.apiBaseUrl(prov.id, settingApiUrlEl ? settingApiUrlEl.value.trim() : "");
-    if (!url || !model || (key && (url.indexOf(key) !== -1 || model.indexOf(key) !== -1))) {
-      state.apiFeedback = {
-        kind: "error",
-        text: DF(!url ? "ai_err_https" : (!model ? "ai_err_model" : "ai_err_no_secret"))
-      };
-      renderSettingsAiSection();
-      return;
+  function apiFeedback(text, kind) {
+    apiMessage.textContent = text;
+    apiMessage.className = "setting-api-feedback" + (text ? "" : " is-hidden-el") + (kind ? " is-" + kind : "");
+    if (text && kind === "error") apiMessage.scrollIntoView({ block: "nearest" });
+  }
+
+  function currentProvider() {
+    return apiDraft.catalog.find(function (provider) { return provider.id === apiProvider.value; });
+  }
+
+  function openApiEditor(entry) {
+    if (!apiData || apiDeleting) return;
+    apiDraft = {
+      entry: entry, catalog: apiData.catalog, models: entry ? entry.models.slice() : [],
+      model: entry ? entry.model : "", available: []
+    };
+    var provider = apiDraft.catalog.find(function (item) { return entry && item.id === entry.provider; });
+    populateSelect(apiProvider, apiDraft.catalog, (provider || apiDraft.catalog[0]).id);
+    var formats = Object.keys(API_PATHS).map(function (format) {
+      return { id: format, label: apiDraft.catalog.find(function (item) { return item.id === format; }).label };
+    });
+    populateSelect(apiProtocol, formats, entry ? entry.format : formats[0].id);
+    document.getElementById("setting-api-advanced").open = false;
+    apiName.value = entry ? entry.label : "";
+    apiModel.value = "";
+    settingsTitles.api = entry ? "folders.ai_edit_api" : "folders.ai_add_api";
+    showSettingsPage("api");
+    setApiTab(Boolean(entry && !provider), entry);
+    renderApiModels();
+    setApiBusy(false);
+  }
+
+  function setApiTab(custom, entry) {
+    apiDraft.custom = custom;
+    apiCustomTab.setAttribute("aria-pressed", String(custom));
+    apiProviderTab.setAttribute("aria-pressed", String(!custom));
+    document.getElementById("setting-api-provider-field").classList.toggle("is-hidden-el", custom);
+    var customField = document.getElementById("setting-api-custom-field");
+    customField.classList.toggle("is-hidden-el", !custom);
+    // Move the same address field between custom and advanced so only one can ever supply the destination.
+    var holder = custom ? customField : document.getElementById("setting-api-override");
+    holder.appendChild(document.getElementById("setting-api-url-field"));
+    apiReset.classList.toggle("is-hidden-el", custom);
+    if (!custom) apiProtocol.value = currentProvider().format;
+    apiUrl.value = entry ? entry.base_url : (custom ? "" : currentProvider().base_url);
+    apiName.placeholder = custom ? "" : currentProvider().label;
+    apiModel.placeholder = custom ? "" : (currentProvider().models || [])[0] || "";
+    changeApiDestination();
+  }
+
+  function apiBase() {
+    return window.DotBridgeData.apiBaseUrl(apiProtocol.value, apiUrl.value.trim());
+  }
+
+  function changeApiDestination() {
+    apiKey.value = "";
+    apiDraft.available = [];
+    renderAvailableModels();
+    apiFeedback("");
+    updateApiHints();
+  }
+
+  function updateApiHints() {
+    var url = apiBase();
+    var entry = apiDraft.entry;
+    apiKey.placeholder = DF(entry && entry.configured && entry.base_url === url ? "ai_key_placeholder_saved" : "ai_key_placeholder_new");
+    document.getElementById("setting-api-key-hint").textContent = DF(state.settings && state.settings.portable ? "ai_key_hint_local" : "ai_key_hint");
+    document.getElementById("setting-api-destination").textContent = url ? DF("ai_destination", { url: url }) : "";
+    document.getElementById("setting-api-url-hint").textContent = DF("ai_url_hint", { path: API_PATHS[apiProtocol.value] });
+  }
+
+  function modelChoice(list, name, radio, checked, change) {
+    var label = document.createElement("label");
+    label.className = "setting-api-choice setting-api-mono";
+    var input = document.createElement("input");
+    input.type = radio ? "radio" : "checkbox";
+    if (radio) input.name = "analysis-model";
+    input.checked = checked;
+    input.addEventListener("change", function () { change(input.checked); });
+    label.append(input, name);
+    list.appendChild(label);
+  }
+
+  function selectModel(name, add) {
+    if (add) {
+      apiDraft.models.push(name);
+      if (!apiDraft.model) apiDraft.model = name;
+    } else {
+      apiDraft.models = apiDraft.models.filter(function (item) { return item !== name; });
+      if (apiDraft.model === name) apiDraft.model = apiDraft.models[0] || "";
     }
-    if (!key && (save || !prov.configured || url !== prov.base_url)) {
-      state.apiFeedback = { kind: "error", text: DF("ai_err_need_key") };
-      renderSettingsAiSection();
-      if (settingApiKeyEl) settingApiKeyEl.focus();
-      return;
+    apiFeedback("");
+    renderApiModels();
+  }
+
+  function renderAvailableModels() {
+    var list = document.getElementById("setting-api-available");
+    clearChildren(list);
+    list.classList.toggle("is-hidden-el", !apiDraft.available.length);
+    apiDraft.available.forEach(function (name) {
+      modelChoice(list, name, false, apiDraft.models.includes(name), function (add) { selectModel(name, add); });
+    });
+  }
+
+  function renderApiModels() {
+    var list = document.getElementById("setting-api-models");
+    clearChildren(list);
+    apiDraft.models.forEach(function (name) {
+      var row = document.createElement("div");
+      row.className = "setting-api-row";
+      modelChoice(row, name, true, apiDraft.model === name, function () { apiDraft.model = name; });
+      aiButton(row, DF("ai_remove"), function () {
+        selectModel(name, false);
+        renderAvailableModels();
+      });
+      list.appendChild(row);
+    });
+  }
+
+  function validApiModel(name) {
+    return /^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,199}$/.test(name) &&
+      (apiProtocol.value !== "gemini" || !/[:/]/.test(name));
+  }
+
+  function addApiModel() {
+    var name = apiModel.value.trim();
+    if (!validApiModel(name)) return apiFeedback(DF("ai_err_model"), "error");
+    if (apiDraft.models.includes(name)) return apiFeedback(DF("ai_err_duplicate"), "error");
+    if (apiKey.value.trim() && name.includes(apiKey.value.trim())) return apiFeedback(DF("ai_err_no_secret"), "error");
+    selectModel(name, true);
+    renderAvailableModels();
+    apiModel.value = "";
+    apiModel.focus();
+  }
+
+  function setApiBusy(busy) {
+    apiDraft.busy = busy;
+    document.getElementById("settings-api").querySelectorAll("button,input,select").forEach(function (field) {
+      field.disabled = busy;
+    });
+  }
+
+  function runApiAction(action, fields, key) {
+    var draft = apiDraft;
+    setApiBusy(true);
+    apiFeedback(DF(action === "save" ? "ai_saving" : (action === "fetch" ? "ai_fetching" : "ai_testing")));
+    var data = window.DotBridgeData;
+    var request = action === "save" ? data.apiSave : (action === "fetch" ? data.apiFetchModels : data.apiTest);
+    request(fields, key || null).catch(function () { return null; }).then(function (res) {
+      if (res && res.ok && action === "save") {
+        if (draft === apiDraft) {
+          state.aiSectionOpen = true;
+          showSettingsPage("signin");
+        }
+        refreshAiSettings();
+        return;
+      }
+      // The user can leave the form while a network call is in flight.
+      if (draft !== apiDraft) return;
+      setApiBusy(false);
+      if (!res || !res.ok) return apiFeedback((res && res.error) || DF("ai_op_fail"), "error");
+      if (action === "fetch") {
+        draft.available = res.models;
+        renderAvailableModels();
+        apiFeedback(draft.available.length ? "" : DF("ai_no_models"), "error");
+      } else {
+        apiFeedback(DF("ai_test_ok"), "ok");
+      }
+    });
+  }
+
+  function confirmDrawerApiAction(action) {
+    var draft = apiDraft;
+    if (!draft || draft.busy) return;
+    var key = apiKey.value.trim();
+    var url = apiBase();
+    var fields = {
+      label: apiName.value.trim(), provider: draft.custom ? "custom" : apiProvider.value,
+      format: apiProtocol.value, base_url: url, models: draft.models.slice(), model: draft.model
+    };
+    if (draft.entry) fields.id = draft.entry.id;
+    if (!url) return apiFeedback(DF("ai_err_https"), "error");
+    if (!key && (!draft.entry || !draft.entry.configured || url !== draft.entry.base_url)) {
+      return apiFeedback(DF("ai_err_need_key"), "error");
     }
-    var hostText = "";
-    try {
-      hostText = new URL(url).host;
-    } catch (_e) {
-      hostText = url;
+    if (key && [url, fields.label].concat(fields.models).some(function (field) { return field.includes(key); })) {
+      return apiFeedback(DF("ai_err_no_secret"), "error");
     }
-    var fmt = DRAWER_API_FORMATS[prov.id] || { name: prov.id };
+    if (action === "fetch") return runApiAction(action, fields, key);
+    if (!fields.models.includes(fields.model)) return apiFeedback(DF("ai_err_analysis"), "error");
+    if (!fields.models.every(validApiModel)) return apiFeedback(DF("ai_err_model"), "error");
+    var save = action === "save";
     openDrawerDialog({
       title: DF("ai_dest_title"),
       confirmLabel: DF(save ? "ai_save_btn" : "ai_test_btn"),
       build: function (body) {
         var hostEl = document.createElement("div");
         hostEl.className = "setting-api-dest-host";
-        hostEl.textContent = hostText;
+        hostEl.textContent = new URL(url).host;
         body.appendChild(hostEl);
-
         var detailEl = document.createElement("div");
         detailEl.className = "setting-api-dest-detail";
-        detailEl.textContent = fmt.name + " · " + model + "\n" + url;
+        detailEl.textContent = draft.catalog.find(function (item) { return item.id === fields.format; }).label + " · " + fields.model + "\n" + url;
         body.appendChild(detailEl);
-
-        if (save && prov.configured) {
+        if (save && key && draft.entry && draft.entry.configured) {
           var warnEl = document.createElement("div");
           warnEl.className = "device-dialog-hint";
           warnEl.textContent = DF("ai_replace_note");
@@ -5072,114 +5481,7 @@
       },
       onConfirm: function (modal) {
         modal.close();
-        if (state.apiBusy) return;
-        if (save) {
-          runDrawerApiSave(prov, key, model, url);
-        } else {
-          runDrawerApiTest(prov, key, model, url);
-        }
-      }
-    });
-  }
-
-  function runDrawerApiTest(prov, keyVal, modelVal, urlVal) {
-    state.apiBusy = true;
-    state.apiFeedback = { kind: "", text: DF("ai_testing") };
-    renderSettingsAiSection();
-    window.DotBridgeData.apiTest(prov.id, keyVal || null, modelVal || null, urlVal).then(function (res) {
-      state.apiBusy = false;
-      if (!res || res.ok === false) {
-        state.apiFeedback = { kind: "error", text: (res && res.error) || DF("ai_op_fail") };
-      } else {
-        state.apiFeedback = { kind: "ok", text: DF("ai_test_ok") };
-      }
-      renderSettingsAiSection();
-    }).catch(function () {
-      state.apiBusy = false;
-      state.apiFeedback = { kind: "error", text: DF("ai_op_fail") };
-      renderSettingsAiSection();
-    });
-  }
-
-  function runDrawerApiSave(prov, keyVal, modelVal, urlVal) {
-    state.apiBusy = true;
-    state.apiFeedback = { kind: "", text: DF("ai_saving") };
-    renderSettingsAiSection();
-    window.DotBridgeData.apiSave(prov.id, keyVal, modelVal || null, urlVal).then(function (res) {
-      if (!res || res.ok === false) {
-        state.apiBusy = false;
-        state.apiFeedback = { kind: "error", text: (res && res.error) || DF("ai_op_fail") };
-        renderSettingsAiSection();
-        return;
-      }
-      if (settingApiKeyEl) settingApiKeyEl.value = "";
-      delete state.apiDrafts[prov.id];
-      var switchReq = (state.settings && state.settings.backend !== prov.id)
-        ? window.DotBridgeData.setSetupBackend(prov.id, false).catch(function () { return null; })
-        : Promise.resolve(null);
-      switchReq.then(function () {
-        state.apiBusy = false;
-        state.apiPendingBackend = null;
-        state.apiFeedback = { kind: "ok", text: DF("ai_save_ok") };
-        showToast(DF("ai_save_ok"));
-        Promise.all([
-          window.DotBridgeData.getSettings().catch(function () { return null; }),
-          fetchApiProviders(),
-          fetchSetupHealth()
-        ]).then(function (arr) {
-          if (arr[0] && arr[0].ok !== false) renderSettingsModal(arr[0]);
-          renderSettingsAiSection();
-        });
-      });
-    }).catch(function () {
-      state.apiBusy = false;
-      state.apiFeedback = { kind: "error", text: DF("ai_op_fail") };
-      renderSettingsAiSection();
-    });
-  }
-
-  function promptDrawerApiDelete() {
-    var prov = getDrawerApiProvider(state.apiSelectedProvider);
-    if (!prov || state.apiBusy) return;
-    var activeBackend = state.settings && state.settings.backend;
-    if (prov.id === activeBackend) {
-      state.apiFeedback = { kind: "error", text: DF("ai_err_active_key") };
-      renderSettingsAiSection();
-      return;
-    }
-    openDrawerDialog({
-      title: DF("ai_delete_title"),
-      confirmLabel: DF("ai_delete_confirm"),
-      danger: true,
-      build: function (body) {
-        var p = document.createElement("div");
-        p.className = "device-dialog-hint";
-        p.textContent = DF(state.settings && state.settings.portable ? "ai_delete_body_local" : "ai_delete_body");
-        body.appendChild(p);
-      },
-      onConfirm: function (modal) {
-        modal.setBusy(true);
-        window.DotBridgeData.apiDelete(prov.id).then(function (res) {
-          modal.close();
-          if (!res || res.ok === false) {
-            showToast((res && res.error) || DF("ai_op_fail"), 3400);
-            return;
-          }
-          if (settingApiKeyEl) settingApiKeyEl.value = "";
-          state.apiFeedback = { kind: "", text: "" };
-          showToast(DF("ai_deleted_toast"));
-          Promise.all([
-            window.DotBridgeData.getSettings().catch(function () { return null; }),
-            fetchApiProviders(),
-            fetchSetupHealth()
-          ]).then(function (arr) {
-            if (arr[0] && arr[0].ok !== false) renderSettingsModal(arr[0]);
-            renderSettingsAiSection();
-          });
-        }).catch(function () {
-          modal.close();
-          showToast(DF("ai_op_fail"), 3400);
-        });
+        if (draft === apiDraft && !draft.busy) runApiAction(action, fields, key);
       }
     });
   }
@@ -5204,10 +5506,8 @@
       renderHotkeyChrome();
     }
     populateSelect(settingLangEl, settings.languages || [], settings.language);
-    if (settings.backend && DRAWER_API_FORMATS[settings.backend] && !state.apiPendingBackend) {
-      state.apiSelectedProvider = settings.backend;
-    }
     renderSettingsAiSection();
+    renderSettingsSummaries();
     window.DotBridgeHandoff.useTargets(settings.handoff_targets);
     renderHandoffDefault();
     renderCloseSelect(settings.close_action);
@@ -5424,21 +5724,22 @@
   function openSettingsModal(instant) {
     closeAllCards();
     var alone = nothingElseOpened();
+    showSettingsPage("home");
+    fetchSettingsGh();
     state.aiSectionOpen = false;
-    state.apiPendingBackend = null;
-    state.apiFeedback = { kind: "", text: "" };
-    if (settingApiKeyEl) settingApiKeyEl.value = "";
+    apiData = null;
     renderSettingsHealth();
     renderSettingsAiSection();
     renderSettingsUpdateSection();
     renderProjectInstructionsSection();
     fetchSetupHealth();
-    fetchApiProviders();
+    fetchApiList();
     fetchAppUpdateStatus(true);
     var prefsRead = fetchProjectInstructionsPreferences();   // which rows there are goes by them: the card waits for both
     foundGroups.openIgnored();
     if (instant) {
       showFloatingCard(settingsCardEl, true);
+      settingsHeading.focus();
     }
     Promise.all([window.DotBridgeData.getSettings(), prefsRead]).then(function (read) {
       if (!instant && !alone()) return;
@@ -5456,6 +5757,7 @@
       renderAutoPause(true);
       if (!instant) {
         showFloatingCard(settingsCardEl, false);
+        settingsHeading.focus();
       }
     });
   }
@@ -6060,9 +6362,9 @@
       sayText(button, "groupadmin.groups_joining_btn");
       setBoxMessage(addJoinErrorEl, "");
       renderAddGroupSheet();
-      // The branch and the clone folder the repository was checked with, as the join below a single group takes them.
-      window.DotBridgeData.addGroup(flow.link, null, true, res.branch, row.status, cloneEl.value.trim() || null,
-        row.group).then(function (done) {
+      // Subgroups always use Dot Bridge's own sparse clone, never a user worktree.
+      window.DotBridgeData.addGroup(flow.link, null, true, res.branch, row.status,
+        row.group ? null : (cloneEl.value.trim() || null), row.group).then(function (done) {
         flow.busy = false;
         buttons.forEach(function (b) { b.disabled = false; });
         if (!done || done.ok === false || done.code === "already_added") {
@@ -6304,8 +6606,9 @@
     sayBox(addJoinProgressEl, "groupadmin.cloning_progress");
     renderAddGroupSheet();
 
+    var isSubgroupJoin = Boolean(flow.checkResult && flow.checkResult.group);
     window.DotBridgeData.addGroup(link, workdir, true, flow.checkResult.branch, flow.checkResult.status,
-      flow.checkResult.path || cloneEl.value.trim() || null, flow.checkResult.group || null).then(function (res) {
+      isSubgroupJoin ? null : (flow.checkResult.path || cloneEl.value.trim() || null), flow.checkResult.group || null).then(function (res) {
       flow.busy = false;
       setBoxMessage(addJoinProgressEl, "");
       if (!res || res.ok === false) {
@@ -6541,7 +6844,7 @@
 
     var asked = subgroup
       ? window.DotBridgeData.createSubgroupPreview(link, subgroup, platform, branchEl.value.trim() || null,
-          bridgeWorkdirEl.value.trim() || null, cloneEl.value.trim() || null, groupInfo)
+          bridgeWorkdirEl.value.trim() || null, null, groupInfo)
       : window.DotBridgeData.createBridgePreview(link, platform, agentsLine, branchEl.value.trim() || null,
           bridgeWorkdirEl.value.trim() || null, (flow.checkResult && flow.checkResult.path) || cloneEl.value.trim() || null,
           groupInfo);
@@ -11142,6 +11445,7 @@
     }
 
     var availVer = (st && st.ok !== false && typeof st.available === "string") ? st.available.trim() : "";
+    renderSettingsSummaries();
     if (settingUpdateStatusEl) {
       settingUpdateStatusEl.className = "setting-update-status";
       if (checking) {
@@ -11947,6 +12251,8 @@
       fetchProjectInstructionsPreferences().then(function () { openWordsCard(true); });
     } else if (openParam === "settings") {
       openSettingsModal(true);
+      var openPage = window.DotBridgeData.getQueryParam("page");
+      if (openPage === "signin" || openPage === "general" || openPage === "about") showSettingsPage(openPage);
     } else if (openParam === "remarks") {
       openRemarksModal(true);
     } else if (openParam === "add-group" || (!groups.length && window.DotBridgeData.hasBackend())) {
@@ -12321,8 +12627,17 @@
   document.getElementById("open-settings-btn").addEventListener("click", function () {
     openSettingsModal(false);
   });
+  ["signin", "general", "about"].forEach(function (page) {
+    document.getElementById("settings-open-" + page).addEventListener("click", function () {
+      showSettingsPage(page);
+    });
+  });
+  settingsBack.addEventListener("click", settingsGoBack);
   document.getElementById("close-settings-btn").addEventListener("click", closeAllCards);
 
+  document.getElementById("setting-ai-fix").addEventListener("click", function () {
+    openSettingsSetup("ai");
+  });
   if (settingAiToggleEl) {
     settingAiToggleEl.addEventListener("click", function () {
       state.aiSectionOpen = !state.aiSectionOpen;
@@ -12330,67 +12645,34 @@
     });
   }
 
-  if (settingApiProtocolEl) {
-    settingApiProtocolEl.addEventListener("change", function () {
-      var nextId = settingApiProtocolEl.value;
-      if (!DRAWER_API_FORMATS[nextId]) return;
-      state.apiSelectedProvider = nextId;
-      state.apiPendingBackend = nextId;
-      state.apiFeedback = { kind: "", text: "" };
-      if (settingApiKeyEl) settingApiKeyEl.value = "";
-      renderSettingsAiSection();
+  apiAdd.addEventListener("click", openAddAi);
+  document.getElementById("setting-api-cancel").addEventListener("click", settingsGoBack);
+  apiProviderTab.addEventListener("click", function () { if (apiDraft.custom) setApiTab(false); });
+  apiCustomTab.addEventListener("click", function () { if (!apiDraft.custom) setApiTab(true); });
+  apiProvider.addEventListener("change", function () { setApiTab(false); });
+  apiProtocol.addEventListener("change", changeApiDestination);
+  apiUrl.addEventListener("input", changeApiDestination);
+  apiReset.addEventListener("click", function () {
+    apiUrl.value = currentProvider().base_url;
+    changeApiDestination();
+  });
+  apiKey.addEventListener("input", function () {
+    apiFeedback("");
+    apiDraft.available = [];
+    renderAvailableModels();
+  });
+  apiModel.addEventListener("keydown", function (ev) {
+    if (ev.key === "Enter" && !ev.isComposing) {
+      ev.preventDefault();
+      addApiModel();
+    }
+  });
+  document.getElementById("setting-api-add-model").addEventListener("click", addApiModel);
+  ["fetch", "save", "test"].forEach(function (action) {
+    document.getElementById("setting-api-" + action).addEventListener("click", function () {
+      confirmDrawerApiAction(action);
     });
-  }
-
-  if (settingApiUrlEl) {
-    settingApiUrlEl.addEventListener("input", function () {
-      var prov = getDrawerApiProvider(state.apiSelectedProvider);
-      if (!prov) return;
-      state.apiDrafts[prov.id] = state.apiDrafts[prov.id] || { model: prov.model || "", base_url: prov.base_url || "" };
-      state.apiDrafts[prov.id].base_url = settingApiUrlEl.value;
-      if (settingApiKeyEl) settingApiKeyEl.value = "";
-      updateDrawerApiKeyPlaceholder(prov);
-    });
-  }
-
-  if (settingApiResetEl) {
-    settingApiResetEl.addEventListener("click", function () {
-      var prov = getDrawerApiProvider(state.apiSelectedProvider);
-      if (!prov || !DRAWER_API_FORMATS[prov.id] || !settingApiUrlEl) return;
-      settingApiUrlEl.value = DRAWER_API_FORMATS[prov.id].base;
-      state.apiDrafts[prov.id] = state.apiDrafts[prov.id] || { model: prov.model || "", base_url: "" };
-      state.apiDrafts[prov.id].base_url = settingApiUrlEl.value;
-      if (settingApiKeyEl) settingApiKeyEl.value = "";
-      updateDrawerApiKeyPlaceholder(prov);
-    });
-  }
-
-  if (settingApiModelEl) {
-    settingApiModelEl.addEventListener("input", function () {
-      var prov = getDrawerApiProvider(state.apiSelectedProvider);
-      if (!prov) return;
-      state.apiDrafts[prov.id] = state.apiDrafts[prov.id] || { model: prov.model || "", base_url: prov.base_url || "" };
-      state.apiDrafts[prov.id].model = settingApiModelEl.value;
-    });
-  }
-
-  if (settingApiTestEl) {
-    settingApiTestEl.addEventListener("click", function () {
-      confirmDrawerApiAction(false);
-    });
-  }
-
-  if (settingApiSaveEl) {
-    settingApiSaveEl.addEventListener("click", function () {
-      confirmDrawerApiAction(true);
-    });
-  }
-
-  if (settingApiDeleteEl) {
-    settingApiDeleteEl.addEventListener("click", function () {
-      promptDrawerApiDelete();
-    });
-  }
+  });
 
   // The sidebar's part of a language change, whoever made it (the select below, drawer_data.language, the
   // handshake): redraw what is on screen; the next refresh fetches and paints everything.
@@ -12400,6 +12682,13 @@
     renderAppUpdateBanner();
     renderUpgradeBanner();
     renderSettingsUpdateSection();
+    if (ghStatus && ghStatus.detail && settingsCardEl.classList.contains("is-open")) fetchSettingsGh();
+    else if (ghRequest) renderSettingsGh();
+    if (apiDraft) {
+      updateApiHints();
+      renderApiModels();
+      apiFeedback("");
+    }
     if (!state.data) return;  // the first refresh paints the rest in the current language
     fetchAppUpdateStatus(true);
     if (!state.renamingGroup) renderGroups(state.data.groups);
@@ -12418,7 +12707,7 @@
       renderProjectInstructionsSection();
       fetchProjectInstructionsPreferences();
       fetchSetupHealth();
-      fetchApiProviders();
+      fetchApiList();
       // The backend writes the option labels (AI backends, handoff targets) in the language: fetch them again.
       // A closed card fetches them when it opens.
       window.DotBridgeData.getSettings().then(function (settings) {
@@ -12445,28 +12734,11 @@
   settingBackendEl.addEventListener("change", function () {
     var next = settingBackendEl.value;
     var prev = state.settings ? state.settings.backend : next;
-    state.apiFeedback = { kind: "", text: "" };
-    state.apiViaEntry = next === API_SETUP;
-    if (next === API_SETUP) {
-      // Into the API settings, with the kind last looked at: nothing is chosen until an API is saved.
-      var kind = DRAWER_API_FORMATS[state.apiSelectedProvider] ? state.apiSelectedProvider : Object.keys(DRAWER_API_FORMATS)[0];
-      state.apiSelectedProvider = kind;
-      state.apiPendingBackend = kind;
-      if (settingApiKeyEl) settingApiKeyEl.value = "";
-      renderSettingsAiSection();
+    if (next === ADD_AI) {
+      settingBackendEl.value = chosenBackend(state.settings);
+      openAddAi();
       return;
     }
-    if (DRAWER_API_FORMATS[next]) {
-      state.apiSelectedProvider = next;
-      if (settingApiKeyEl) settingApiKeyEl.value = "";
-      var prov = getDrawerApiProvider(next);
-      if (!prov || !prov.configured) {
-        state.apiPendingBackend = next;
-        renderSettingsAiSection();
-        return;
-      }
-    }
-    state.apiPendingBackend = null;
     function applyBackendChoice(confirmed) {
       window.DotBridgeData.setSetupBackend(next, confirmed).then(function (res) {
         if (res && res.ok === false) {
@@ -12477,7 +12749,7 @@
         }
         Promise.all([
           window.DotBridgeData.getSettings().catch(function () { return null; }),
-          fetchApiProviders(),
+          fetchApiList(),
           fetchSetupHealth()
         ]).then(function (arr) {
           if (arr[0] && arr[0].ok !== false) renderSettingsModal(arr[0]);
@@ -13185,6 +13457,29 @@
     });
   }
 
+  if (groupContextMenuEl) {
+    groupContextMenuEl.addEventListener("keydown", function (ev) {
+      if (groupContextMenuEl.classList.contains("is-hidden-el")) return;
+      var key = ev.key;
+      if (key !== "ArrowDown" && key !== "ArrowUp" && key !== "Home" && key !== "End") return;
+      var items = Array.prototype.slice.call(
+        groupContextMenuEl.querySelectorAll(".group-menu-item:not(:disabled)")
+      );
+      if (!items.length) return;
+      ev.preventDefault();
+      var idx = items.indexOf(document.activeElement);
+      var nextIdx = 0;
+      if (key === "ArrowDown") {
+        nextIdx = idx >= 0 ? (idx + 1) % items.length : 0;
+      } else if (key === "ArrowUp") {
+        nextIdx = idx >= 0 ? (idx - 1 + items.length) % items.length : items.length - 1;
+      } else if (key === "End") {
+        nextIdx = items.length - 1;
+      }
+      focusWithoutScroll(items[nextIdx]);
+    });
+  }
+
   document.addEventListener("click", function (ev) {
     if (
       groupContextMenuEl &&
@@ -13470,6 +13765,9 @@
       } else if (state.contextMenuOpen) {
         closeContextMenu();
         clearPendingSelection();
+      } else if (settingsCardEl.classList.contains("is-open") && settingsPage !== "home") {
+        ev.preventDefault();
+        settingsGoBack();
       } else if (state.selectedPendingKeys.size > 0) {
         clearPendingSelection();
       } else if (hasOpenCard()) {
@@ -13487,6 +13785,12 @@
     var activeTag = document.activeElement && document.activeElement.tagName
       ? document.activeElement.tagName.toUpperCase()
       : "";
+    if (ev.key === "Backspace" && settingsCardEl.classList.contains("is-open") && settingsPage !== "home" &&
+        activeTag !== "INPUT" && activeTag !== "TEXTAREA" && !ev.isComposing) {
+      ev.preventDefault();
+      settingsGoBack();
+      return;
+    }
     if (activeTag === "INPUT" || activeTag === "TEXTAREA" || activeTag === "SELECT") {
       return;
     }

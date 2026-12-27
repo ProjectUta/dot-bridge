@@ -490,6 +490,8 @@ class LifecycleTests(unittest.TestCase):
 
     def test_entries_each_tried_and_old_credentials_cleared(self):
         from swall import credstore
+        entries = {"api-abcdef12": {}, "api-12345678": {}}
+        locations.config_path(self.root).write_text(json.dumps({"api_backends": entries}), encoding="utf8")
         deleted = []
         with (patch.object(startup, "clean_links", return_value=["kept.lnk"]),
               patch.object(registration, "unregister", side_effect=OSError("registry busy")) as unregister,
@@ -501,7 +503,7 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(maintenance.clean_entries(self.root), ["kept.lnk"])
         # r-install S4: both brands' keys of this folder, each provider, every time.
         expected = [("delete", credstore._target(p, b, root=self.root))
-                    for p in credstore.PROVIDERS for b in (credstore._BRAND, credstore._LEGACY)]
+                    for p in sorted((*credstore.PROVIDERS, *entries)) for b in (credstore._BRAND, credstore._LEGACY)]
         self.assertEqual(deleted, expected * 2)
         # A shortcut left to do: the apps entry stays, as its Uninstall is how one goes on; the old keys still go,
         # and the shortcuts kept as another's are still said.

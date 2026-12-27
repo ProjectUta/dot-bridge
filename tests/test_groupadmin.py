@@ -144,6 +144,13 @@ class CloneLocationTests(unittest.TestCase):
                 self.add(clone_dir=dest)
             self.clone.assert_not_called()
             git.return_value.run.return_value.stdout = b"https://github.com/Acme/chat.git"
+            with patch.object(admin, "check_origin"):
+                for dry_run in (True, False):
+                    with self.assertRaises(ValueError) as refused:
+                        self.add(clone_dir=dest, group="docs", dry_run=dry_run)
+                    self.assertEqual(refused.exception.ui_code, "subgroup_own_clone")
+                git.return_value.fetch.assert_not_called()
+                self.clone.assert_not_called()
             with patch.object(admin, "check_origin") as check:
                 self.add(clone_dir=dest)
             self.assertEqual(check.call_count, 2)

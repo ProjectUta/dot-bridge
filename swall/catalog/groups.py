@@ -370,6 +370,12 @@ DIAGNOSTICS = {
         "The group was pushed, but registering it on this device failed. Join it with add-group --group. {detail}",
         "グループはプッシュしましたが、この端末への登録に失敗しました。add-group --group で参加してください。{detail}",
     ),
+    "小群需要独立的稀疏克隆，请留空克隆目录或选择新目录或空目录。已有工作树可以关联为工作目录。": (
+        "A subgroup needs its own sparse clone. Leave the clone folder blank or choose a new or empty folder. "
+        "You can link an existing worktree as the working folder.",
+        "小グループには専用のスパースクローンが必要です。クローン先は空欄にするか、新しいフォルダーまたは空のフォルダーを選んでください。"
+        "既存の Git ワークツリーは作業フォルダーとして連携できます。",
+    ),
     "请选择新目录、空目录或此仓库的克隆根目录": (
         "Choose a new folder, an empty folder, or the root of a clone of this repository.",
         "新しいフォルダー、空のフォルダー、またはこのリポジトリのクローンのルートを選んでください。",
@@ -468,6 +474,10 @@ DIAGNOSTICS = {
     "远端历史已回退或替换，请重新预览": (
         "The remote history was rewound or replaced. Preview again.",
         "リモートの履歴が巻き戻されたか置き換えられました。再プレビューしてください。",
+    ),
+    "远端的小群文件夹已变更，请返回编辑并重新预览。若小群已存在，请在侧边栏的“添加”里选择该小群加入。": (
+        "The remote subgroup folder changed. Go back to edit and preview again. If the subgroup exists, select it under Add in the sidebar to join.",
+        "リモートの小グループのフォルダーが変更されました。編集に戻って再度プレビューしてください。既にある場合はサイドバーの「追加」で選んで参加してください。",
     ),
     "远端已有桥变更，请改用 add-group 加入": (
         "The remote already has bridge changes. Join with add-group instead.",

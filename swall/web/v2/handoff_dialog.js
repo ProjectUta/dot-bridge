@@ -1590,6 +1590,7 @@
     lastTarget: lastTarget,
     timeText: timeText,
     isOpen: function () { return Boolean(host && host.isOpen()); },
+    isBusy: function () { return Boolean(going || (host && host.isBusy())); },
     closeIfAllowed: function () { return Boolean(host && host.closeIfAllowed()); }
   };
 })();

@@ -22,7 +22,7 @@ import zipfile
 
 
 CLI_BACKENDS = ("claude", "codex", "agy")
-BACKENDS = (*CLI_BACKENDS, "none", "api-anthropic", "api-openai", "api-gemini")
+BACKENDS = (*CLI_BACKENDS, "none")
 LANGS = ("zh", "en", "ja")   # swall.i18n.LANGS, before swall is importable (tests.test_language checks)
 MARKER = ".safety-wall-install"
 # 设计文档运行用不到，不装（README 留着：里面有卸载办法）。
@@ -328,8 +328,19 @@ def _json_object_error(path):
                                       f"JSON オブジェクトが必要です · {path}"))
 
 
+def _valid_backend(value):
+    # The snapshot helper can run before swall is importable. Include legacy credential ids on upgrades.
+    return value in BACKENDS or isinstance(value, str) and bool(re.fullmatch(r"api-(?:[0-9a-f]{8}|openai|anthropic|gemini)", value))
+
+
+def _backend_arg(value):
+    if not _valid_backend(value):
+        raise argparse.ArgumentTypeError(_installer_text("无效的 ai_backend", "Invalid ai_backend", "ai_backend が無効です"))
+    return value
+
+
 def prepare_config(root, template, backend, output, search_path=None):
-    if backend not in BACKENDS:
+    if not _valid_backend(backend):
         raise ValueError(_installer_text("无效的 ai_backend", "Invalid ai_backend", "ai_backend が無効です"))
     config = _locations().config_path(root)
     example = json.loads(template.read_text(encoding="utf-8-sig"))
@@ -2006,7 +2017,7 @@ def _backend_from(config):
     except (OSError, ValueError, RecursionError):
         return None
     backend = data.get("ai_backend") if isinstance(data, dict) else None
-    return backend if backend in BACKENDS else None
+    return backend if _valid_backend(backend) else None
 
 
 def _signed_out(root, backend):
@@ -2400,7 +2411,7 @@ def main():
     if sys.argv[1:2] == ["--config-only"]:
         parser.add_argument("root", type=Path)
         parser.add_argument("template", type=Path)
-        parser.add_argument("backend", choices=BACKENDS)
+        parser.add_argument("backend", type=_backend_arg)
         parser.add_argument("--output", type=Path, help=_installer_text(
             "输出配置路径，省略时只预览", "Path of the configuration to write; preview only when omitted",
             "書き込む構成のパス。省略するとプレビューのみ"))
@@ -2411,7 +2422,7 @@ def main():
     parser.add_argument("destination", type=Path)
     parser.add_argument("revision")
     parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--backend", choices=BACKENDS, default="none")
+    parser.add_argument("--backend", type=_backend_arg, default="none")
     parser.add_argument("--desktop", action="store_true")
     parser.add_argument("--transaction", type=Path)
     args = _parse(parser)

@@ -1051,7 +1051,7 @@ run(async () => {
     await page.settle();
     gate.resolve();
     await page.settle();
-    assert.deepEqual([steps, toast(), dialog() && text(one(".device-modal-title"))], [sent, said, shown], what);
+    assert.deepEqual([steps, toast(), dialog() && text(one(".device-modal .device-modal-title"))], [sent, said, shown], what);
     assert.equal(main().disabled, false, what);
     if (reads) assert.equal(second.receipt, "pending", what);
   }

@@ -48,7 +48,7 @@
 问题数组每行带 `code`，取值为 `git_missing`、`gh_missing`、`gh_login`、`cli_missing`、`cli_login` 或 `key_missing`。
 
 
-抽屉通过 `DotBridgeData.setupHealth()` 读取问题列表。正常返回 `[]`，此时隐藏工具和登录提示。每行用当前语言的 `message` 显示问题，点击时将 `step` 传给 `open_setup_wizard`。缺 Git 或 gh 对应 `tools`，gh 未登录对应 `github`，已选 CLI 缺失、未登录或所选 API 缺密钥对应 `ai`。离线或无法判定登录状态时不推断已登出。只检查已选择的 AI 后端。工具和 CLI 探测结果缓存 30 秒，gh 沿用引导的登录检查，可能联网。预览用 `?preview=1&health=2` 显示两项问题，省略 `health` 或设为 0 显示正常状态。
+抽屉通过 `DotBridgeData.setupHealth()` 读取问题列表。正常返回 `[]`，此时隐藏工具和登录提示。每行用当前语言的 `message` 显示问题，点击 GitHub 或 AI 问题打开登录设置，缺 Git 时仍打开引导。缺 Git 或 gh 对应 `tools`，gh 未登录对应 `github`，已选 CLI 缺失、未登录或所选 API 缺密钥对应 `ai`。离线或无法判定登录状态时不推断已登出。只检查已选择的 AI 后端。工具和 CLI 探测结果缓存 30 秒，gh 沿用引导的登录检查，可能联网。预览用 `?preview=1&health=2` 显示两项问题，省略 `health` 时根据模拟账号显示登录提示。
 
 ```json
 {"args":[],"result":[{"step":"github","code":"gh_login","message":"请在 gh 中登录 GitHub。"},{"step":"ai","code":"cli_missing","message":"找不到 Codex CLI。"}]}
@@ -56,7 +56,7 @@
 
 ### `open_setup_wizard(step=null)`
 
-问题行调用 `DotBridgeData.openSetupWizard(step)` 启动或聚焦已有引导，定位到指定步骤。可选值为 `prefs`、`tools`、`github`、`ai`、`finish`。省略或传 null 时沿用默认行为。成功表示启动请求已发出。
+侧边栏调用 `DotBridgeData.openSetupWizard(step)` 启动或聚焦已有引导，定位到指定步骤。可选值为 `prefs`、`tools`、`github`、`ai`、`finish`。省略或传 null 时沿用默认行为。成功表示启动请求已发出。
 
 ```json
 {"args":["github"],"result":{"ok":true}}
@@ -167,6 +167,8 @@
 
 在 `none` 模式下，`get_state` 的信件、`drawer_data` 的待审信、`client_letters` 和 `chat_data` 中对应的待审信都提供 `analysis_state: "none"`、本地化的 `analysis_notice` 和布尔值 `handoff_ready`。展示通知和原文，按 `handoff_ready` 启用转交。保留本地检查和告警，不显示 AI 结果或等待提示。切回分析后，后续扫描按预算继续处理待审信。
 
+待审信的分析已失败且没有分析报告时，`chat_data` 的对应消息带 `analysis_failed: true`，聊天卡片提示直接查看原文。仍在等待分析时不显示失败提示。
+
 ### `client_setup_status()`
 
 仅当 Python、Git、gh 均可用、GitHub 已登录、未发现明文回退，且 Git 提交身份完整时，`ready` 为真。AI 可跳过。Git 需要 2.32 以上。gh 不看版本号，要求 `gh auth` 的 status、login、logout 支持 Dot Bridge 用到的选项。私有包按上游发布日期计算 `age_days`，满 90 天时 `update_recommended=true`，显示“建议更新 Dot Bridge”。外部程序的发布日期、无法快速确认的 CLI 版本和登录状态可能为 null。
@@ -176,7 +178,7 @@
 
 仅当 Python、Git、gh 均可用、GitHub 已登录、未发现明文回退，且 Git 提交身份完整时，`ready` 为真。AI 可跳过。Git 需要 2.30 以上，gh 需要 2.40 以上。私有包按上游发布日期计算 `age_days`，满 90 天时 `update_recommended=true`，显示“建议更新 Dot Bridge”。外部程序的发布日期、无法快速确认的 CLI 版本和登录状态可能为 null。
 
-`git.download` 和 `gh.download` 给出当前平台的固定包。安装前展示 `source`、`version`、`archive`、`url` 和估算的 `size_mb`。不支持的平台返回 null。CLI 三项分别提供 `install_command` 和 `login_command`。引导只列 `installed` 为真的 CLI，没装的不显示、不提供安装；一个都没有时只显示一句说明。`none_detected` 为真表示三家的桌面应用和 CLI 六种都没检测到，这时那句说明写出支持哪几家，名字用 `supported`（产品名，按显示顺序），页面里不另写；为假时说明不点名产品。`api` 返回三种协议的配置，与 `client_api_providers().providers` 一致。引导在同一张「模型 API」表单中用下拉菜单选择协议。下面只展开一个 CLI，省略下载项和 API 明细。
+`git.download` 和 `gh.download` 给出当前平台的固定包。安装前展示 `source`、`version`、`archive`、`url` 和估算的 `size_mb`。不支持的平台返回 null。CLI 三项分别提供 `install_command` 和 `login_command`。引导只列 `installed` 为真的 CLI，没装的不显示、不提供安装；一个都没有时只显示一句说明。`none_detected` 为真表示三家的桌面应用和 CLI 六种都没检测到，这时那句说明写出支持哪几家，名字用 `supported`（产品名，按显示顺序），页面里不另写；为假时说明不点名产品。`api`、`catalog` 与 `client_api_list()` 一致。下面只展开一个 CLI，省略下载项和 API 明细。
 
 ```json
 {
@@ -214,9 +216,25 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 {"args":["sample-install"],"result":{"ok":true,"job":"sample-install","done":false,"phase":"download","received":262144,"total":0}}
 ```
 
-### `client_setup_gh_login(confirmed=false)`
+### `client_settings_gh_status()`
 
-先告知用户会与本机其他 gh 共享登录，GitHub 的协议设置可能受影响，卸载保留登录。用户确认后传 true。复用可用账号，未登录时启动浏览器设备授权。
+设置页异步检查 GitHub 账号。`state` 为 `signed_in`、`signed_out`、`invalid`（令牌失效）、`missing`（未找到 gh）、`offline` 或 `insecure`（凭据存储异常，见 `detail`）。无法读取账号名时 `login` 为 null。
+
+```json
+{"args":[],"result":{"ok":true,"state":"signed_in","login":"sample-account","can_logout":true}}
+```
+
+### `client_settings_gh_logout(confirmed=false)`
+
+只在 Windows 便携版提供退出操作。用户在页内确认后传 true，仅清除本安装的 `data/github.enc` 和 `data/gh/hosts.yml` 临时登录结果。共享登录返回 `can_logout: false`，接口拒绝退出。
+
+```json
+{"args":[true],"result":{"ok":true}}
+```
+
+### `client_setup_gh_login(confirmed=false, reauthenticate=false)`
+
+共享安装先告知用户会与本机其他 gh 共享登录，GitHub 的协议设置可能受影响，卸载保留登录。用户确认后传 true。默认复用可用账号，未登录或设置页传入 `reauthenticate=true` 时启动浏览器设备授权。
 
 ```json
 {"args":[true],"result":{"ok":true,"job":"sample-login","done":false,"phase":"starting"}}
@@ -240,6 +258,14 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 ```json
 {"args":[],"result":{"ok":true,"running":true}}
+```
+
+### `client_setup_open_desktop(backend)`
+
+只接受 `claude`、`codex`、`agy`，打开对应的官方下载页。JS 方法为 `setupOpenDesktop`。
+
+```json
+{"args":["codex"],"result":{"ok":true}}
 ```
 
 ### `client_setup_open_cli(backend, action, confirmed=false, expected=null)`
@@ -419,9 +445,9 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 预检接受本人尚未列入名单的群，返回 `awaiting_write`，不发送加入请求。
 
-克隆目录 `clone_dir` 与工作目录 `workdir` 独立，不能重叠。前者留空使用安装数据目录内的默认克隆。也可传绝对路径，选择新目录、空目录或同一 GitHub 仓库的克隆根目录。预检返回目标 `path` 和是否复用已有克隆的 `reuse`，不创建目标目录。复用时核对拉取和推送地址，只更新 Git 引用，不检出文件。退出群组保留自选目录。命令行 `add-group` 和 `create-bridge` 均接受 `--clone-dir`。
+克隆目录 `clone_dir` 与工作目录 `workdir` 独立，不能重叠。前者留空使用安装数据目录内的默认克隆。也可传绝对路径，选择新目录、空目录或（仅默认群）同一 GitHub 仓库的克隆根目录。预检返回目标 `path` 和是否复用已有克隆的 `reuse`，不创建目标目录。复用时核对拉取和推送地址，只更新 Git 引用，不检出文件。退出群组保留自选目录。命令行 `add-group` 和 `create-bridge` 均接受 `--clone-dir`。
 
-页面依据 `code` 判断结果。预检可加入、只读、已添加分别为 `ready`、`readonly`、`already_added`。`group` 是同一仓库里另一个群的文件夹名（`.bridge/groups/<group>/`），结果另带 `group`，键为 `owner/name/<group>`，分支默认用本机默认群的分支；仓库里没有这个群时返回 `no_group`。不带 `group` 而仓库里除了默认群还有别的群时，预检不加入任何群，返回 `code: "groups"`、`status: "多个群"`、`key`（仓库）、`branch`、`exposure`、`can_create`（有默认群且有推送权限，可以在这个仓库里新建群）和 `groups`：默认群在前，每项为 `{group, key, label, status, reason, info}`，`group` 为 null 表示默认群，`status` 是对这个群预检的结果（“将加入”“只读加入”或“已添加”），`info` 是远端 `GROUP.md` 的`{name, purpose, project}`（还没人审过，页面只当文字画、标“未审”），没有或不合规时为 null。页面列出这些群，每行用自己的按钮调 `client_add_group(..., group=…)` 分别加入（带上预检时的分支和克隆目录；一个克隆目录只能给一个群用，第二个群加入时会被拒），那一行原地变成已加入。只有默认群的仓库，结果和以前一样。加入和建桥的目录错误包括 `clone_invalid`、`clone_exists`（默认目标已存在）、`workdir_overlap`，未分类失败为 `join_failed`。保留原有状态和错误说明。
+页面依据 `code` 判断结果。预检可加入、只读、已添加分别为 `ready`、`readonly`、`already_added`。`group` 是同一仓库里另一个群的文件夹名（`.bridge/groups/<group>/`），结果另带 `group`，键为 `owner/name/<group>`，分支默认用本机默认群的分支；仓库里没有这个群时返回 `no_group`。不带 `group` 而仓库里除了默认群还有别的群时，预检不加入任何群，返回 `code: "groups"`、`status: "多个群"`、`key`（仓库）、`branch`、`exposure`、`can_create`（有默认群且有推送权限，可以在这个仓库里新建群）和 `groups`：默认群在前，每项为 `{group, key, label, status, reason, info}`，`group` 为 null 表示默认群，`status` 是对这个群预检的结果（“将加入”“只读加入”或“已添加”），`info` 是远端 `GROUP.md` 的`{name, purpose, project}`（还没人审过，页面只当文字画、标“未审”），没有或不合规时为 null。页面列出这些群，每行用自己的按钮调 `client_add_group(..., group=…)` 分别加入（带上预检时的分支，小群不传已有工作树；一个克隆目录只能给一个群用，第二个群加入时会被拒），那一行原地变成已加入。只有默认群的仓库，结果和以前一样。加入和建桥的目录错误包括 `clone_invalid`、`clone_exists`（默认目标已存在）、`workdir_overlap`，未分类失败为 `join_failed`。保留原有状态和错误说明。
 
 预检不替用户选工作目录：结果不带 `workdir`，带了也是 null。状态不是“已添加”时（含下面的 `no_bridge`），结果另带 `workdir_candidates`：在本机找到的该仓库的克隆，最多 5 个，按找到的先后排列，每项为 `{"path": 绝对路径, "source": 来源}`。`source` 是 `default`（默认工作文件夹本身、它下一层的文件夹和它的 `owner/name` 子目录）、`claude`（用户主目录下 `.claude.json` 里 `projects` 的键名，即 Claude Code 打开过的文件夹；只取键名，文件的其他内容不读、不存、不记日志；开的是克隆里面的文件夹时往上找到克隆的根，列的是根）或 `sibling`（别的群工作目录的同级文件夹）。只看这三处，不往更深找。认定方法：直接读文件夹里 `.git`（目录，或写着 `gitdir:` 的文件；链接工作树按 `commondir` 找共用目录）所指的 Git 配置文件，取 `[remote "origin"]` 的 `url`（不跟 `include`），像加群时解析链接那样得出 `owner/name`，与群的键比较（不分大小写）。找的时候不起 Git 进程，也不联网：跳过链接和连接点（默认工作文件夹本身除外；云盘的文件夹不算链接，照常看）；读之前先看属性，内容不在本机、一读就要从云端取回的文件夹和文件（Windows 的脱机、打开时取回、读取时取回属性，macOS 的 dataless）跳过；Windows 上共享文件夹和网络驱动器里 Claude Code 打开过的文件夹不看；macOS 上桌面、文稿、下载、资源库等受系统保护的文件夹和其他卷，只在默认工作文件夹或某个群的工作目录也在里面时才看，Claude Code 打开过的文件夹路径上有链接时不看。关联时一定被拒的不列：用户主目录、磁盘根目录、与 Dot Bridge 的安装目录（其中的 `work` 文件夹除外）或数据目录重叠的、与这次加入要用的克隆目录 `path` 重叠的、与别的群的目录重叠的。检查的条目（目录项、项目名、文件夹；项目名与它的文件夹只记一次，从最后一个往前看）约 4000 个、耗时约 1 秒封顶，到了就只列已找到的。页面把它们列在工作目录栏下，点“用这个”只把路径填进栏，不加群。确认时将用户最终选择传给 `client_add_group`，传 null 表示不关联。根据 GitHub 返回的仓库键、推送权限、桥版本和成员名单做只读预检。成功时 `status` 为“将加入”“只读加入”或“已添加”，另带 `github`（仓库的 `owner/name`）、`branch`、`me`（本人在名单里的写法）、`scope` 和 `can_request`（没有推送权限、可以请求写权限时为 true）；“已添加”时没有 `path`、`branch`、`me`、`scope`。只读时 `reason` 说明原因。缺少 `.bridge/PROTOCOL.md` 时返回下例，`code` 与 `status` 都是 `no_bridge`，仅当 `can_create == true` 时显示建桥入口。
 
@@ -682,6 +708,7 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
         "scope": "bridge",
         "reminder_mode": "focus",
         "reminder_follow": false,
+        "auto_popup": false,
         "me": "Me",
         "exposure": "private",
         "muted": false,
@@ -759,7 +786,7 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 不占用写锁。省略 `focus` 或传 null 时打开群聊。传文件名时定位该群已扫描的信件。待审信件同时成为当前审核项，格式错误或链接的原文可从 `get_state().letter.body` 读取。告警使用字符串 `"warning:<sha>"`，前缀后的值必须是该群当前已检查且仍待确认的 40 位小写十六进制提交号。参数无效、提交过期或告警已确认时返回 `{"ok":false,"error":"..."}` 并保留原卡片目标。
 
-扫描自动打开群聊卡片也使用此格式。抽屉保留当前开关状态，扫描冷启动时仅显示目标卡片。同一次扫描同时发现新信和新告警时沿用新信定位。只有告警新增时，即使有旧信待审，也定位新告警。确认上一条告警会重新开始提醒计时，已提示过的旧信保持原有身份。窗口收到请求时会再次检查目标。
+扫描触发的安全提醒沿用原有路径。新信自动弹出由 [client_set_auto_popup](#client_set_auto_popupgroup-on) 控制，窗口收到请求时会再次核对目标。
 
 ```json
 {
@@ -1058,7 +1085,7 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 ### `client_chat_minimize()`
 
-不占用 UI 写锁。群聊卡片头部的最小化键（在关闭键左边，样式同侧边栏顶栏的这两个键）：只把群聊卡片窗口最小化，侧边栏不动，卡片仍算开着（`chat_open` 不变）。Windows 在窗口线程把 WindowState 设为最小化，任务栏按钮保留；macOS 在主线程把窗口收进程序坞。请求排进卡片的动效队列，在已排的显示或收起之后执行。卡片不可见、正在开合时不做事，返回 `minimizing: false`；排队期间开始开合的同样不做事。其他平台返回 `minimizing: false`。最小化的卡片从任务栏或程序坞点回来；在侧边栏点群组、待审项或「远程会话」里的设备、扫描定位新信这些打开卡片的操作也会把它还原到原处并显示。托盘左键或全局快捷键收起侧边栏时，最小化的卡片同样收回；托盘再打开时卡片照常显示在原处，全局快捷键只打开侧边栏。最小化期间不记录卡片的位置。
+不占用 UI 写锁。群聊卡片头部的最小化键（在关闭键左边，样式同侧边栏顶栏的这两个键）：只把群聊卡片窗口最小化，侧边栏不动，卡片仍算开着（`chat_open` 不变），但[新信自动弹出](#client_set_auto_popupgroup-on)按不可见处理。Windows 在窗口线程把 WindowState 设为最小化，任务栏按钮保留；macOS 在主线程把窗口收进程序坞。请求排进卡片的动效队列，在已排的显示或收起之后执行。卡片不可见、正在开合时不做事，返回 `minimizing: false`；排队期间开始开合的同样不做事。其他平台返回 `minimizing: false`。最小化的卡片从任务栏或程序坞点回来；在侧边栏点群组、待审项或「远程会话」里的设备、点击新信气泡这些手动打开卡片的操作也会把它还原到原处并显示。托盘左键或全局快捷键收起侧边栏时，最小化的卡片同样收回；托盘再打开时卡片照常显示在原处，全局快捷键只打开侧边栏。最小化期间不记录卡片的位置。
 
 ```json
 {
@@ -1119,6 +1146,7 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
       "scope": "bridge",
       "reminder_mode": "normal",
       "reminder_follow": true,
+      "auto_popup": false,
       "exposure": "private",
       "muted": false,
       "can_mute": false,
@@ -1829,6 +1857,21 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 }
 ```
 
+### `client_set_auto_popup(group, on)`
+
+写锁。前端方法 `setAutoPopup(group, on)`。按完整群键保存到本机 `settings.json` 的 `auto_popup`，`on` 只接受布尔值。默认关闭。`drawer_data` 和 `client_groups` 的每个群都返回 `auto_popup`。群「⋯」菜单在「提醒模式」标题上方显示独立开关，保存失败时还原并提示。
+
+每次扫描只考虑新到且允许提醒的普通信，按信件文件名的时间取已开启群中最新的一封，最多弹一次，重启不补弹。带告警的群及格式错误的信不触发自动弹出。全局或单群免打扰、静音、前台全屏时不弹。聊天窗口关闭、最小化或隐藏时，在前面显示来信所在群，键盘焦点保持不变，侧边栏不动。切群前按群保存草稿。正在信件内填写回复，或发送、转交等操作已提交但尚未完成时，只恢复显示并刷新，不切群。窗口已显示时刷新并前移，不切群、不抢焦点，不重播开窗动画。Windows 用 `SW_SHOWNOACTIVATE` 还原窗口，前移时用 `SWP_NOACTIVATE` 临时置顶，原本未置顶的窗口随即取消置顶。macOS 用 `order_front`，收进程序坞或无法保证不激活时仅刷新。
+
+Windows 新信气泡独立于开关，显示最新来信群的单行群名（小群带仓库群名）（最多 40 字符），多群时附加群总数。气泡不含信件标题和正文。点击时打开对应群，即使正在看别的群。
+
+```json
+{
+  "args": ["example-org/team-chat", true],
+  "result": {"ok": true, "group": "example-org/team-chat", "auto_popup": true}
+}
+```
+
 ### `set_reminder_mode(mode, group=null)`
 
 写锁。省略群或传 null 时设置全局模式，取 focus（集中）、normal（日常）或 dnd（免打扰），返回如 `{"ok":true,"reminder_mode":"normal"}`。指定群时，同样的三档值写入本机 settings.json 的 `group_reminder_modes`，按群键保存。传 `"follow"` 删除该群覆盖，返回当时生效的全局模式及 `follow: true`。扫描逐条按信件或告警所属群判断是否自动打开窗口，免打扰群照常扫描并保留待审项。
@@ -1929,72 +1972,59 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 
 引导和设置页应提示用户，API 按用量计费，信件、相关上下文和待分析的改动会发给所选服务商。密钥用密码框输入，测试或保存时只作为参数传递，不能放入日志、页面存储、地址或模型名。测试和保存互相独立，切换默认后端另调 `set_backend`。
 
-### `client_api_providers()`
+### `client_api_list()`
 
-「更多设置」折叠区与引导共用 `client_preferences`、`client_setup_status`、`client_set_backend`、`client_api_providers`、`client_api_save`、`client_api_test`、`client_api_delete`。对应的 JS 方法为 `preferences`、`setupStatus`、`setSetupBackend`、`apiProviders`、`apiSave`、`apiTest`、`apiDelete`。用 `configured` 判断凭据状态。兼容旧引导的 `masked_tail` 仅为固定占位符或 null，不含密钥字符。
-
-返回当前分析后端和三种 API 协议的状态。引导和设置页用 `options` 显示本机检测到的 CLI、已配置的 API 和 `none`。没检测到的 CLI、没配置的 API 不列，也不提示安装。检测到但用不了的（例如 CLI 没登录）`available` 为 false，`detail` 写原因（“未登录”或“无法运行”；当前后端还可能是“未安装”或“未设置”，API 的地址等配置有误时是那条错误），设置页置灰，引导只让用户选可用的。登录状态探测不到的 CLI（Antigravity）可以选，`detail` 为“登录状态未知”。当前后端即使不可用也列出。侧边栏「更多设置」的后端下拉框同样只列 `options`，末尾另有一项不点名任何一家的“设置 API…”，选了打开下面的 API 配置（协议、地址、模型、密钥），保存之前不换后端；当前后端不可用时，下拉框下面写出它的 `detail`，与引导括号里的原因是同一句。用 `providers` 中的 `id` 作为其他接口的 `provider`。仅当配置有效且能读取匹配的系统凭据时，`configured` 为 true。未配置时提供可编辑的默认值和原因。此查询不发网络请求。API 只用于分析，不作为交接去处；设备交接卡片可以另请已配置的 API 给建议（见 `client_device_card_continue`），不检出、不在本机打开。
+登录设置和引导共用 API 条目。JS 方法为 `apiList`。返回 `ok`、`catalog`（服务商）、`api`（已保存的条目）和 `tools`（Claude、Codex、Antigravity 的 CLI 和桌面应用）。工具包含 `id`、`label`、`kind`（cli 或 app）、`installed` 和 `logged_in`（未知为 null）。条目另有 `configured` 和可选的 `error`，页面不接收密钥字符。示例节选如下。
 
 ```json
-{
-  "args": [],
-  "result": {
-    "backend": "claude",
-    "options": [
-      {"id":"claude","label":"Claude","available":true,"detail":"2.1.3"},
-      {"id":"codex","label":"Codex","available":false,"detail":"未登录"},
-      {"id":"api-openai","label":"OpenAI 兼容 API","available":true,"detail":"gpt-5.4-mini"},
-      {"id":"none","label":"不使用 AI 分析","available":true,"detail":"跳过后仍会执行本地检查，但不会进行 AI 分析或弹出分析结果。请确认是否跳过。"}
-    ],
-    "providers": [
-      {"id":"api-anthropic","label":"Anthropic API","configured":false,"masked_tail":null,"model":"claude-haiku-5-5","base_url":"https://api.anthropic.com/v1","error":"请先保存 API 密钥"},
-      {"id":"api-openai","label":"OpenAI 兼容 API","configured":true,"masked_tail":"••••","model":"gpt-5.4-mini","base_url":"https://api.openai.com/v1"},
-      {"id":"api-gemini","label":"Gemini API","configured":false,"masked_tail":null,"model":"gemini-3.6-flash","base_url":"https://generativelanguage.googleapis.com/v1beta","error":"请先保存 API 密钥"}
-    ]
-  }
-}
+{"args":[],"result":{"ok":true,
+  "catalog":[{"id":"openai","label":"OpenAI","format":"openai","base_url":"https://api.openai.com/v1","models":["gpt-5.4-mini"]}],
+  "api":[{"id":"api-12ab34cd","label":"OpenAI","format":"openai","provider":"openai","configured":true,"models":["gpt-5.4-mini"],"model":"gpt-5.4-mini","base_url":"https://api.openai.com/v1"}],
+  "tools":[{"id":"claude","label":"Claude","kind":"cli","installed":true,"logged_in":true}]}}
 ```
 
-### `client_api_save(provider, key, model=null, base_url=null)`
+### `client_api_save(entry, key=null)`
 
-写锁。新增或替换密钥，只返回保存状态。省略模型时沿用配置或默认值。保存和测试前均须显示并确认目标主机，显式传入非空地址。三种协议都支持自定义 HTTPS 基础地址，填写到版本前缀即可。拒绝附带操作路径、用户信息、查询串或片段的地址。切换协议或修改地址时清空密钥输入框。新地址必须重新输入密钥。
-
-| 协议 | `provider` | 程序追加的路径 |
-| --- | --- | --- |
-| OpenAI Chat Completions（默认） | `api-openai` | `/chat/completions` |
-| Anthropic Messages | `api-anthropic` | `/messages` |
-| Gemini generateContent | `api-gemini` | `/models/{model}:generateContent` |
-
-`config.json` 的 `api_backends` 以协议 ID 为键，每种协议保留一份配置，只写 `model` 和 `base_url`。系统凭据按安装目录和协议区分，绑定保存时的地址。Windows 使用当前用户的凭据管理器。macOS 通过管道把一条 `add-generic-password -U` 命令送给 `/usr/bin/security -i`，密钥经 Base64 编码以避免命令解析歧义，不出现在进程参数中。编码不提供加密，能读取进程内存、管道或已解锁钥匙串的本机程序仍可能取得密钥。其他系统无法保存。示例中的密钥仅为占位符。
+写锁。JS 方法为 `apiSave`。新增时省略 `id`，编辑时传原 ID。成功返回 `ok` 和 `id`。每个条目独立保存。服务商可用目录中的 ID 或 `custom`。支持 `anthropic`、`openai`、`gemini`。分析模型 `model` 必须在 `models` 中。地址填 HTTPS 基础地址，不含请求端点、用户信息、查询串或片段。测试和保存前确认目标主机。只有地址不变的已有条目可省略密钥，取模型和测试时也一样。
 
 ```json
-{"args":["api-openai","<输入的密钥>","gpt-5.4-mini","https://api.openai.com/v1"],"result":{"ok":true,"configured":true}}
+{"args":[{"label":"OpenAI","provider":"openai","format":"openai","models":["gpt-5.4-mini"],"model":"gpt-5.4-mini","base_url":"https://api.openai.com/v1"},"<输入的密钥>"],"result":{"ok":true,"id":"api-12ab34cd"}}
 ```
 
-### `client_api_delete(provider)`
+`config.json` 中的 `api_backends` 以条目 ID 为键，值为上面的条目字段，不含 ID 或密钥。旧版配置读取时沿用原 ID 和密钥，没有密钥且仅有默认值的条目会跳过。凭据按安装目录和条目区分，绑定保存时的地址。Windows 便携版使用 DPAPI，其他 Windows 安装使用凭据管理器。macOS 通过管道把一条 `add-generic-password -U` 命令送给 `/usr/bin/security -i`，密钥经 Base64 编码以避免命令解析歧义，不出现在进程参数中。编码不提供加密，能读取进程内存、管道或已解锁钥匙串的本机程序仍可能取得密钥。
 
-写锁。删除系统凭据，保留模型和地址。须先切换后端或确认跳过分析，才能删除当前后端的密钥。
+### `client_api_fetch_models(entry, key=null)`
+
+JS 方法为 `apiFetchModels`。可省略模型字段。请求基础地址下的 `GET /models`，成功返回 `ok` 和模型名数组 `models`，不保存选择。失败时仍可手动添加。
 
 ```json
-{"args":["api-openai"],"result":{"ok":true}}
+{"args":[{"label":"OpenAI","provider":"openai","format":"openai","base_url":"https://api.openai.com/v1"},"<输入的密钥>"],"result":{"ok":true,"models":["gpt-5.4-mini"]}}
 ```
 
-### `client_api_test(provider, key=null, model=null, base_url=null)`
+### `client_api_test(entry, key=null)`
 
-发送简短的连接测试，可能计费，不发信件或改动，不写配置。可传入尚未保存的密钥。省略密钥时只允许向已保存的地址测试。失败返回 `{"ok":false,"error":"API 网络连接失败，请检查网络、代理和证书"}` 等提示。
+JS 方法为 `apiTest`。用所选模型发最小测试请求，不修改配置。成功返回 `{"ok":true}`。
 
 ```json
-{"args":["api-openai",null,null,"https://api.openai.com/v1"],"result":{"ok":true}}
+{"args":[{"label":"OpenAI","provider":"openai","format":"openai","models":["gpt-5.4-mini"],"model":"gpt-5.4-mini","base_url":"https://api.openai.com/v1"},"<输入的密钥>"],"result":{"ok":true}}
+```
+
+### `client_api_delete(id)`
+
+写锁。JS 方法为 `apiDelete`。删除条目和密钥。如果删除当前分析后端，则暂停分析，等待重新选择。
+
+```json
+{"args":["api-12ab34cd"],"result":{"ok":true}}
 ```
 
 ### `set_backend(id)`
 
-写锁。传 `client_api_providers().options` 中可用的后端 ID。只影响后续分析。
+写锁。传 `get_settings().options` 中可用的后端 ID。只影响后续分析。
 
 ```json
 {
   "args": [
-    "api-openai"
+    "api-12ab34cd"
   ],
   "result": {
     "ok": true,
@@ -2201,6 +2231,7 @@ main.py send-status ID [--json]
 | `sha_mismatch` | 同上 | 安装包的 SHA-256 与更新清单不符 |
 | `launch_failed` | 同上 | 安装程序没有启动 |
 | `busy` | 同上 | 另一次安装正在进行。更新本身没有问题，稍后再试 |
+| `subgroup_own_clone` | 小群的加入、新建（含预检和确认） | 不能复用已有工作树，请使用独立的稀疏克隆。已有配置和关联工作目录不受影响 |
 | `workdir_invalid` | `client_link_workdir`，以及选了工作目录的 `client_add_group`、`client_create_bridge_*`、`client_create_subgroup_*` | 文件夹不存在、不在任何 Git 工作树里（只对默认群），或是用户主目录、磁盘根目录。`client_set_preferences` 的 `default_workdir` 与 `client_set_device_handoff_folder` 不收某个文件夹时也用它，规则见各自一节 |
 | `workdir_mismatch` | 同上 | 默认群：文件夹的 `origin` 不是这个群的仓库，或不是一个仓库的地址（例如多一段路径）；地址末尾的一个斜杠或 `.git` 不算不同，`https://github.com/`、`git@github.com:`、`ssh://git@github.com/` 三种写法与主机名的大小写也不算 |
 | `workdir_overlap` | 同上 | 文件夹与 Dot Bridge 的安装目录、数据目录或别的群的目录重叠（同一仓库的几个群关联同一个文件夹除外） |
@@ -2533,7 +2564,7 @@ create 和 join 成功时返回 `group` 和 `open_once`。`open_once` 为 true �
 `targets` 是转交去处（TargetView，见“转交去处（TargetView）”），另把已配置的 API 列在最后：`kind` 为 `api`，`host` 是审核内容会发去的主机。界面预选这张卡片上次接手成功的目标（只给过建议的 API 不预选）。做过一次也照样返回，可以再接着做。工作目录建议优先检查已登记项目，然后检查记住的路径、已关联的克隆、默认工作目录和安装目录的 `项目` 子目录，origin（origin 指向别处时是 Dot Bridge 另加的远端 `dotbridge`）就是该仓库的复用，未找到则建议 `项目/<仓库名>`。
 
 ```json
-{"args":["<卡片 ID>"],"result":{"ok":true,"targets":{"options":[{"id":"codex","label":"Codex","kind":"app","folder":"yes","modes":["new"],"logged_in":null},{"id":"file","label":"只打开交接单所在文件夹","kind":"file","folder":"no","modes":["folder"],"logged_in":null},{"id":"clipboard","label":"复制交接提示，自己粘贴到正在用的会话","kind":"clipboard","folder":"no","modes":["clipboard"],"logged_in":null},{"id":"api-openai","label":"OpenAI 兼容 API","kind":"api","folder":"no","modes":["advice"],"logged_in":null,"host":"api.openai.com"}],"default":null,"default_missing":null,"default_missing_label":null,"suggested":"codex"},"workspace":"/demo/项目/orchard"}}
+{"args":["<卡片 ID>"],"result":{"ok":true,"targets":{"options":[{"id":"codex","label":"Codex","kind":"app","folder":"yes","modes":["new"],"logged_in":null},{"id":"file","label":"只打开交接单所在文件夹","kind":"file","folder":"no","modes":["folder"],"logged_in":null},{"id":"clipboard","label":"复制交接提示，自己粘贴到正在用的会话","kind":"clipboard","folder":"no","modes":["clipboard"],"logged_in":null},{"id":"api-12ab34cd","label":"OpenAI 兼容 API","kind":"api","folder":"no","modes":["advice"],"logged_in":null,"host":"api.openai.com"}],"default":null,"default_missing":null,"default_missing_label":null,"suggested":"codex"},"workspace":"/demo/项目/orchard"}}
 ```
 
 #### `client_device_card_continue(card_id, target, workspace, preview_hash=null, confirmed=false)`

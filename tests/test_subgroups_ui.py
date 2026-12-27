@@ -222,7 +222,7 @@ run(async () => {
 });
 """)
 
-    def test_the_clone_folder_checked_with_goes_with_a_row_and_a_new_group(self):
+    def test_only_the_default_group_uses_the_checked_clone_folder(self):
         self.node(r"""
 run(async () => {
   const page = sidebar([], {client_add_group_check: (...args) => { calls.push(["check"].concat(args)); return LISTED; }});
@@ -234,7 +234,9 @@ run(async () => {
   assert.deepEqual(calls[0], ["check", "o/g", null, "/demo/mine"]);
   const rows = document.querySelectorAll("#add-group-check-result .sheet-group-row");
   await click(page, rows[1].querySelector(".sheet-group-btn"));
-  assert.deepEqual(calls[1], ["join", "o/g", null, true, "main", "将加入", "/demo/mine", "chat"]);
+  assert.deepEqual(calls[1], ["join", "o/g", null, true, "main", "将加入", null, "chat"]);
+  await click(page, rows[0].querySelector(".sheet-group-btn"));
+  assert.deepEqual(calls[2], ["join", "o/g", null, true, "main", "将加入", "/demo/mine"]);
   // And a new group made from the list.
   const create = document.querySelectorAll("#add-group-check-result .sheet-result-action")
     .find(el => el.textContent === "在这个仓里新建群");
@@ -244,8 +246,8 @@ run(async () => {
   page.fire(name, "input");
   await page.settle();
   await click(page, "add-group-primary-btn");
-  // The branch the check filled in, no working folder, the clone folder.
-  assert.deepEqual(calls[2].slice(0, 7), ["preview", "o/g", "notes", calls[2][3], "main", null, "/demo/mine"]);
+  // Keep the checked branch, with neither a working folder nor a shared clone.
+  assert.deepEqual(calls[3].slice(0, 7), ["preview", "o/g", "notes", calls[3][3], "main", null, null]);
 });
 """)
 

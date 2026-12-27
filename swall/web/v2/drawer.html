@@ -397,9 +397,11 @@
             <input class="remark-input" id="group-info-project" type="text" autocomplete="off" placeholder="例如 example-org/tiny-tool" data-i18n-attr="placeholder:groupadmin.info_project_placeholder">
             <div class="field-note">
               <div class="sheet-error is-hidden-el" id="group-info-form-error" role="alert"></div>
-              <div class="sheet-hint" id="group-info-hint" data-i18n="groupadmin.info_hint">写进仓库里的 GROUP.md，其他成员审核后才显示。</div>
-              <div class="sheet-hint is-hidden-el" id="group-info-readonly" data-i18n="groupadmin.info_readonly_hint">只读群：有写权限的成员才能修改群信息。</div>
-              <div class="sheet-hint is-hidden-el" id="group-info-renamed" data-i18n="groupadmin.info_renamed_hint">本机改过显示名，侧边栏仍显示它；把改名框清空即恢复群名。</div>
+              <div>
+                <div class="sheet-hint" id="group-info-hint" data-i18n="groupadmin.info_hint">写进仓库里的 GROUP.md，其他成员审核后才显示。</div>
+                <div class="sheet-hint is-hidden-el" id="group-info-readonly" data-i18n="groupadmin.info_readonly_hint">只读群：有写权限的成员才能修改群信息。</div>
+                <div class="sheet-hint is-hidden-el" id="group-info-renamed" data-i18n="groupadmin.info_renamed_hint">本机改过显示名，侧边栏仍显示它；把改名框清空即恢复群名。</div>
+              </div>
             </div>
           </div>
         </div>
@@ -554,15 +556,58 @@
 
     <div class="remark-card" id="settings-card" role="dialog" aria-label="更多设置" data-i18n-attr="aria-label:shell.settings_title">
       <div class="remark-head">
-        <strong class="remark-title" data-i18n="shell.settings_title">更多设置</strong>
+        <button class="icon-close is-hidden-el" id="settings-back" type="button" aria-label="返回设置列表" data-i18n-attr="aria-label:shell.settings_back">‹</button>
+        <h2 class="remark-title" id="settings-heading" tabindex="-1" data-i18n="shell.settings_title">更多设置</h2>
         <button class="icon-close" id="close-settings-btn" type="button" aria-label="关闭" data-i18n-attr="aria-label:common.close">✕</button>
       </div>
 
-      <div class="setting-list">
+      <div class="setting-list" id="settings-home">
         <div class="setting-health-list is-hidden-el" id="setting-health-list" role="region"></div>
-        <div class="setting-field">
-          <label class="setting-label" for="setting-language" data-i18n="shell.settings_language_label">语言</label>
-          <select class="remark-input setting-select" id="setting-language"></select>
+        <button class="setting-action-row" id="settings-open-signin" type="button" aria-controls="settings-signin">
+          <span class="setting-toggle-copy">
+            <span class="setting-label" data-i18n="shell.settings_signin">登录设置</span>
+            <span class="setting-sub setting-summary" id="settings-summary-signin"></span>
+          </span>
+          <span class="setting-chevron" aria-hidden="true">›</span>
+        </button>
+        <button class="setting-action-row" id="settings-open-general" type="button" aria-controls="settings-general">
+          <span class="setting-toggle-copy">
+            <span class="setting-label" data-i18n="shell.settings_general">常规</span>
+            <span class="setting-sub setting-summary" id="settings-summary-general"></span>
+          </span>
+          <span class="setting-chevron" aria-hidden="true">›</span>
+        </button>
+        <button class="setting-action-row" id="settings-open-about" type="button" aria-controls="settings-about">
+          <span class="setting-toggle-copy">
+            <span class="setting-label" data-i18n="shell.settings_about">关于</span>
+            <span class="setting-sub setting-summary" id="settings-summary-about"></span>
+          </span>
+          <span class="setting-chevron" aria-hidden="true">›</span>
+        </button>
+      </div>
+
+      <div class="setting-list is-hidden-el" id="settings-signin">
+        <div class="setting-field setting-gh">
+          <strong class="setting-label" data-i18n="shell.gh_title">GitHub 登录</strong>
+          <div id="setting-gh-status" role="status" class="setting-sub"></div>
+          <div id="setting-gh-note" class="setting-sub is-hidden-el"></div>
+          <div class="setting-field is-hidden-el" id="setting-gh-device">
+            <span class="setting-sub" data-i18n="shell.gh_code">在浏览器的 GitHub 验证页面输入一次性验证码。切勿将验证码交给助手。</span>
+            <code id="setting-gh-code"></code>
+            <span class="setting-sub" id="setting-gh-url"></span>
+          </div>
+          <div class="setting-gh-actions">
+            <button class="btn-soft" id="setting-gh-login" type="button" data-i18n="shell.gh_relogin">重新登录</button>
+            <button class="btn-soft is-hidden-el" id="setting-gh-logout" type="button" data-i18n="shell.gh_logout">退出登录</button>
+            <button class="btn-soft is-hidden-el" id="setting-gh-cancel" type="button" data-i18n="common.cancel">取消</button>
+          </div>
+          <div class="setting-field is-hidden-el" id="setting-gh-confirm">
+            <span class="setting-sub" id="setting-gh-warning" data-i18n="shell.gh_logout_confirm">退出登录后，Dot Bridge 将无法收发信件，直到你重新登录。</span>
+            <div class="setting-gh-actions">
+              <button class="btn-soft" type="button" id="setting-gh-keep" aria-describedby="setting-gh-warning" data-i18n="common.cancel">取消</button>
+              <button class="btn-danger" type="button" id="setting-gh-signout" aria-describedby="setting-gh-warning" data-i18n="shell.gh_logout">退出登录</button>
+            </div>
+          </div>
         </div>
         <div class="setting-ai-box" id="setting-ai-box">
           <button class="setting-ai-toggle" id="setting-ai-toggle" type="button" aria-expanded="false">
@@ -575,39 +620,15 @@
               <label class="setting-label" for="setting-backend" id="setting-backend-label"></label>
               <select class="remark-input setting-select" id="setting-backend"></select>
               <div class="setting-backend-why is-hidden-el" id="setting-backend-why"></div>
+              <button class="btn-soft is-hidden-el" type="button" id="setting-ai-fix" data-i18n="shell.settings_open_setup">打开安装引导</button>
             </div>
-            <div class="setting-api-panel is-hidden-el" id="setting-api-panel">
-              <div class="setting-field">
-                <label class="setting-label" for="setting-api-protocol" id="setting-api-protocol-label"></label>
-                <select class="remark-input setting-select" id="setting-api-protocol"></select>
-              </div>
-              <div class="setting-field">
-                <label class="setting-label" for="setting-api-url" id="setting-api-url-label"></label>
-                <div class="setting-api-url-row">
-                  <input class="remark-input setting-api-mono" id="setting-api-url" type="text" autocomplete="off" spellcheck="false">
-                  <button class="btn-soft setting-api-reset-btn" id="setting-api-reset" type="button"></button>
-                </div>
-                <div class="setting-sub" id="setting-api-url-hint"></div>
-              </div>
-              <div class="setting-field">
-                <label class="setting-label" for="setting-api-model" id="setting-api-model-label"></label>
-                <input class="remark-input setting-api-mono" id="setting-api-model" type="text" autocomplete="off" spellcheck="false">
-              </div>
-              <div class="setting-field">
-                <div class="setting-api-key-head">
-                  <label class="setting-label" for="setting-api-key" id="setting-api-key-label"></label>
-                  <span class="setting-api-status-pill" id="setting-api-saved-pill"></span>
-                  <button class="btn-danger setting-api-del-btn is-hidden-el" id="setting-api-delete" type="button"></button>
-                </div>
-                <input class="remark-input setting-api-mono" id="setting-api-key" type="password" autocomplete="new-password" spellcheck="false">
-                <div class="setting-sub" id="setting-api-key-hint"></div>
-              </div>
-              <div class="setting-api-feedback is-hidden-el" id="setting-api-feedback" role="status" aria-live="polite"></div>
-              <div class="setting-api-actions">
-                <button class="btn-soft" id="setting-api-test" type="button"></button>
-                <button class="composer-send sheet-primary-btn" id="setting-api-save" type="button"></button>
-              </div>
+          </div>
+          <div class="setting-api-panel">
+            <div class="setting-api-row">
+              <strong class="setting-label" data-i18n="folders.ai_added">已添加的 AI</strong>
+              <button class="btn-soft" type="button" id="setting-api-add" data-i18n="folders.ai_add_api">添加 API</button>
             </div>
+            <div id="setting-ai-list"></div>
           </div>
         </div>
         <div class="setting-field">
@@ -629,30 +650,6 @@
           <button class="switch-btn" id="setting-auto-pause-btn" type="button" role="switch" aria-checked="false" aria-labelledby="setting-auto-pause-label">
             <span class="switch-knob"></span>
           </button>
-        </div>
-        <div class="setting-field">
-          <label class="setting-label" for="setting-close" data-i18n="shell.settings_close_label">关闭窗口时</label>
-          <select class="remark-input setting-select" id="setting-close"></select>
-        </div>
-        <button class="setting-action-row" id="open-hotkey-btn" type="button">
-          <span class="setting-label" data-i18n="shell.settings_hotkey_label">快捷键</span>
-          <span class="setting-action-val">
-            <span id="hotkey-setting-val">Alt+Z</span>
-            <span class="setting-chevron" aria-hidden="true">›</span>
-          </span>
-        </button>
-        <div class="setting-toggle-row">
-          <div class="setting-toggle-copy">
-            <span class="setting-label" id="setting-tray-label" data-i18n-js>开机时启动</span>
-            <span class="setting-sub" id="setting-tray-hint" data-i18n-js>登录系统后在托盘里运行。</span>
-          </div>
-          <button class="switch-btn" id="setting-tray-btn" type="button" role="switch" aria-checked="true" aria-label="开机时启动" data-i18n-js>
-            <span class="switch-knob"></span>
-          </button>
-        </div>
-        <div class="setting-toggle-row is-hidden-el" id="setting-uninstall">
-          <span class="setting-sub" id="setting-uninstall-info"></span>
-          <button class="btn-soft" type="button" id="setting-uninstall-btn"></button>
         </div>
         <div class="setting-proj-rules-box" id="setting-proj-rules-box">
           <div class="setting-toggle-row setting-proj-rules-toggle">
@@ -683,10 +680,99 @@
           </div>
           <div class="setting-sub setting-proj-rules-empty is-hidden-el" id="setting-proj-rules-empty"></div>
         </div>
+      </div>
+
+      <div class="setting-list is-hidden-el" id="settings-api">
+        <div class="setting-api-tabs">
+          <button class="btn-soft" id="setting-api-provider-tab" type="button" aria-pressed="true" data-i18n="folders.ai_provider_tab">第三方模型提供商</button>
+          <button class="btn-soft" id="setting-api-custom-tab" type="button" aria-pressed="false" data-i18n="folders.ai_custom_tab">自定义模型 API</button>
+        </div>
+        <div class="setting-field" id="setting-api-provider-field">
+          <label class="setting-label" for="setting-api-provider" data-i18n="folders.ai_provider">提供商</label>
+          <select class="remark-input setting-select" id="setting-api-provider"></select>
+        </div>
+        <div class="setting-field is-hidden-el" id="setting-api-custom-field">
+          <label class="setting-label" for="setting-api-protocol" data-i18n="folders.ai_protocol_label">协议</label>
+          <select class="remark-input setting-select" id="setting-api-protocol"></select>
+        </div>
+        <div class="setting-field">
+          <label class="setting-label" for="setting-api-key" data-i18n="folders.ai_key_label">API 密钥</label>
+          <input class="remark-input setting-api-mono" id="setting-api-key" type="password" autocomplete="new-password" spellcheck="false">
+          <div class="setting-sub" id="setting-api-destination"></div>
+          <div class="setting-sub" id="setting-api-key-hint"></div>
+        </div>
+        <div class="setting-field">
+          <div class="setting-api-row">
+            <label class="setting-label" for="setting-api-model" data-i18n="folders.ai_model_label">模型名称</label>
+            <button class="btn-soft" id="setting-api-fetch" type="button" data-i18n="folders.ai_fetch">获取可用模型</button>
+          </div>
+          <div class="setting-field is-hidden-el" id="setting-api-available"></div>
+          <div class="setting-api-url-row">
+            <input class="remark-input setting-api-mono" id="setting-api-model" type="text" autocomplete="off" spellcheck="false">
+            <button class="btn-soft" id="setting-api-add-model" type="button" data-i18n="folders.ai_add_model">添加模型</button>
+          </div>
+          <div class="setting-sub" data-i18n="folders.ai_analysis_hint">选择一个模型用于分析信件。</div>
+          <div id="setting-api-models"></div>
+        </div>
+        <details id="setting-api-advanced">
+          <summary class="setting-label" data-i18n="folders.ai_advanced">高级设置</summary>
+          <div class="setting-list">
+            <div class="setting-field">
+              <label class="setting-label" for="setting-api-name" data-i18n="folders.ai_name">显示名称</label>
+              <input class="remark-input" id="setting-api-name" type="text" maxlength="100" autocomplete="off">
+            </div>
+            <div id="setting-api-override">
+              <div class="setting-field" id="setting-api-url-field">
+                <label class="setting-label" for="setting-api-url" data-i18n="folders.ai_url_label">接口地址</label>
+                <div class="setting-api-url-row">
+                  <input class="remark-input setting-api-mono" id="setting-api-url" type="text" autocomplete="off" spellcheck="false">
+                  <button class="btn-soft" id="setting-api-reset" type="button" data-i18n="folders.ai_reset_btn">恢复官方地址</button>
+                </div>
+                <div class="setting-sub" id="setting-api-url-hint"></div>
+              </div>
+            </div>
+            <button class="btn-soft" id="setting-api-test" type="button" data-i18n="folders.ai_test_btn">测试连接</button>
+          </div>
+        </details>
+        <div class="setting-api-feedback is-hidden-el" id="setting-api-feedback" role="status" aria-live="polite"></div>
+        <div class="setting-api-actions">
+          <button class="btn-soft" id="setting-api-cancel" type="button" data-i18n="common.cancel">取消</button>
+          <button class="composer-send sheet-primary-btn" id="setting-api-save" type="button" data-i18n="folders.ai_save_btn">保存</button>
+        </div>
+      </div>
+
+      <div class="setting-list is-hidden-el" id="settings-general">
+        <div class="setting-field">
+          <label class="setting-label" for="setting-language" data-i18n="shell.settings_language_label">语言</label>
+          <select class="remark-input setting-select" id="setting-language"></select>
+        </div>
+        <button class="setting-action-row" id="open-hotkey-btn" type="button">
+          <span class="setting-label" data-i18n="shell.settings_hotkey_label">快捷键</span>
+          <span class="setting-action-val">
+            <span id="hotkey-setting-val">Alt+Z</span>
+            <span class="setting-chevron" aria-hidden="true">›</span>
+          </span>
+        </button>
+        <div class="setting-field">
+          <label class="setting-label" for="setting-close" data-i18n="shell.settings_close_label">关闭窗口时</label>
+          <select class="remark-input setting-select" id="setting-close"></select>
+        </div>
+        <div class="setting-toggle-row">
+          <div class="setting-toggle-copy">
+            <span class="setting-label" id="setting-tray-label" data-i18n-js>开机时启动</span>
+            <span class="setting-sub" id="setting-tray-hint" data-i18n-js>登录系统后在托盘里运行。</span>
+          </div>
+          <button class="switch-btn" id="setting-tray-btn" type="button" role="switch" aria-checked="true" aria-label="开机时启动" data-i18n-js>
+            <span class="switch-knob"></span>
+          </button>
+        </div>
         <div class="setting-field is-hidden-el" id="setting-found-ignored" role="group" aria-labelledby="setting-found-ignored-label">
           <span class="setting-label" id="setting-found-ignored-label" data-i18n="shell.settings_found_ignored_label">忽略的群（在本机发现的）</span>
           <div class="found-groups-list" id="setting-found-ignored-list"></div>
         </div>
+      </div>
+
+      <div class="setting-list is-hidden-el" id="settings-about">
         <div class="setting-update-box" id="setting-update-box">
           <div class="setting-update-head">
             <span class="setting-label" id="setting-update-title" data-i18n-js>软件更新</span>
@@ -698,6 +784,10 @@
             <button class="btn-soft setting-update-btn" id="setting-check-update-btn" type="button" data-i18n-js>检查更新</button>
             <button class="upgrade-banner-btn setting-update-view-btn is-hidden-el" id="setting-view-update-btn" type="button" data-i18n-js>查看更新</button>
           </div>
+        </div>
+        <div class="setting-toggle-row is-hidden-el" id="setting-uninstall">
+          <span class="setting-sub" id="setting-uninstall-info"></span>
+          <button class="btn-soft" type="button" id="setting-uninstall-btn"></button>
         </div>
       </div>
     </div>

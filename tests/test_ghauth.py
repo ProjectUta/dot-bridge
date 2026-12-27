@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
-from swall import credstore, device_cloud, ghauth, portable, runtime, send, toolrun
+from swall import credstore, device_cloud, ghauth, portable, runtime, send, setupapi, toolrun
 
 
 @unittest.skipUnless(os.name == "nt", "Windows runtime")
@@ -110,3 +110,51 @@ class PortableAuthTests(unittest.TestCase):
             self.hosts.write_bytes(b"    oauth_token: partial\n")
         self.assertFalse(self.hosts.exists())
         self.assertFalse(ghauth.status(self.tools)["logged_in"])
+
+    def test_failed_reauthentication_keeps_previous_token_without_claiming_success(self):
+        credstore._access("github", "save", b"previous")
+        sign_in = ghauth.SignIn()
+        sign_in.reauthenticate = True
+        prior = dict(logged_in=True, login="fixture", plaintext=False, offline=False)
+        with patch.object(ghauth, "status", return_value=prior), patch.object(self.tools, "login") as launch:
+            child = launch.return_value.__enter__.return_value
+            for code in (1, 0):  # gh failed, or exited successfully without a usable token
+                child.stdout = io.BytesIO()
+                child.wait.return_value = code
+                with self.assertRaises(runtime.SetupError):
+                    ghauth.login(self.tools, Mock(), sign_in)
+                self.assertEqual(credstore._access("github", "load"), b"previous")
+
+    def test_settings_check_and_logout_touch_only_the_private_login(self):
+        api = setupapi.SetupApi()
+        api._config = {}
+        api._group_config_path = lambda: self.root / "config.json"
+        api._lang = lambda: "en"
+        api._health_cache = object()
+        credstore._access("github", "save", b"sample", root=self.root)
+        credstore.save("api-openai", "fixture-only")
+        shared = self.root / "shared/gh/hosts.yml"
+        shared.parent.mkdir(parents=True)
+        shared.write_bytes(b"unrelated")
+        response = dict(hosts={"github.com": [dict(login="fixture", active=True, state="success")]})
+        with (patch.dict(os.environ, GH_CONFIG_DIR=str(shared.parent), XDG_CONFIG_HOME=str(shared.parent.parent)),
+              patch.object(credstore, "_windows") as windows,
+              patch.object(toolrun, "_run_tree", return_value=subprocess.CompletedProcess(
+                  [], 0, json.dumps(response).encode(), b"")) as run):
+            self.assertEqual(api.client_settings_gh_status(),
+                             dict(ok=True, state="signed_in", login="fixture", can_logout=True))
+            self.assertEqual(run.call_args.kwargs["env"]["GH_CONFIG_DIR"], str(self.folder))
+            self.assertFalse(api.client_settings_gh_logout(1)["ok"])
+            with ghauth._capture_login(self.tools, ghauth.SignIn()):
+                self.assertFalse(api.client_settings_gh_logout(True)["ok"])
+            self.assertEqual(credstore._access("github", "load"), b"sample")
+            self.hosts.write_bytes(b"stale login output")
+            self.assertEqual(api.client_settings_gh_logout(True), {"ok": True})
+            self.assertIsNone(api._health_cache)
+            self.assertEqual(api.client_settings_gh_status()["state"], "signed_out")
+            self.assertIsNone(credstore._access("github", "load"))
+            self.assertFalse(self.hosts.exists())
+            self.assertEqual(shared.read_bytes(), b"unrelated")
+            self.assertEqual(credstore._load("api-openai"), "fixture-only")
+            windows.assert_not_called()
+            self.assertEqual(run.call_count, 1)

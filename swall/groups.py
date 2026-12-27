@@ -1,4 +1,5 @@
 """群组配置。群键保留 GitHub 返回的大小写，显示名不参与寻址。"""
+from collections import Counter
 from functools import wraps
 import re
 
@@ -97,6 +98,19 @@ def group_label(repo, info=None):
     with write access to the repository could put words."""
     name = info.get("name") if isinstance(info, dict) else None
     return repo.get("label") or (name if isinstance(name, str) and name else None) or default_label(repo)
+
+
+def shown_names(labels):
+    """The name each group is shown by ({key: label} → {key: name}): its label, or "label · key" when another group's
+    label is the same but for case, so that two groups never look alike in the sidebar, the chat card or a send."""
+    count = Counter(label.casefold() for label in labels.values())
+    return {key: f"{label} · {key}" if count[label.casefold()] > 1 else label for key, label in labels.items()}
+
+
+def full_name(label, shown, subgroup, named):
+    if not subgroup:
+        return shown
+    return f"{label} · {shown if named else subgroup}"
 
 
 def normalize(repo):

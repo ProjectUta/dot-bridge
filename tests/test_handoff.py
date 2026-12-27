@@ -341,9 +341,9 @@ class HandoffTests(unittest.TestCase):
         opener.assert_not_called()
 
     def test_api_providers_are_never_probed_or_offered_for_handoff(self):
-        providers = ("api-anthropic", "api-openai", "api-gemini")
+        providers = ("api-00112233", "api-anthropic", "api-openai", "api-gemini")
         # Handoff must stay independent of which analysis labels the caller enumerates (swall.tools.IDS).
-        with patch.object(handoff.backends, "LABELS", handoff.backends.ANALYSIS_LABELS), \
+        with patch.object(handoff.backends, "LABELS", {**handoff.backends.LABELS, **dict.fromkeys(providers)}), \
                 patch.object(tools, "app_installed", return_value=False) as probe, \
                 patch.object(handoff.backends, "command_prefix", side_effect=ValueError("找不到")) as prefix:
             self.assertEqual(handoff.available_targets({}), [])

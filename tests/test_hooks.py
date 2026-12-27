@@ -37,6 +37,10 @@ class HookFixture(WorkdirFixture):
     def setUp(self):
         super().setUp()
         self.root = self.config.parent.resolve()
+        # The temporary workspace can be inside the source tree, alongside the fixture's installation.
+        self.enterContext(patch("swall.groupadmin.ROOT", self.root))
+        # Uninstall checks for a legacy startup shortcut under the test user's profile.
+        self.enterContext(patch.dict(os.environ, APPDATA=str(self.folder / "home/AppData/Roaming")))
 
     def status(self, folder):
         """What `git status` shows of folder, with no global or system configuration (Dot Bridge's own Git
@@ -88,6 +92,15 @@ class LegacySwitchTests(HookFixture):
         self.assertNotIn("workdir", group)
         self.assertEqual(group["legacy_hook_folder"], str(self.wd))
         return self.client.client_link_workdir(KEY, group["legacy_hook_folder"], True, on, None, True)
+
+    def test_legacy_clone_rebind_takes_back_hooks_and_delivery(self):
+        self.assertTrue(self.switch(True)["session_hooks"])
+        other = self.clone("second")
+        with patch("swall.handoff.withdraw_folder") as withdraw:
+            result = self.client.client_link_workdir(KEY, str(other), True, True)
+        self.assertTrue(result["ok"], result)
+        self.assertFalse(self.commands(self.wd))
+        withdraw.assert_any_call(self.store, self.wd, group=None)
 
     def test_only_explicit_on_restores_missing_file_or_entry(self):
         hooks.startup(self.root, read_json(self.config), self.store.data)
@@ -366,6 +379,22 @@ class LifecycleTests(HookFixture):
         self.assertEqual((self.status(work), exclude.read_bytes()), before)
         self.assertFalse((self.store.data / "device_rules.json").exists())
         self.assertEqual(self.rows(), [])
+
+    def test_legacy_local_section_backups_are_per_folder_and_only_on_change(self):
+        body = hooks.render({}, "en")
+        backups = self.store.data / hooks.BACKUPS
+        originals = set()
+        for folder in (self.work.repo, self.clone("second")):
+            path = folder / hooks.RULES
+            path.write_bytes(body.encode())
+            hooks._section(path, body, dict(written=True), folder, self.root)
+            self.assertEqual(len(list(backups.glob("*"))), len(originals))
+            old = body.replace(body.splitlines()[1], f"note {folder.name}").encode()
+            originals.add(old)
+            path.write_bytes(old)
+            hooks._section(path, body, dict(written=True), folder, self.root)
+            self.assertEqual(path.read_bytes(), body.encode())
+            self.assertEqual({p.read_bytes() for p in backups.glob("*")}, originals)
 
     def test_the_exclude_file_is_put_back_byte_for_byte(self):
         # The user's own lines, the last one without a line break: the one added before our lines goes with them.
@@ -1478,6 +1507,9 @@ class InstalledVersionTests(unittest.TestCase):
         self.groups = []
         self.globals = {name: base / "home" / name for name in hooks.GLOBAL_NAMES}
         (base / "home").mkdir()
+        # Global instructions must stay untracked even when TEMP is inside a Git checkout.
+        Git(base / "home", create_hooks=False).run("init", "-q")
+        (base / "home/.gitignore").write_text("*\n", "ascii")
         self.enterContext(patch.object(hooks, "targets", return_value=self.globals))
 
     def link(self, name, *, legacy=False):

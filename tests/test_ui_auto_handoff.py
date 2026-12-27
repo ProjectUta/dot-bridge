@@ -575,7 +575,7 @@ run(async () => {
 class PreviewTests(unittest.TestCase):
     def test_a_language_switch_reads_like_the_page_opened_in_that_language(self):
         cases = {("drawer.html", "auto=hooks_off&open=auto"): "Turn it on…",
-                 ("drawer.html", "auto=paused&open=settings"): "Pause handing to AI automatically",
+                 ("drawer.html", "auto=paused&open=settings&page=signin"): "Pause handing to AI automatically",
                  ("chat.html", "auto=on&focus=a3"): "Not handed to AI automatically: cannot tell who pushed it."}
         assert_switch_matches_direct(self, list(cases))
         for (page, query), words in cases.items():       # and what is compared is on the page

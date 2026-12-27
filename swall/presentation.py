@@ -23,6 +23,7 @@ class Card:
         self.refreshable = Event()
         self.ready = self.visible = self.opened = self.failed = False
         self.target = None
+        self.quiet = False
         self.revision = 0
         self.started_ms = 0
         self.queue = SimpleQueue()
@@ -72,16 +73,18 @@ class Card:
         self.ready = True
         self._present()
 
-    def request(self, opened, target=None, started_ms=None, *, fresh=False):
+    def request(self, opened, target=None, started_ms=None, *, fresh=False, quiet=False):
         """fresh: the page gets its refreshes while the window slides out and stays hidden (a sidebar tucked away
         at its edge is still open)."""
         if fresh:
             self.refreshable.set()
         else:
             self.refreshable.clear()
-        self.queue.put((self._request, (opened, target, started_ms or time.time_ns() // 1_000_000)))
+        self.queue.put((self._request, (opened, target, started_ms or time.time_ns() // 1_000_000, quiet)))
 
-    def _request(self, opened, target, started_ms):
+    def _request(self, opened, target, started_ms, quiet=False):
+        # Both the cloaked paint and the final reveal belong to this revision.
+        self.quiet = quiet
         self.revision += 1
         self.opened, self.target, self.started_ms = opened, target, started_ms
         if self.ready:

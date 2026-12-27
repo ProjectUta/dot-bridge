@@ -74,6 +74,7 @@ const page = openPage("drawer.html", {search: "?preview=1&lang=en&open=settings"
 run(async () => {
   await page.ready;
   await page.settle();
+  page.fire($("settings-open-signin"), "click");
   const D = window.DotBridgeData, real = D.setPreferences.bind(D), sent = [], button = $("setting-global-rules-btn");
   D.setPreferences = values => { sent.push(copy(values)); return real(values); };
   const press = async el => { page.fire(el, "click"); await page.settle(); }, on = () => button.getAttribute("aria-checked");
@@ -481,48 +482,271 @@ run(async () => {
 });
 """)
 
-    def test_the_backend_list_names_only_what_can_analyse_here_and_one_way_into_the_api_settings(self):
-        # The sidebar's backend list is analysis_options as the backend gives it (here: Claude signed out, the API set
-        # up, no AI), then one entry naming no API that opens the API settings; the two APIs not set up are not
-        # listed. Choosing that entry switches nothing. Why the backend in use cannot be used is written under it.
+    def test_current_ai_marked_in_list(self):
         self.node(SIDEBAR + r"""
-const calls = [];
+const entries = ["alpha", "beta"].map((model, i) =>
+  ({id: "api-1234567" + i, label: "Demo", model, configured: true}));
+settings.options = entries.map(e => ({id: e.id, label: e.label + " · " + e.model}));
+settings.backend = entries[1].id;
+const page = sidebar({client_api_list: () => ({ok: true, catalog: [], tools: [], api: entries})});
+run(async () => {
+  await page.ready;
+  page.fire($("open-settings-btn"), "click");
+  await page.settle();
+  page.fire($("settings-open-signin"), "click");
+  await page.settle();
+  assert.equal(text($("setting-ai-toggle-current")), "Demo · beta");
+  assert.deepEqual($("setting-backend").children.slice(0, 2).map(text), ["Demo · alpha", "Demo · beta"]);
+  assert.deepEqual($("setting-ai-list").children.map(el => /in use/i.test(text(el))), [false, true]);
+});
+""")
+
+    def test_preview_api_editor_and_inline_delete(self):
+        self.node(r"""
+const page = openPage("drawer.html", {search: "?preview=1&lang=zh&state=mixed", hash: ""});
+const click = el => page.fire(typeof el === "string" ? $(el) : el, "click");
+const change = (id, value, event="change") => { $(id).value = value; page.fire($(id), event); };
+const shown = id => !$(id).classList.contains("is-hidden-el");
+const findEntry = label => $("setting-ai-list").children.find(el => text(el).includes(label));
+const press = async action => {
+  click("setting-api-" + action);
+  assert.ok(text(one(".setting-api-dest-host")).includes("openai.com"));
+  click(one(".device-modal-confirm"));
+  await page.settle();
+};
+run(async () => {
+  await page.ready;
+  click("open-settings-btn");
+  await page.settle();
+  click("settings-open-signin");
+  const tools = (await window.DotBridgeData.apiList()).tools;
+  assert.equal(tools.length, 6);
+  assert.equal($("setting-ai-list").children.length, 2 + tools.filter(t => t.installed).length);
+  const prior = $("setting-backend").value;
+  click("setting-api-add");
+  assert.ok(shown("settings-api") && !shown("settings-signin"));
+  assert.equal($("setting-api-advanced").open, false);
+  change("setting-api-provider", "openai");
+  change("setting-api-key", "invalid-for-preview", "input");
+  click("setting-api-fetch");
+  await page.settle();
+  assert.ok(shown("setting-api-feedback") && shown("settings-api"));
+  assert.equal($("setting-api-key").value, "invalid-for-preview");
+  change("setting-api-key", "canary-demo-3421", "input");
+  click("setting-api-fetch");
+  await page.settle();
+  const fetched = $("setting-api-available").querySelectorAll("input");
+  assert.equal(fetched.length, 2);
+  fetched[0].checked = true;
+  page.fire(fetched[0], "change");
+  $("setting-api-model").value = "manual-model";
+  click("setting-api-add-model");
+  const radios = $("setting-api-models").querySelectorAll("input");
+  assert.equal(radios.length, 2);
+  assert.ok(radios[0].checked);
+  radios[1].checked = true;
+  page.fire(radios[1], "change");
+  $("setting-api-advanced").open = true;
+  $("setting-api-name").value = "Provider Demo";
+  await press("test");
+  assert.ok($("setting-api-feedback").classList.contains("is-ok"));
+  await press("save");
+  assert.ok(shown("settings-signin") && shown("setting-ai-body"));
+  assert.equal($("setting-backend").value, prior);
+  const option = $("setting-backend").children.find(el => text(el) === "Provider Demo");
+  assert.match(option.value, /^api-[a-f0-9]{8}$/);
+  assert.ok(text(findEntry("Provider Demo")).includes("manual-model"));
+  assert.equal($("setting-api-key").value, "");
+  click(findEntry("Provider Demo").querySelector("button"));
+  assert.equal($("setting-api-key").value, "");
+  click("setting-api-fetch");
+  await page.settle();
+  assert.ok(shown("setting-api-available"));
+  change("setting-api-url", "https://example.invalid/v1", "input");
+  click("setting-api-save");
+  assert.ok(shown("setting-api-feedback") && !one(".device-modal-confirm"));
+  click("setting-api-reset");
+  click($("setting-api-models").children[1].querySelector("button"));
+  $("setting-api-name").value = "Edited Demo";
+  await press("save");
+  assert.ok(text(findEntry("Edited Demo")).includes("sample-a"));
+  assert.equal($("setting-backend").children.find(el => text(el) === "Edited Demo").value, option.value);
+  click(findEntry("Edited Demo").querySelector(".btn-danger"));
+  assert.ok(!one(".device-modal-confirm"));
+  click(findEntry("Edited Demo").querySelector(".btn-soft"));  // cancel inline
+  click(findEntry("Edited Demo").querySelector(".btn-danger"));
+  click(findEntry("Edited Demo").querySelector(".btn-danger"));
+  await page.settle();
+  assert.ok(!findEntry("Edited Demo"));
+  assert.ok(!$("setting-backend").children.some(el => el.value === option.value));
+  click("setting-api-add");
+  click("setting-api-custom-tab");
+  assert.ok(shown("setting-api-custom-field") && !shown("setting-api-provider-field"));
+  change("setting-api-protocol", "gemini");
+  change("setting-api-url", "https://example.invalid/v1", "input");
+  change("setting-api-key", "example-key", "input");
+  $("setting-api-model").value = "models/invalid";
+  click("setting-api-add-model");
+  assert.ok(shown("setting-api-feedback") && !$("setting-api-models").children.length);
+  page.fire(document, "keydown", {key: "Escape"});
+  assert.ok(shown("settings-signin"));
+  assert.equal($("setting-api-key").value, "");
+});
+""")
+
+    def test_the_backend_list_preserves_a_broken_selection_when_adding_ai(self):
+        self.node(SIDEBAR + r"""
+const calls = [], wizard = [];
 const opts = [{id: "claude", label: "Claude", available: false, detail: "Not signed in"},
               {id: "api-anthropic", label: "Anthropic API", available: true, detail: "m"},
               {id: "none", label: "No AI analysis", available: true}];
 Object.assign(settings, {backend: "claude", options: opts});
-const api = {ok: true, backend: "claude", options: opts, providers: [
-  {id: "api-openai", label: "OpenAI-compatible API", configured: false, model: "m", base_url: ""},
-  {id: "api-anthropic", label: "Anthropic API", configured: true, model: "m", base_url: ""},
-  {id: "api-gemini", label: "Gemini API", configured: false, model: "m", base_url: ""}]};
-const page = sidebar({client_api_providers: () => copy(api),
+const catalog = ["anthropic", "openai", "gemini"].map(id => ({id, format: id, label: id, base_url: "https://example.invalid/v1"}));
+const api = {ok: true, catalog, tools: [{id:"claude", kind:"cli", label:"Claude", installed:true, logged_in:false}],
+  api:[{id:"api-anthropic", label:"Anthropic API", provider:"anthropic", format:"anthropic", configured:true,
+        model:"m", models:["m"], base_url:"https://example.invalid/v1"}]};
+const page = sidebar({open_setup_wizard: step => { wizard.push(step); return {ok: true}; },
+  client_api_list: () => copy(api),
   client_set_backend: (...args) => { calls.push(args); return {ok: true}; }});
 const select = () => $("setting-backend");
 run(async () => {
   await page.ready;
   page.fire($("open-settings-btn"), "click");
   await page.settle();
+  page.fire($("settings-open-signin"), "click");
+  page.fire($("setting-ai-toggle"), "click");
   assert.deepEqual(select().children.map(o => [o.value, text(o), o.disabled]), [
-    ["claude", "Claude (unavailable)", true], ["api-anthropic", "Anthropic API", false],
-    ["none", "No AI analysis", false], ["set-up-api", "Set up an API…", false]]);
+    ["claude", "Claude (unavailable)", true],
+    ["api-anthropic", "Anthropic API", false],
+    ["none", "No AI analysis", false], ["add-ai", "Add AI…", false]]);
   assert.equal(select().value, "claude");
   assert.deepEqual([text($("setting-backend-why")), $("setting-backend-why").classList.contains("is-hidden-el")],
                    ["Not signed in", false]);
-  assert.ok($("setting-api-panel").classList.contains("is-hidden-el"));
-  select().value = "set-up-api";
+  assert.ok($("settings-api").classList.contains("is-hidden-el"));
+  select().value = "add-ai";
   page.fire(select(), "change");
   await page.settle();
-  assert.ok(!$("setting-api-panel").classList.contains("is-hidden-el"));   // the API settings, all three kinds
-  assert.equal($("setting-api-protocol").children.length, 3);
-  assert.equal(select().value, "set-up-api");
-  assert.deepEqual(calls, []);                                              // nothing chosen yet
+  assert.deepEqual(wizard, []);
+  assert.ok(!$("settings-api").classList.contains("is-hidden-el"));
+  page.fire($("setting-api-cancel"), "click");
+  assert.equal(select().value, "claude");
+  assert.deepEqual(calls, []);
   opts[0].available = true;
   opts[0].detail = "2.1";
   page.fire($("open-settings-btn"), "click");
   await page.settle();
+  page.fire($("settings-open-signin"), "click");
+  page.fire($("setting-ai-toggle"), "click");
   assert.equal(select().value, "claude");
   assert.ok($("setting-backend-why").classList.contains("is-hidden-el"));   // usable: nothing is said
-  assert.ok($("setting-api-panel").classList.contains("is-hidden-el"));
+  assert.ok($("settings-api").classList.contains("is-hidden-el"));
+  settings.backend = "api-anthropic";
+  select().value = "api-anthropic";
+  page.fire(select(), "change");
+  await page.settle();
+  assert.equal(select().value, "api-anthropic");
+  page.fire($("settings-open-signin"), "click");
+  page.fire($("setting-api-add"), "click");
+  page.fire($("setting-api-custom-tab"), "click");
+  $("setting-api-protocol").value = "gemini";
+  page.fire($("setting-api-protocol"), "change");
+  await page.settle();
+  assert.equal(select().value, "api-anthropic");   // a draft protocol does not select another backend
+  assert.equal($("setting-api-protocol").children.length, 3);
+  assert.deepEqual(calls, [["api-anthropic", false]]);
+  page.fire($("settings-back"), "click");
+  page.fire($("setting-ai-list").children[1].querySelector("button"), "click");
+  await page.settle();
+  assert.deepEqual(wizard, ["ai"]);
+});
+""")
+
+    def test_settings_navigation_health_and_summaries(self):
+        self.node(SIDEBAR + r"""
+const wizard = [];
+const page = sidebar({
+  client_setup_health: () => [{step:"github", message:"Sign in"}, {step:"ai", message:"Check CLI"},
+                              {step:"tools", code:"git_missing", message:"Git missing"}],
+  open_setup_wizard: step => { wizard.push(step); return {ok:true}; },
+  client_settings_gh_status: () => ({ok:true, state:"signed_in", login:"sample", can_logout:false})
+}, "?open=settings");
+const shown = id => !$(id).classList.contains("is-hidden-el");
+run(async () => {
+  await page.ready;
+  await page.settle();
+  assert.equal(text($("settings-summary-signin")), "GitHub: sample · AI: Claude");
+  assert.equal(text($("settings-summary-general")), "English");
+  assert.equal(text($("settings-summary-about")), "v1.0.0 · Update available");
+  for (const id of ["general", "about", "signin"]) {
+    page.fire($("settings-open-" + id), "click");
+    assert.ok(shown("settings-" + id) && !shown("settings-home"));
+    assert.equal(document.activeElement.id, "settings-heading");
+    page.fire(document, "keydown", {key: id === "general" ? "Backspace" : "Escape"});
+    assert.ok(shown("settings-home"));
+    assert.equal(document.activeElement.id, "settings-open-" + id);
+  }
+  const issues = $("setting-health-list").children;
+  page.fire(issues[0], "click");
+  assert.ok(shown("settings-signin") && !shown("setting-gh-logout"));
+  page.fire($("settings-back"), "click");
+  page.fire(issues[1], "click");
+  assert.ok(shown("settings-signin") && shown("setting-ai-body"));
+  assert.deepEqual(wizard, []);
+  page.fire($("close-settings-btn"), "click");
+  page.fire($("open-settings-btn"), "click");
+  await page.settle();
+  assert.ok(shown("settings-home"));
+  page.fire($("setting-health-list").children[2], "click");
+  await page.settle();
+  assert.deepEqual(wizard, ["tools"]);
+});
+""")
+
+    def test_settings_github_async_check_inline_confirmation_and_device_login(self):
+        self.node(SIDEBAR + r"""
+const first = defer(), calls = [];
+let current = first.promise, polls = 0;
+const page = sidebar({
+  client_settings_gh_status: () => current,
+  client_settings_gh_logout: confirmed => {
+    calls.push(["logout", confirmed]);
+    current = {ok:true, state:"signed_out", can_logout:true};
+    return {ok:true};
+  },
+  client_setup_gh_login: (...args) => { calls.push(["login", ...args]); return {ok:true, job:"sample"}; },
+  client_setup_gh_poll: job => {
+    assert.equal(job, "sample");
+    if (!polls++) return {ok:true, phase:"device", code:"ABCD-1234"};
+    current = {ok:true, state:"signed_in", login:"sample", can_logout:true};
+    return {ok:true, done:true};
+  }
+}, "?open=settings");
+run(async () => {
+  await page.ready;
+  await page.settle();
+  page.fire($("settings-open-signin"), "click");
+  const status = () => text($("setting-gh-status"));
+  assert.equal(status(), "Checking…");
+  first.resolve({ok:true, state:"invalid", login:"sample", can_logout:true});
+  await page.settle();
+  assert.equal(status(), "sample · Invalid or expired token");
+  page.fire($("setting-gh-logout"), "click");
+  assert.equal(document.activeElement.id, "setting-gh-keep");
+  page.fire($("setting-gh-keep"), "click");
+  assert.deepEqual(calls, []);
+  page.fire($("setting-gh-logout"), "click");
+  page.fire($("setting-gh-signout"), "click");
+  await page.settle();
+  assert.equal(status(), "Signed out");
+  assert.ok($("setting-gh-logout").classList.contains("is-hidden-el"));
+  page.fire($("setting-gh-login"), "click");
+  await page.settle();
+  assert.equal(text($("setting-gh-code")), "ABCD-1234");
+  page.runTimers();
+  await page.settle();
+  assert.equal(text($("setting-gh-code")), "");
+  assert.equal(status(), "sample · Signed in");
+  assert.deepEqual(calls, [["logout", true], ["login", true, true]]);
 });
 """)
 
@@ -1070,6 +1294,174 @@ run(async () => {
 
 @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
 class ChatInPlaceTests(PageTest):
+    def test_profile_preview_follows_letter_and_reopens_collapsed(self):
+        self.node(CHAT + r"""
+const page = card();
+run(async () => {
+  await page.ready;
+  window.DotBridgeData.composePreview = async () => ({ok: true, status_path: "status/me.md",
+    status_new_text: "Profile template", text: "Hello"});
+  $("composer-input").value = "Hello";
+  const body = one(".send-confirm-body");
+  for (let i = 0; i < 2; i++) {
+    page.fire($("composer-send"), "click");
+    await page.settle();
+    assert.ok(body.children.indexOf($("send-confirm-preview")) < body.children.indexOf($("send-confirm-status")));
+    const details = $("send-confirm-status").querySelector("details");
+    assert.ok(details && !details.open);
+    assert.match(text(details.querySelector("summary")), /new profile/i);
+    assert.match(text(details.querySelector("pre")), /Profile template/);
+    assert.equal(body.scrollTop, 0);
+    details.open = true;
+    body.scrollTop = 300;
+    page.fire($("send-cancel-btn"), "click");
+  }
+});
+""")
+
+    def test_type_and_mention_are_per_group_even_before_typing(self):
+        self.node(CHAT + r"""
+const page = card({client_chat_target: () => ({ok: true, group: chat.group, chat_open: true})});
+run(async () => {
+  await page.ready;
+  const go = async group => { chat.group = group; await window.DotBridgeV2.refresh(); await page.settle(); };
+  const choice = () => [all(".type-chip").findIndex(el => el.getAttribute("aria-checked") === "true"),
+    $("chip-mention").getAttribute("aria-pressed")];
+  page.fire(all(".type-chip")[1], "click");
+  page.fire($("chip-mention"), "click");
+  await go("o/g/sub");
+  page.fire(all(".type-chip")[0], "click");
+  await go("o/g");
+  assert.deepEqual(choice(), [1, "true"]);
+  await go("o/g/sub");
+  assert.deepEqual(choice(), [0, "false"]);
+});
+""")
+
+    def test_failed_outbox_draft_arriving_after_switch(self):
+        self.node(CHAT + r"""
+chat.messages = [letter("out.md", {delivery_failed: "compose", outbox_id: "failed", sender: "me"})];
+const response = defer();
+const page = card({client_chat_target: () => ({ok: true, group: chat.group, chat_open: true})});
+run(async () => {
+  await page.ready;
+  const go = async group => { chat.group = group; await window.DotBridgeV2.refresh(); await page.settle(); };
+  const D = window.DotBridgeData;
+  D.outboxDraft = () => response.promise;
+  page.fire(one(".mark-read-pill"), "click");
+  await go("o/g/sub");
+  response.resolve({ok: true, group: "o/g", to: ["bob"], letter_type: "请求", subject: "subject",
+    mention: true, reply_to: "gone.md", body: "private"});
+  await page.settle();
+  assert.equal($("composer-input").value, "");
+  await go("o/g");
+  await go("o/g/sub");
+  await go("o/g");
+  assert.equal($("composer-input").value, "private");
+  assert.ok($("reply-bar").classList.contains("is-hidden-el"));
+  let args;
+  D.composePreview = async (...a) => { args = a; return {ok: true, filename: "out.md"}; };
+  D.composeSend = async (...a) => { args = a; return {ok: false}; };
+  page.fire($("composer-send"), "click");
+  await page.settle();
+  assert.deepEqual(args, ["o/g", ["bob"], "请求", "subject", "private", true, null]);
+  page.fire($("send-confirm-btn"), "click");
+  await page.settle();
+  assert.equal(args.at(-1), "failed");
+});
+""")
+
+    def test_whole_group_draft(self):
+        self.node(CHAT + DEVICES + r"""
+chat.messages[0].reply_default = chat.messages[0].reply_all_default = ["ann"];
+const page = card({client_devices_status: () => copy(status), client_devices_messages: () => ({ok: true, messages: []}),
+  client_chat_target: () => ({ok: true, group: chat.group, chat_open: true})});
+run(async () => {
+  await page.ready;
+  await page.settle();
+  const input = $("composer-input"), mention = $("chip-mention");
+  const go = async group => { chat.group = group; await window.DotBridgeV2.refresh(); await page.settle(); };
+  const chosen = () => all("[data-recipient-id]").filter(el => el.getAttribute("aria-selected") === "true")
+    .map(el => el.getAttribute("data-recipient-id"));
+  page.fire(all(".type-chip")[1], "click");
+  await open(page, "Title 1.md");
+  page.fire(mention, "click");
+  input.value = "private";
+  assert.ok(await window.DotBridgeV2.prepare({device: ID(2)}));
+  input.value = "device";
+  await go("o/g");
+  assert.equal(input.value, "private");
+  assert.match(text($("reply-bar-text")), /1.md/);
+  await go("o/g/sub");
+  assert.equal(mention.getAttribute("aria-pressed"), "false");
+  assert.equal(input.value, "");
+  assert.deepEqual(chosen(), ["ann", "bob"]);
+  await window.DotBridgeV2.prepare({group: "o/g", filename: "2.md"});
+  await page.settle();
+  assert.match(text($("reply-bar-text")), /1.md/);
+  assert.equal(input.value, "private");
+  assert.equal(mention.getAttribute("aria-pressed"), "true");
+  assert.deepEqual(chosen(), ["ann"]);
+  await go("o/g/sub");
+  chat.messages.shift();
+  await go("o/g");
+  assert.ok($("reply-bar").classList.contains("is-hidden-el"));
+  assert.deepEqual(chosen(), ["ann"]);
+  assert.equal(all(".type-chip")[1].getAttribute("aria-checked"), "true");
+  const D = window.DotBridgeData;
+  D.composePreview = async () => ({ok: true, filename: "out.md"});
+  for (const ok of [false, true]) {
+    D.composeSend = async () => ({ok, queued: ok});
+    for (const id of ["composer-send", "send-confirm-btn"]) {
+      page.fire($(id), "click");
+      await page.settle();
+    }
+    await go("o/g/sub");
+    await go("o/g");
+    assert.equal(input.value, ok ? "" : "private");
+    assert.equal(mention.getAttribute("aria-pressed"), String(!ok));
+    assert.deepEqual(chosen(), ok ? ["ann", "bob"] : ["ann"]);
+  }
+});
+""")
+
+    def test_first_roster_defaults(self):
+        self.node(CHAT + r"""
+chat.members = [];
+const page = card();
+run(async () => {
+  await page.ready;
+  chat.members = ["me", "ann"];
+  await window.DotBridgeV2.refresh();
+  assert.equal(one("[data-recipient-id]").getAttribute("aria-selected"), "true");
+});
+""")
+
+    def test_solo_hint(self):
+        self.node(CHAT + r"""
+chat.members = ["me"];
+const page = card();
+run(async () => {
+  await page.ready;
+  $("composer-input").value = "hello";
+  page.fire($("composer-send"), "click");
+  assert.match(toast(), /only member/i);
+});
+""")
+
+    def test_analysis_failure(self):
+        self.node(CHAT + r"""
+chat.messages[1].analysis_failed = true;
+const page = card();
+run(async () => {
+  await page.ready;
+  assert.match(text($("chat-feed")), /analysis failed.*original/i);
+  delete chat.messages[1].analysis_failed;
+  await window.DotBridgeV2.refresh();
+  assert.doesNotMatch(text($("chat-feed")), /analysis failed.*original/i);
+});
+""")
+
     def test_the_title_tells_two_groups_named_alike_apart(self):
         # T13: chat_data's shown_name ("name · key" when another group has a name alike) is the card's title; the label
         # alone when there is none. The tooltip keeps "label (key)".
@@ -1522,6 +1914,7 @@ const asked = [];
 const page = card({
   client_retry_outbox: id => { asked.push(["retry", id]); chat.messages[1].next_attempt = 0; return {ok: true, queued: true, groups: ["o/g"]}; },
   client_cancel_outbox: ids => { asked.push(["cancel", ids]);
+    chat.messages[1] = letter("2.md", {pending: true, unread: true, seen: true, queue_key: "q2"});
     return {ok: true, results: [{id: ids[0], outcome: "cancelled", group: "o/g", filename: "2.md", kind: "read"}], groups: ["o/g"]}; }});
 run(async () => {
   await page.ready;
@@ -1543,6 +1936,7 @@ run(async () => {
   page.fire(status().querySelectorAll(".msg-record-link")[1], "click");
   await page.settle();
   assert.deepEqual(asked, [["retry", "t1"], ["cancel", ["t1"]]]);
+  assert.ok(second.querySelectorAll(".msg-actions button").some(b => text(b) === "Mark as read" && !b.disabled));
   assert.equal(toast(), "");
 });
 """)

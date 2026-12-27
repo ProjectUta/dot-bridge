@@ -120,7 +120,7 @@ def view(config, state, settings):
     for repo in sorted(config["repos"], key=lambda repo: bool(repo.get("subgroup"))):
         if group_github(repo):
             for subgroup in noted.get(group_key(repo)) or ():
-                offer(group_github(repo), subgroup, repo["branch"], None)
+                offer(group_github(repo), subgroup, repo.get("branch"), None)
     found = state.get("discovered") or {}
     for row in _rows(found).values():
         offer(row["github"], row["subgroup"], row["branch"], row["folder"])

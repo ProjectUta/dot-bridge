@@ -22,7 +22,7 @@ TOLERANCE = 1                    # physical pixels around a window that still co
 BUTTONS = (0x01, 0x02, 0x04)     # VK_LBUTTON, VK_RBUTTON, VK_MBUTTON
 DESKTOP_CLASSES = ("Progman", "WorkerW")   # the desktop covers a display without being a full-screen window
 SW_HIDE, SW_SHOWNOACTIVATE = 0, 4
-HWND_TOP, HWND_TOPMOST = 0, -1
+HWND_TOPMOST, HWND_NOTOPMOST = -1, -2
 SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE, SWP_SHOWWINDOW = 0x1, 0x2, 0x10, 0x40
 WS_POPUP, WS_CAPTION = 0x80000000, 0x00C00000
 WS_EX_TOPMOST, WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE = 0x8, 0x80, 0x08000000
@@ -130,8 +130,25 @@ def show_quietly(hwnd, user=None):
     the window's thread (WinForms learns from WM_SHOWWINDOW that its form is visible)."""
     user = user or _user32()
     user.ShowWindow(hwnd, SW_SHOWNOACTIVATE)
-    level = HWND_TOPMOST if user.GetWindowLongW(hwnd, -20) & WS_EX_TOPMOST else HWND_TOP   # GWL_EXSTYLE
-    user.SetWindowPos(hwnd, level, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+    raise_quietly(hwnd, user)
+
+
+def raise_quietly(hwnd, user=None):
+    """Raise in place, preserving the window's topmost setting and the user's keyboard focus."""
+    user = user or _user32()
+    if user.GetForegroundWindow() == hwnd:
+        return
+    flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
+    topmost = user.GetWindowLongW(hwnd, -20) & WS_EX_TOPMOST   # GWL_EXSTYLE
+    # HWND_TOP leaves a background process behind the active window. Cross the topmost level and back.
+    user.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags)
+    if not topmost:
+        user.SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags)
+
+
+def full_screen():
+    """The foreground app covers a display, whether or not the sidebar has a tab there."""
+    return WinDock(lambda: ())._full_screen(any_display=True)
 
 
 class WinDock:
@@ -211,7 +228,7 @@ class WinDock:
                 return True
         return False
 
-    def _full_screen(self):
+    def _full_screen(self, *, any_display=False):
         """Whether another application's window in front covers the whole display the tab is on."""
         user = self.user
         front = user.GetForegroundWindow()
@@ -226,7 +243,7 @@ class WinDock:
                 or self._cloaked(front)):
             return False
         monitor = user.MonitorFromWindow(front, MONITOR_DEFAULTTONULL)
-        if not monitor or monitor != user.MonitorFromWindow(self._tab, MONITOR_DEFAULTTONEAREST):
+        if not monitor or (not any_display and monitor != user.MonitorFromWindow(self._tab, MONITOR_DEFAULTTONEAREST)):
             return False
         info = _types()[3]()
         info.cbSize = ctypes.sizeof(info)

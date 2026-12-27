@@ -10,6 +10,7 @@ MESSAGES = {
     "tray_restart": ("重启 Dot Bridge", "Restart Dot Bridge", "Dot Bridge を再起動"),
     "scan_alerts": ("有 {n} 项新安全告警，请打开 Dot Bridge 查看。", "New security alerts: {n}. Open Dot Bridge to review them.",
                     "新しいセキュリティ警告が {n} 件あります。Dot Bridge で確認してください。"),
+    "scan_mail_groups": ("{name} 等 {n} 个群", "{n} groups including {name}", "{name} など {n} グループ"),
     "scan_mail_from": ("收到 {n} 封新信。发件人包括 {names}。", "New letters: {n}. Senders include {names}.",
                        "新着の手紙が {n} 件あります。差出人には {names} が含まれます。"),
     "scan_mail": ("收到 {n} 封新信。", "New letters: {n}.", "新着の手紙が {n} 件あります。"),

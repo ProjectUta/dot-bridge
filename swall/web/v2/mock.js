@@ -8,7 +8,7 @@
  *   silent  nothing happens
  *   closed  it closes after 4 seconds without taking it
  * With ?handoff=cli as well, one press goes to the default session.
- * ?auto= : "Hand to AI automatically" of the first group (its dialog: ?open=auto; the pause switch: ?open=settings).
+ * ?auto= : "Hand to AI automatically" of the first group (its dialog: ?open=auto; the pause switch: ?open=settings&page=signin).
  *   on            on, two people ticked; its letters: three sent by themselves (waiting, reached but busy, taken), and one
  *                 for each reason (auto_held.code) for which a letter was not
  *   off           off, one person ticked
@@ -712,6 +712,7 @@
         scope: "repo",
         reminder_mode: globalReminder,
         reminder_follow: true,
+        auto_popup: true,
         readonly: false,
         readonly_reason: null,
         error: null,
@@ -739,6 +740,7 @@
         scope: "bridge",
         reminder_mode: "focus",
         reminder_follow: false,
+        auto_popup: false,
         readonly: false,
         readonly_reason: null,
         awaiting_write: false,
@@ -759,6 +761,7 @@
         scope: "bridge",
         reminder_mode: globalReminder,
         reminder_follow: true,
+        auto_popup: false,
         readonly: true,
         readonly_reason: sampleText("mock.readonly_awaiting_write"),
         awaiting_write: true,
@@ -780,6 +783,7 @@
         scope: "bridge",
         reminder_mode: "dnd",
         reminder_follow: false,
+        auto_popup: false,
         readonly: true,
         readonly_reason: "没有推送权限",  // i18n: wire
         awaiting_write: false,
@@ -803,6 +807,7 @@
           scope: "bridge",
           reminder_mode: globalReminder,
           reminder_follow: true,
+          auto_popup: false,
           readonly: false,
           readonly_reason: null,
           awaiting_write: false,
@@ -823,6 +828,7 @@
           scope: "bridge",
           reminder_mode: globalReminder,
           reminder_follow: true,
+          auto_popup: false,
           readonly: false,
           readonly_reason: null,
           awaiting_write: false,
@@ -843,7 +849,7 @@
         group: "demo/notes-" + num, label: "notes-" + num, me: "mistfin",
         unread: 0, new: 0, pending: 0, scanned_at: 1965100000, not_scanned: false,
         last_activity: quietGroup ? "2032-02-01T09:00:00Z" : "2032-04-09T09:00:00Z",
-        scope: "bridge", reminder_mode: globalReminder, reminder_follow: true,
+        scope: "bridge", reminder_mode: globalReminder, reminder_follow: true, auto_popup: false,
         readonly: false, readonly_reason: null, awaiting_write: false, error: null,
         members: ["mistfin"], platforms: { mistfin: "Windows" },
         band: quietGroup ? "quiet" : "active"
@@ -871,8 +877,8 @@
         line: "",
         extra: []
       },
-      active_group: "moonfen/field-notes",
-      active_focus: "m1",
+      active_group: getQueryParam("group") || "moonfen/field-notes",
+      active_focus: getQueryParam("focus") !== null ? getQueryParam("focus") : (getQueryParam("group") ? null : "m1"),
       selected_queue_key: '["moonfen/field-notes","m1","3f85cdca537b8f3aeafb92c81769d607119f03e487c54ec2b9b0d0b7ae384612"]',
       me: "mistfin",
       remarks: readStorage(REMARKS_KEY, {}),
@@ -1448,37 +1454,23 @@
     return (dict[l] && dict[l][key]) || dict.zh[key] || "";
   }
 
-  function defaultSetupProviders(lang) {
-    var err = setupMockMsg(lang, "need_key");
-    return [
-      {
-        id: "api-anthropic",
-        label: "Anthropic API",
-        configured: false,
-        model: "claude-haiku-5-5",
-        base_url: mockHttps("api.anthropic.com/v1"),
-        default_base_url: mockHttps("api.anthropic.com/v1"),
-        error: err
-      },
-      {
-        id: "api-openai",
-        label: previewText("preview.provider_openai"),
-        configured: false,
-        model: "gpt-5.4-mini",
-        base_url: mockHttps("api.openai.com/v1"),
-        default_base_url: mockHttps("api.openai.com/v1"),
-        error: err
-      },
-      {
-        id: "api-gemini",
-        label: "Gemini API",
-        configured: false,
-        model: "gemini-3.6-flash",
-        base_url: mockHttps("generativelanguage.googleapis.com/v1beta"),
-        default_base_url: mockHttps("generativelanguage.googleapis.com/v1beta"),
-        error: err
-      }
-    ];
+  var mockCatalog = [
+    ["openai", "OpenAI", "api.openai.com/v1", "gpt-5.4-mini"],
+    ["anthropic", "Anthropic", "api.anthropic.com/v1", "claude-haiku-5-5"],
+    ["gemini", "Gemini", "generativelanguage.googleapis.com/v1beta", "gemini-3.6-flash"],
+    ["deepseek", "DeepSeek", "api.deepseek.com"],
+    ["openrouter", "OpenRouter", "openrouter.ai/api/v1"],
+    ["groq", "Groq", "api.groq.com/openai/v1"],
+    ["mistral", "Mistral", "api.mistral.ai/v1"]
+  ].map(function (p) {
+    return {id: p[0], label: p[1], format: ["anthropic", "gemini"].includes(p[0]) ? p[0] : "openai",
+      base_url: mockHttps(p[2]), models: p[3] ? [p[3]] : []};
+  });
+
+  function mockEntry(index, id, configured) {
+    var preset = mockCatalog[index];
+    return Object.assign({}, preset, {id: id, provider: preset.id, label: preset.label + " API",
+      model: preset.models[0], configured: configured});
   }
 
   function createSetupMockState(rawPreset) {
@@ -1512,6 +1504,7 @@
 
     var st = {
       preset: preset,
+      portable: getQueryParam("portable") === "1" || (preset === "mixed" && getQueryParam("portable") !== "0"),
       language: lang,
       handoff_options: [],
       handoff_target: null,
@@ -1587,7 +1580,7 @@
           login_command: "/demo/bin/agy"
         }
       ],
-      providers: defaultSetupProviders(lang),
+      providers: [],
       activeJob: null,
       jobSeq: 0
     };
@@ -1687,10 +1680,7 @@
       st.cli[2].installed = true;
       st.cli[2].version = "1.4.0";
       st.cli[2].logged_in = null;
-      st.providers[0].configured = true;
-      delete st.providers[0].error;
-      st.providers[1].configured = true;
-      delete st.providers[1].error;
+      st.providers = [mockEntry(1, "api-aa000001", true), mockEntry(0, "api-bb000002", true)];
       st.backend = "claude";
       st.choice_required = false;
     } else if (preset === "skip") {
@@ -1725,13 +1715,17 @@
     }
 
     if (preset === "offline") st.github = { offline: true, logged_in: false, plaintext: false };
+    if (preset === "mixed" && getQueryParam("gh") === "invalid") {
+      st.github.logged_in = false;
+      st.github.invalid = true;
+    }
     if (preset === "old-gh" || preset === "missing-git") {
       if (preset === "old-gh") localized(Object.assign(st.gh, {available: false, found: true}), "error", "preview.gh_too_old");
       else st.git.available = false;
       st.github = {logged_in: false, plaintext: null};
     }
     if (preset === "active-api") {
-      st.backend = "api-openai";
+      st.backend = st.providers[1].id;
       st.providers[1].base_url = mockHttps("custom.invalid/v1");
     }
     if (preset === "missing-npm") Object.assign(st.cli[1], {installed: false, missing: ["npm"]});
@@ -1745,6 +1739,7 @@
     // saved one) and follows the page wherever it switches (the settings select, setup's own buttons, another
     // window through storage), so what it sends next is in the language on screen.
     mockState.language = setupMock.language;
+    if (setupMock.backend) mockState.backend = setupMock.backend;
     DotBridgeI18n.onChange(function (next) {
       mockState.language = next;
       setupMock.language = next;
@@ -1933,23 +1928,15 @@
   }
 
   function localizeSetupProviders(st) {
-    var lang = DotBridgeI18n.lang();  // the page's, as the provider name below (the stand-in follows the page)
-    var needKey = setupMockMsg(lang, "need_key");
-    var openAiLabel = previewText("preview.provider_openai");
     return st.providers.map(function (p) {
-      var row = {
-        id: p.id,
-        label: p.id === "api-openai" ? openAiLabel : p.label,
-        configured: Boolean(p.configured),
-        masked_tail: p.configured ? "••••" : null,
-        model: p.model,
-        base_url: p.base_url
-      };
-      if (!row.configured) {
-        row.error = needKey;
-      }
+      var row = clone(p);
+      if (!p.configured) row.error = setupMockMsg(DotBridgeI18n.lang(), "need_key");
       return row;
     });
+  }
+
+  function desktopInstalled(c) {
+    return setupMock.handoff_options.some(function (o) { return o.id === c.id; });
   }
 
   function buildSetupBackendOptions(st) {
@@ -1958,7 +1945,7 @@
     var opts = [];
     st.cli.forEach(function (c) {
       var avail = Boolean(c.installed && c.version && c.logged_in !== false);   // backends.cli_usable
-      if (c.installed || st.backend === c.id) {   // backends.analysis_options: detected, greyed out when unusable
+      if (c.installed || desktopInstalled(c) || st.backend === c.id) {   // backends.analysis_options: detected, greyed out when unusable
         opts.push({
           id: c.id,
           label: c.label,
@@ -1985,7 +1972,7 @@
       detail: setupMockMsg(lang, "skip_notice")
     });
     return {
-      backend: st.backend || "claude",
+      backend: st.backend,
       options: opts,
       providers: providers
     };
@@ -2003,7 +1990,7 @@
 
   // Match the display and credential binding with the address validated by apibackends.
   function apiBaseUrl(provider, value) {
-    if (!["api-openai", "api-anthropic", "api-gemini"].includes(provider)) return null;
+    if (!["openai", "anthropic", "gemini"].includes(provider)) return null;
     var base = typeof value === "string" ? value.trim() : "";
     var prefix = mockHttps("");
     if (!base.startsWith(prefix) || base.length > 2048) return null;
@@ -2018,20 +2005,46 @@
     }
     if (/\/\.{1,2}(?:\/|$)/.test(rest)) return null;
     var path = parsed.pathname.replace(/\/+$/, "").toLowerCase();
-    if ((provider === "api-openai" && path.endsWith("/chat/completions")) ||
-        (provider === "api-anthropic" && path.endsWith("/messages")) ||
-        (provider === "api-gemini" && path.endsWith("/models"))) return null;
+    if ((provider === "openai" && path.endsWith("/chat/completions")) ||
+        (provider === "anthropic" && path.endsWith("/messages")) ||
+        (provider === "gemini" && path.endsWith("/models"))) return null;
     return base.replace(/\/+$/, "");
   }
 
-  function mockApiError(row, key, model, base) {
-    if (!base) return "api_url_invalid";
-    if (key === null) {
-      if (!row.configured) return "need_key";
-      if (base !== row.base_url) return "api_need_key_for_url";
-    } else if (!/^[!-~]{5,1800}$/.test(key) || base.includes(key) || (model || row.model).includes(key)) {
-      return "api_key_invalid";
+  var nextEntry = 0;
+  function mockRequest(action, entry, key) {
+    var preset = mockCatalog.find(function (p) { return p.id === entry.provider; });
+    var row = setupMock.providers.find(function (p) { return p.id === entry.id; });
+    if ((entry.id && !row) || (!preset && entry.provider !== "custom")) {
+      return {ok: false, error: previewText("preview.provider_unknown")};
     }
+    var base = apiBaseUrl(entry.format, entry.base_url);
+    var error = mockApiError(row, key, entry, base);
+    if (!error && action !== "save" && key && /fail|invalid|401/i.test(key)) error = "api_test_fail";
+    if (error) return {ok: false, error: setupMockMsg(DotBridgeI18n.lang(), error)};
+    if (action === "fetch") return {ok: true, models: ["sample-a", "sample-b"]};
+    if (!entry.models || !entry.models.includes(entry.model) || entry.models.some(function (m) {
+      return !/^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,199}$/.test(m) || (entry.format === "gemini" && /[/:]/.test(m));
+    })) return {ok: false, error: previewText("preview.invalid_args")};
+    if (action === "test") return {ok: true};
+    if (!row) {
+      row = {id: "api-" + (++nextEntry).toString(16).padStart(8, "0")};
+      setupMock.providers.push(row);
+    }
+    Object.assign(row, {base_url: base, configured: true, format: entry.format, provider: entry.provider,
+      label: entry.label || (preset ? preset.label : new URL(base).hostname),
+      model: entry.model, models: entry.models.slice()});
+    return {ok: true, id: row.id};
+  }
+
+  function mockApiError(row, key, entry, base) {
+    if (!base) return "api_url_invalid";
+    if (!key) {
+      if (!row || !row.configured) return "need_key";
+      if (base !== row.base_url) return "api_need_key_for_url";
+    } else if (!/^[!-~]{5,1800}$/.test(key) || [base, entry.label || ""].concat(entry.models || []).some(function (v) {
+      return v.includes(key);
+    })) return "api_key_invalid";
     return null;
   }
 
@@ -2093,6 +2106,7 @@
       var warns = (mockState.warnings || []).filter(function (w) { return w.group === g.group; });
       g.unread = msgs.filter(function (m) { return Boolean(m.unread); }).length;
       g.new = msgs.filter(function (m) { return Boolean(m.unread && m.is_new); }).length;
+      g.alarm = warns.length > 0;
       g.pending = msgs.filter(function (m) { return Boolean(m.pending); }).length + warns.length;
       if (g.reminder_follow !== false) {
         g.reminder_mode = mockState.reminder_mode;
@@ -2207,6 +2221,7 @@
         scope: g.scope || "bridge",
         reminder_mode: g.reminder_follow !== false ? mockState.reminder_mode : (g.reminder_mode || mockState.reminder_mode),
         reminder_follow: g.reminder_follow !== false,
+        auto_popup: g.auto_popup === true,
         readonly: Boolean(g.readonly),
         readonly_reason: g.readonly_reason || null,
         awaiting_write: Boolean(g.awaiting_write),
@@ -2218,7 +2233,8 @@
         mute_reason: g.readonly ? "readonly" : null,
         auto_handoff: Boolean(g.auto_handoff && g.auto_handoff.on && g.auto_handoff.from.length),
         // As drawer_data (clientapi.group_order): the preview's groups are listed in that order already.
-        band: g.band || "active",
+        band: g.band || (g.muted === true ? "muted" : "active"),
+        alarm: g.alarm,
         shown_name: g.label || g.group,
         group_name: g.group_name || g.group.split("/").pop()
       };
@@ -2274,6 +2290,11 @@
     return { options: options, default: def, default_missing: missing,
       default_missing_label: missing ? (HANDOFF_LABELS[missing] || previewText("preview.handoff_target_unknown")) : null,
       suggested: suggested };
+  }
+
+  function mockBackendLabel(id) {
+    var entry = setupMock.providers.find(function (p) { return p.id === id; });
+    return entry ? entry.label : findLabel(mockState.options, id);
   }
 
   function mockDrawerTargets() {
@@ -2891,26 +2912,27 @@
     deviceCardContinueOptions: function (id) {
       if (isPywebviewPresent()) return callApi("client_device_card_continue_options", [id]);
       var view = mockDrawerTargets();
-      view.options.push({id: "api-openai", label: "OpenAI API", kind: "api", folder: "no", modes: ["advice"],
-        logged_in: null, host: "api.openai.com"});
+      setupMock.providers.forEach(function (p) {
+        if (p.configured) view.options.push({id: p.id, label: p.label, kind: "api", folder: "no", modes: ["advice"],
+          logged_in: null, host: new URL(p.base_url).hostname});
+      });
       return Promise.resolve({ok: true, targets: view, workspace: "/demo/projects/orchard"});
     },
     deviceCardContinue: function (id, target, workspace, hash, confirmed) {
       if (isPywebviewPresent()) return callApi("client_device_card_continue", [id, target, workspace, hash || null, confirmed === true]);
       var row = deviceLetters.find(function (r) { return r.id === id && r.card && r.to === laptop.id; });
-      var api = target === "api-openai";
+      var api = setupMock.providers.find(function (p) { return p.id === target && p.configured; });
       if (!row || (!api && /bad|wrong|dirty/i.test(workspace || ""))) return Promise.resolve({ok: false, error: previewText("transfer.workspace")});
       var key = JSON.stringify([id, target, api ? null : workspace]);
       if (!hash) {
         deviceReceipt = {hash: (++previewCounter).toString(16).padStart(64, "0"), identity: key};
         return Promise.resolve(Object.assign({ok: true, id: id, target: target, workspace: api ? null : workspace,
-          card: row.card, raw: JSON.stringify(row.card), preview_hash: deviceReceipt.hash}, api ? {host: "api.openai.com"} : {}));
+          card: row.card, raw: JSON.stringify(row.card), preview_hash: deviceReceipt.hash}, api ? {host: new URL(api.base_url).hostname} : {}));
       }
       if (!confirmed || !deviceReceipt || hash !== deviceReceipt.hash || key !== deviceReceipt.identity)
         return Promise.resolve({ok: false, error: previewText("transfer.retry")});
       deviceReceipt = null;
-      // One record each time; continuing is not reading, and an API's advice does not continue the card.
-      var option = api ? {label: "OpenAI API", kind: "api"}
+      var option = api ? {label: api.label, kind: "api"}
         : mockDrawerTargets().options.find(function (o) { return o.id === target; }) || {label: target, kind: "app"};
       var outcome = api ? {outcome: "advised"} : mockHandoffOutcome(option, workspace);
       var at = Date.now() / 1000;
@@ -3400,12 +3422,11 @@
         var target = mockDeviceTarget(peer === "1" || peer === "desk" ? desk.id : peer);
         if (target) return Promise.resolve(Object.assign({ chat_open: true }, target));
       }
-      var qFocus = getQueryParam("focus");
-      var effectiveGroup = qGroup || mockState.active_group || (mockState.groups[0] && mockState.groups[0].group) || null;
+      var effectiveGroup = mockState.active_group || (mockState.groups[0] && mockState.groups[0].group) || null;
       if (effectiveGroup && !findMockGroup(effectiveGroup)) {
         effectiveGroup = (mockState.groups[0] && mockState.groups[0].group) || null;
       }
-      var rawFocus = qFocus !== null ? qFocus : mockState.active_focus;
+      var rawFocus = mockState.active_focus;
       var result = {
         group: effectiveGroup,
         label: effectiveGroup ? mockGroupLabel(effectiveGroup) : null,
@@ -3517,7 +3538,7 @@
         member_info: memberInfo,
         messages: msgs,
         warnings: groupWarnings,
-        focus: getQueryParam("focus") || mockState.active_focus || null
+        focus: mockState.active_focus || null
       });
     },
 
@@ -3686,14 +3707,14 @@
             risk_level: msg.risk_level || "low",
             suspicious_instructions: []
           },
-          analysis_backend_label: findLabel(mockState.options, mockState.backend),
+          analysis_backend_label: mockBackendLabel(mockState.backend),
           analysis_error: null
         };
       }
       return Promise.resolve(clone({
         mode: "drawer",
         language: mockState.language,
-        backend: { id: mockState.backend, label: findLabel(mockState.options, mockState.backend) },
+        backend: { id: mockState.backend, label: mockBackendLabel(mockState.backend) },
         handoff_targets: mockDrawerTargets(),
         me: mockState.me,
         letters: pendingLetters.map(function (p) {
@@ -4063,12 +4084,13 @@
       var options = buildSetupBackendOptions(setupMock).options;
       var chosen = setupMock.backend || mockState.backend;
       return Promise.resolve(clone({
-        backend: options.some(function (o) { return o.id === chosen; }) ? chosen : null,
+        backend: setupMock.choice_required && setupMock.backend ? null :
+          (options.some(function (o) { return o.id === chosen; }) ? chosen : null),
         skip_notice: setupMockMsg(setupMock.language, "skip_notice"),
         options: options,
         language: mockState.language,
         tray_enabled: mockState.tray_enabled,
-        portable: getQueryParam("portable") === "1",
+        portable: setupMock.portable,
         close_action: mockState.close_action,
         hotkey: mockState.hotkey,
         remarks: mockState.remarks[group || mockState.active_group] || {},
@@ -4171,6 +4193,19 @@
         return callApi("client_chat_minimize", []);
       }
       return Promise.resolve({ ok: true, minimizing: false });
+    },
+
+    setAutoPopup: function (group, on) {
+      var flag = on === true;
+      if (isPywebviewPresent()) {
+        return callApi("client_set_auto_popup", [group, flag]);
+      }
+      var groupObj = typeof group === "string" && group ? findMockGroup(group) : null;
+      if (!groupObj) {
+        return Promise.resolve({ ok: false, error: previewText(group ? "preview.group_missing" : "preview.invalid_args") });
+      }
+      groupObj.auto_popup = flag;
+      return Promise.resolve({ ok: true, group: groupObj.group, auto_popup: flag });
     },
 
     setReminderMode: function (mode, group) {
@@ -4356,6 +4391,9 @@
       if (!slug) {
         return Promise.resolve({ ok: false, code: "join_failed", error: previewText("preview.repo_link_invalid") });
       }
+      if (group && cloneDir && /reuse|existing|worktree/i.test(cloneDir)) {
+        return Promise.resolve({ ok: false, code: "subgroup_own_clone", error: previewText("preview.subgroup_own_clone") });
+      }
       if (group) {
         var groupKey = slug + "/" + group;
         if (findMockGroupCasefold(groupKey)) {
@@ -4436,6 +4474,9 @@
         return callApi("client_add_group", [link, cleanWorkdir, flag, branch, status, cloneDir || null]
           .concat(group ? [group] : []));
       }
+      if (group && cloneDir && /reuse|existing|worktree/i.test(cloneDir)) {
+        return Promise.resolve({ ok: false, code: "subgroup_own_clone", error: previewText("preview.subgroup_own_clone") });
+      }
       if (!flag) {
         return Promise.resolve({ ok: false, code: "join_failed", error: previewText("preview.join_needs_confirm") });
       }
@@ -4471,6 +4512,7 @@
           exposure: check.exposure || "private",
           reminder_mode: mockState.reminder_mode,
           reminder_follow: true,
+          auto_popup: false,
           readonly: isReadonly,
           readonly_reason: isReadonly ? (check.reason || NO_PUSH_REASON) : null,
           error: null,
@@ -4600,6 +4642,7 @@
         scope: "bridge",
         reminder_mode: mockState.reminder_mode,
         reminder_follow: true,
+        auto_popup: false,
         readonly: false,
         readonly_reason: null,
         error: null,
@@ -4629,6 +4672,9 @@
       var slug = parseMockRepoLink(link);
       if (!slug) {
         return Promise.resolve({ ok: false, code: "join_failed", error: previewText("preview.repo_link_invalid") });
+      }
+      if (cloneDir && /reuse|existing|worktree/i.test(cloneDir)) {
+        return Promise.resolve({ ok: false, code: "subgroup_own_clone", error: previewText("preview.subgroup_own_clone") });
       }
       var key = slug + "/" + group;
       if (findMockGroupCasefold(key)) {
@@ -4680,7 +4726,7 @@
         group: saved.key, workdir: cleanWorkdir || saved.workdir, label: label, group_name: label,
         info: clone(saved.group_info), me: saved.me, unread: 0, new: 0, pending: 0,
         scanned_at: Math.floor(Date.now() / 1000), not_scanned: false, last_activity: new Date().toISOString(),
-        scope: "bridge", reminder_mode: mockState.reminder_mode, reminder_follow: true, readonly: false,
+        scope: "bridge", reminder_mode: mockState.reminder_mode, reminder_follow: true, auto_popup: false, readonly: false,
         readonly_reason: null, error: null, members: [saved.me], platforms: platforms
       });
       mockState.messagesByGroup[saved.key] = [];
@@ -5343,11 +5389,12 @@
       if (isPywebviewPresent()) {
         return callApi("set_backend", [id]);
       }
-      mockState.backend = id;
+      mockState.backend = setupMock.backend = id;
+      setupMock.choice_required = false;
       writeStorage(BACKEND_KEY, id);
       return Promise.resolve({
         ok: true,
-        message: previewText("preview.backend_set", { label: findLabel(mockState.options, id) })
+        message: previewText("preview.backend_set", { label: mockBackendLabel(id) })
       });
     },
 
@@ -5577,10 +5624,13 @@
 
     setupHealth: function () {
       if (isPywebviewPresent()) return callApi("client_setup_health", []);
-      return Promise.resolve(getQueryParam("health") === "2" ? [
-        { step: "github", code: "gh_login", message: previewText("transfer.login") },
-        { step: "ai", code: "cli_missing", message: previewText("transfer.cli") }
-      ] : []);
+      var both = getQueryParam("health") === "2";
+      var issues = [];
+      if (both || (setupMock.gh.available && !setupMock.github.logged_in && !setupMock.github.offline)) {
+        issues.push({ step: "github", code: "gh_login", message: previewText("transfer.login") });
+      }
+      if (both) issues.push({ step: "ai", code: "cli_missing", message: previewText("transfer.cli") });
+      return Promise.resolve(issues);
     },
 
     groupProjectFolders: function () {
@@ -5600,6 +5650,12 @@
     openSetupWizard: function (step) {
       if (isPywebviewPresent()) {
         return callApi("open_setup_wizard", step == null ? [] : [step]);
+      }
+      if (step === "ai" && !nativeCard && typeof window.location.assign === "function") {
+        var query = new URLSearchParams({preview: "1", step: step, lang: setupMock.language,
+          state: setupMock.preset, portable: setupMock.portable ? "1" : "0"});
+        window.location.assign("setup.html?" + query);
+        return Promise.resolve({ok: true});
       }
       return Promise.resolve({
         ok: false,
@@ -5692,7 +5748,7 @@
         project_instructions_files: instructionFiles(),
         device_save_dir: setupMock.device_save_dir || null,
         device_save_path: setupMock.device_save_dir || "/demo/files",
-        backend: setupMock.backend,
+        backend: setupMock.choice_required ? null : setupMock.backend,
         choice_required: Boolean(setupMock.choice_required),
         auto_handoff_paused: mockAutoPaused,
         handoff_words: mockWords(),
@@ -5822,7 +5878,7 @@
         if (!flag) {
           return Promise.resolve({ ok: false, error: setupMockMsg(setupMock.language, "need_confirm") });
         }
-        setupMock.backend = "none";
+        mockState.backend = setupMock.backend = "none";
         setupMock.choice_required = false;
         return Promise.resolve({ ok: true, message: setupMockMsg(setupMock.language, "no_ai_label") });
       }
@@ -5831,7 +5887,7 @@
       if (!match) {
         return Promise.resolve({ ok: false, error: setupMockMsg(setupMock.language, "invalid_backend") });
       }
-      setupMock.backend = id;
+      mockState.backend = setupMock.backend = id;
       setupMock.choice_required = false;
       return Promise.resolve({
         ok: true,
@@ -5854,10 +5910,11 @@
         python: setupMock.python,
         git: setupMock.git,
         gh: setupMock.gh,
-        portable: getQueryParam("portable") === "1",
+        portable: setupMock.portable,
         github: ghCopy,
         identity: setupMock.identity,
-        cli: setupMock.cli.map(function (c) { return Object.assign({}, c, {ready: Boolean(c.installed && c.version && c.logged_in !== false)}); }),
+        cli: setupMock.cli.map(function (c) { return Object.assign({}, c, {desktop_installed: desktopInstalled(c), ready: Boolean(c.installed && c.version && c.logged_in !== false)}); }),
+        catalog: mockCatalog,
         supported: setupMock.cli.map(function (c) { return HANDOFF_LABELS[c.id + "-cli"].replace(/ CLI$/, ""); }),
         none_detected: !setupMock.handoff_options.length && !setupMock.cli.some(function (c) { return c.installed; }),
         api: localizeSetupProviders(setupMock),
@@ -5964,10 +6021,31 @@
       });
     },
 
-    setupGhLogin: function (confirmed) {
+    settingsGhStatus: function () {
+      if (isPywebviewPresent()) return callApi("client_settings_gh_status", []);
+      var gh = setupMock.github;
+      var state = !setupMock.gh.available ? "missing" : gh.plaintext ? "insecure" : gh.offline ? "offline" :
+        gh.invalid ? "invalid" : gh.logged_in ? "signed_in" : "signed_out";
+      return Promise.resolve({ok: true, state: state, login: gh.login || null,
+        can_logout: setupMock.portable, detail: gh.error});
+    },
+
+    settingsGhLogout: function (confirmed) {
+      if (isPywebviewPresent()) return callApi("client_settings_gh_logout", [confirmed === true]);
+      if (confirmed !== true || !setupMock.portable) {
+        return Promise.resolve({ok: false, error: previewText("preview.invalid_args")});
+      }
+      if (setupMock.activeJob && !setupMock.activeJob.done) {
+        return Promise.resolve({ok: false, error: setupMockMsg(setupMock.language, "job_busy")});
+      }
+      setupMock.github = {logged_in: false, login: null, plaintext: false};
+      return Promise.resolve({ok: true});
+    },
+
+    setupGhLogin: function (confirmed, reauthenticate) {
       var flag = confirmed === true;
       if (isPywebviewPresent()) {
-        return callApi("client_setup_gh_login", [flag]);
+        return callApi("client_setup_gh_login", reauthenticate === true ? [flag, true] : [flag]);
       }
       if (!flag) {
         return Promise.resolve({ ok: false, error: setupMockMsg(setupMock.language, "need_confirm") });
@@ -6066,6 +6144,11 @@
       return Promise.resolve({ ok: true, running: running });
     },
 
+    setupOpenDesktop: function (backend) {
+      if (isPywebviewPresent()) return callApi("client_setup_open_desktop", [backend]);
+      return Promise.resolve({ok: setupMock.cli.some(function (c) { return c.id === backend; })});
+    },
+
     setupOpenCli: function (backend, action, confirmed, expected) {
       var flag = confirmed === true;
       if (isPywebviewPresent()) {
@@ -6097,68 +6180,41 @@
 
     apiBaseUrl: apiBaseUrl,
 
-    apiProviders: function () {
-      if (isPywebviewPresent()) {
-        return callApi("client_api_providers", []);
-      }
-      return Promise.resolve(clone(buildSetupBackendOptions(setupMock)));
+    apiList: function () {
+      if (isPywebviewPresent()) return callApi("client_api_list", []);
+      var tools = [];
+      setupMock.cli.forEach(function (c) {
+        tools.push({id: c.id, label: c.label, kind: "cli", installed: c.installed, logged_in: c.logged_in},
+          {id: c.id, label: c.label, kind: "app", installed: desktopInstalled(c), logged_in: null});
+      });
+      return Promise.resolve(clone({ok: true, api: localizeSetupProviders(setupMock), catalog: mockCatalog, tools: tools}));
     },
 
-    apiSave: function (provider, key, model, baseUrl) {
-      var cleanModel = (typeof model === "string" && model.trim()) ? model.trim() : null;
-      var cleanUrl = (typeof baseUrl === "string" && baseUrl.trim()) ? baseUrl.trim() : null;
-      if (isPywebviewPresent()) {
-        return callApi("client_api_save", [provider, key, cleanModel, cleanUrl]);
-      }
-      var row = setupMock.providers.find(function (p) { return p.id === provider; });
-      if (!row) {
-        return Promise.resolve({ ok: false, error: previewText("preview.provider_unknown") });
-      }
-      var cleanKey = typeof key === "string" ? key.trim() : "";
-      cleanUrl = apiBaseUrl(provider, cleanUrl);
-      var error = mockApiError(row, cleanKey, cleanModel, cleanUrl);
-      if (error) return Promise.resolve({ ok: false, error: setupMockMsg(setupMock.language, error) });
-      row.base_url = cleanUrl;
-      if (cleanModel !== null) {
-        row.model = cleanModel;
-      }
-      row.configured = true;
-      delete row.error;
-      return Promise.resolve({ ok: true, configured: true });
+    apiSave: function (entry, key) {
+      if (isPywebviewPresent()) return callApi("client_api_save", [entry, key || null]);
+      return Promise.resolve(mockRequest("save", entry, key));
     },
 
-    apiDelete: function (provider) {
-      if (isPywebviewPresent()) {
-        return callApi("client_api_delete", [provider]);
+    apiDelete: function (id) {
+      if (isPywebviewPresent()) return callApi("client_api_delete", [id]);
+      var index = setupMock.providers.findIndex(function (p) { return p.id === id; });
+      if (index < 0) return Promise.resolve({ok: false, error: previewText("preview.provider_unknown")});
+      if (id === setupMock.backend) {
+        mockState.backend = setupMock.backend = "none";
+        setupMock.choice_required = true;
       }
-      var row = setupMock.providers.find(function (p) { return p.id === provider; });
-      if (!row) {
-        return Promise.resolve({ ok: false, error: previewText("preview.provider_unknown") });
-      }
-      if (provider === setupMock.backend) return Promise.resolve({ok: false});
-      row.configured = false;
-      row.error = setupMockMsg(setupMock.language, "need_key");
-      return Promise.resolve({ ok: true });
+      setupMock.providers.splice(index, 1);
+      return Promise.resolve({ok: true});
     },
 
-    apiTest: function (provider, key, model, baseUrl) {
-      var cleanKey = (typeof key === "string" && key.trim()) ? key.trim() : null;
-      var cleanModel = (typeof model === "string" && model.trim()) ? model.trim() : null;
-      var cleanUrl = (typeof baseUrl === "string" && baseUrl.trim()) ? baseUrl.trim() : null;
-      if (isPywebviewPresent()) {
-        return callApi("client_api_test", [provider, cleanKey, cleanModel, cleanUrl]);
-      }
-      var row = setupMock.providers.find(function (p) { return p.id === provider; });
-      if (!row) {
-        return Promise.resolve({ ok: false, error: previewText("preview.provider_unknown") });
-      }
-      cleanUrl = apiBaseUrl(provider, cleanUrl);
-      var error = mockApiError(row, cleanKey, cleanModel, cleanUrl);
-      if (error) return Promise.resolve({ ok: false, error: setupMockMsg(setupMock.language, error) });
-      if (cleanKey && /fail|invalid|401/i.test(cleanKey)) {
-        return Promise.resolve({ ok: false, error: setupMockMsg(setupMock.language, "api_test_fail") });
-      }
-      return Promise.resolve({ ok: true });
+    apiTest: function (entry, key) {
+      if (isPywebviewPresent()) return callApi("client_api_test", [entry, key || null]);
+      return Promise.resolve(mockRequest("test", entry, key));
+    },
+
+    apiFetchModels: function (entry, key) {
+      if (isPywebviewPresent()) return callApi("client_api_fetch_models", [entry, key || null]);
+      return Promise.resolve(mockRequest("fetch", entry, key));
     }
   };
 

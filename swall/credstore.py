@@ -3,6 +3,7 @@ import base64
 from contextlib import contextmanager
 import ctypes as ct
 import hashlib
+import json
 import os
 import re
 import subprocess
@@ -11,10 +12,11 @@ import warnings
 
 from .executable import ROOT
 from .state import _mutex, write_text_atomic
-from .locations import bundled, data_dir
+from .locations import bundled, config_path, data_dir
+from .api_providers import LABELS, is_entry_id
 
 
-PROVIDERS = ("api-anthropic", "api-openai", "api-gemini")
+PROVIDERS = tuple(LABELS)  # credential names predating the per-entry catalog
 _GENERIC = 1
 _LOCAL_MACHINE = 2
 _NOT_FOUND = 1168
@@ -25,7 +27,7 @@ _LEGACY = "Sage"
 
 
 def _target(provider, brand=_BRAND, *, root=None):
-    if provider not in PROVIDERS:
+    if not is_entry_id(provider):
         raise ValueError("无效的 API 服务商")
     root = os.path.normcase(str((root or ROOT).resolve()))
     return f"{brand} API {provider} " + hashlib.sha256(os.fsencode(root)).hexdigest()[:24]
@@ -127,7 +129,7 @@ class Unreadable(ValueError):
 
 
 def _file(root, provider):
-    if provider not in (*PROVIDERS, "github"):
+    if provider != "github" and not is_entry_id(provider):
         raise ValueError("无效的 API 服务商")
     if sys.platform not in ("darwin", "win32"):
         raise ValueError("当前系统不支持 Dot Bridge API 凭据库")
@@ -192,13 +194,17 @@ def _local_access(provider, action, blob=None, *, root=None):
 def _access(provider, action, blob=None, *, root=None):
     root = root or ROOT
     if sys.platform == "win32" and bundled(root):
-        return _local_access(provider, action, blob, root=root)
+        return _local_access(provider, "load" if action == "peek" else action, blob, root=root)
     target = _target(provider, root=root)
     if sys.platform not in ("darwin", "win32"):
         raise ValueError("当前系统不支持 Dot Bridge API 凭据库")
     legacy = _target(provider, _LEGACY, root=root)
     native = _windows if sys.platform == "win32" else _mac
     try:
+        if action == "peek":
+            # Reading an old config must never copy, re-encrypt or remove a credential.
+            current = native("load", target, None)
+            return current if current is not None else native("load", legacy, None)
         # Serialize first-use migration with saves and explicit deletion. Copy
         # the original bytes so even a changed endpoint cannot rebind a key.
         with _mutex(data_dir(root) / f".{provider}.guard"):
@@ -233,11 +239,24 @@ def _access(provider, action, blob=None, *, root=None):
     raise ValueError("系统凭据库操作失败，请检查访问权限或解锁钥匙串")
 
 
+def install_ids(root):
+    """Also include legacy names when a config predates the catalog or is gone."""
+    try:
+        config = json.loads(config_path(root).read_text("utf-8-sig"))
+    except (OSError, ValueError):
+        config = {}
+    rows = config.get("api_backends") if isinstance(config, dict) else None
+    ids = set(PROVIDERS)
+    if isinstance(rows, dict):
+        ids.update(name for name in rows if is_entry_id(name))
+    return sorted(ids)
+
+
 def remove_install_credentials(root):
     """Called only for a confirmed full uninstall, possibly from a newer release."""
     if root.resolve() != root or data_dir(root).resolve() != data_dir(root):
         raise ValueError("无法核对凭据所属的安装目录")
-    for provider in PROVIDERS:
+    for provider in install_ids(root):
         _access(provider, "delete", root=root)
 
 
@@ -259,8 +278,8 @@ def save(provider, key, base_url=""):
     return f"尾号 {key[-4:]}"
 
 
-def _load(provider, base_url=""):
-    blob = _access(provider, "load")
+def _load(provider, base_url="", *, migrate=True):
+    blob = _access(provider, "load" if migrate else "peek")
     if blob is None:
         return None
     binding, _, encoded = blob.partition(b".")
@@ -285,15 +304,40 @@ def delete(provider):
 
 
 @contextmanager
-def replacing(provider, key, base_url):
-    """Restore the previous credential if the atomic config write fails."""
-    previous = _access(provider, "load")
-    tail = save(provider, key, base_url)
+def _rollback_on_error(provider):
+    """Keep the old credential until the corresponding config change succeeds."""
     try:
-        yield tail
+        previous = _access(provider, "load")
+    except Unreadable:
+        # A portable copy moved to another Windows account can't decrypt the old
+        # file. Allow an explicit repair or deletion and retain the encrypted bytes.
+        path = _file(ROOT, provider)
+        encrypted = path.read_bytes()
+        try:
+            yield
+        except Exception:
+            with _mutex(path.parent / ".vault.guard"):
+                write_text_atomic(path, encrypted.decode("ascii", "surrogateescape"), errors="surrogateescape")
+            raise
+        return
+    try:
+        yield
     except Exception:
         if previous is None:
             delete(provider)
         else:
             _access(provider, "save", previous)
         raise
+
+
+@contextmanager
+def deleting(provider):
+    with _rollback_on_error(provider):
+        delete(provider)
+        yield
+
+
+@contextmanager
+def replacing(provider, key, base_url):
+    with _rollback_on_error(provider):
+        yield save(provider, key, base_url)

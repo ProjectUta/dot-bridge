@@ -819,6 +819,35 @@ class RemoteGroupTests(RemoteGroupsFixture):
                           if row["default"]], [asks])
         self.assertNotIn(unknown, (asks, alone))
 
+    def test_one_opened_by_hand_that_asks_nothing_takes_no_letter(self):
+        self.hooked()
+        for permissions in ("", "acceptEdits", "auto"):   # it asks, or is as the user has it set: like any session of theirs
+            self.choose(permissions=permissions)
+            self.act(self.b, "open", group=self.gid)
+            self.assertIsNone(self.launched.pop()[1], permissions)
+        self.choose(permissions="bypassPermissions")
+        self.act(self.b, "open", group=self.gid)
+        argv, env = self.launched.pop()
+        self.assertEqual(argv, ["claude", "--permission-mode", "bypassPermissions"])
+        folder, data = self.folders["notebook"], self.b._store.data
+        with patch.dict(os.environ, env):
+            for mode, letters in ((None, 0), ("bypassPermissions", 0), ("default", 1)):   # what it is set to since counts
+                with self.subTest(mode=mode):
+                    event = dict(session_id="Once", source="startup", **({"permission_mode": mode} if mode else {}))
+                    session_inbox.run(["session-start", "--repo", str(folder)], data,
+                                      stdin=io.StringIO(json.dumps(event)), stdout=io.StringIO())
+                    row, = session_inbox.recorded(data).values()
+                    self.assertIs(session_inbox.unasked(row), not letters)
+                    self.assertEqual(len([one for one in handoff.open_sessions(self.b._store, folder) if one["default"]]),
+                                     letters)
+        session_inbox.register(data, folder, "Once", title="Once", pid=os.getpid(), can_wake=True,
+                               opened=env[session_inbox.OPENED], mode="bypassPermissions")
+        session_inbox.deliver(data, folder, "[Dot Bridge] A friend's letter")
+        self.assertEqual(session_inbox.claim(data, folder, "Once", own=True), [])
+        self.say("By hand")   # the user's own words still go there: no second one is opened beside it
+        self.begin()
+        self.assertEqual((self.launched, self.runs()), ([], ["handed"]))
+
     # ---- Once in a folder, and not in another
 
     def heard(self):

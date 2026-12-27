@@ -235,6 +235,8 @@ class ReviewTests(unittest.TestCase):
 
     def link_work(self):
         """A working folder for the group (outside the data folder, where its clone is in these tests)."""
+        # The test's temp directory may itself be inside the source installation.
+        self.enterContext(patch("swall.groupadmin.ROOT", self.store.data.resolve()))
         work = TemporaryDirectory()
         self.addCleanup(work.cleanup)
         folder = Path(work.name) / "chat"
@@ -525,9 +527,9 @@ class ReviewTests(unittest.TestCase):
             settings = webui.Api(self.config, self.store).get_settings()
             self.assertEqual({call.args[1] for call in resolve.call_args_list}, set(webui.backends.LABELS))
         self.assertEqual(settings["backend"], "codex")
-        # Backends that are not installed are not listed at all.
-        self.assertEqual([o["id"] for o in settings["options"]], ["codex", "none"])
-        self.assertTrue(settings["options"][0]["available"])
+        # Desktop-only tools explain why they cannot analyse. Only Codex and skipping are selectable.
+        self.assertEqual([o["id"] for o in settings["options"] if o["available"]], ["codex", "none"])
+        self.assertEqual([o["id"] for o in settings["options"] if not o["available"]], ["claude", "agy"])
         targets = settings["handoff_targets"]
         self.assertEqual(targets["suggested"], "codex")
         self.assertEqual([o["id"] for o in targets["options"]], ["claude", "codex", "agy", "codex-cli", "file", "clipboard"])
@@ -670,7 +672,7 @@ class ReviewTests(unittest.TestCase):
             "client_handshake", "client_preferences", "client_set_preferences", "client_set_backend",
             "set_handoff_default", "client_setup_status", "client_setup_install", "client_setup_install_poll",
             "client_setup_gh_login", "client_setup_gh_poll", "client_setup_gh_cancel", "client_setup_open_cli",
-            "client_api_providers", "client_api_save", "client_api_delete", "client_api_test",
+            "client_setup_open_desktop", "client_api_list", "client_api_fetch_models", "client_api_save", "client_api_delete", "client_api_test",
             "client_devices_status", "client_devices_discover", "client_devices_start_preview", "client_devices_start_confirm",
             "setup_choose_folder", "setup_finish", "setup_later", "setup_minimize",
             "client_group_project_folders", "client_open_project_folder", "client_link_workdir",
@@ -1122,13 +1124,14 @@ class ReviewTests(unittest.TestCase):
                     "client_mark_unread", "client_unignore", "client_mark_unseen", "client_mark_notices_unread",
                     "close", "get_change", "get_settings", "set_backend", "set_language",
                     "client_handshake", "client_preferences", "client_set_preferences", "client_set_backend", "open_setup_wizard",
+                    "client_settings_gh_status", "client_settings_gh_logout",
                     "client_setup_health", "client_group_project_folders", "client_open_project_folder", "client_link_workdir",
                     "client_add_group_check", "client_add_group", "client_write_request", "client_leave_group_preview", "client_leave_group_confirm",
                     "client_discovered", "client_discovery_ignore",
                     "client_group_info_preview", "client_group_info_confirm", "client_mute_preview", "client_mute_confirm",
                     "client_setup_status", "client_setup_install", "client_setup_install_poll",
                     "client_setup_gh_login", "client_setup_gh_poll", "client_setup_gh_cancel", "client_setup_open_cli",
-                    "client_api_providers", "client_api_save", "client_api_delete", "client_api_test",
+                    "client_setup_open_desktop", "client_api_list", "client_api_fetch_models", "client_api_save", "client_api_delete", "client_api_test",
                     "client_notices", "client_mark_notices_read", "client_notice_history", "client_pending_invites",
                     "client_devices_status", "client_devices_discover", "client_devices_start_preview", "client_devices_start_confirm",
                     "client_devices_messages", "client_devices_preview", "client_devices_confirm", "open_device_chat",
@@ -1152,7 +1155,8 @@ class ReviewTests(unittest.TestCase):
                     "client_invite_preview", "client_invite_confirm",
                     "admin_groups", "announce_preview", "announce_send",
                     "client_groups", "client_letters", "client_body", "client_search_messages", "client_status", "client_theme",
-                    "set_theme", "set_tray_enabled", "client_uninstall", "set_close_action", "set_hotkey", "set_remarks", "set_reminder_mode", "set_group_label",
+                    "set_theme", "set_tray_enabled", "client_uninstall", "set_close_action", "set_hotkey", "set_remarks", "set_reminder_mode",
+                    "client_set_auto_popup", "set_group_label",
                     "client_auto_handoff", "client_set_auto_handoff",
                     "client_link_workdir", "client_unlink_workdir", "client_choose_workdir", "client_workdir_candidates",
                     "client_scan_now", "client_open_group", "client_chat_target", "client_chat_focus", "client_open_review",
@@ -1323,9 +1327,15 @@ const assert = require("node:assert/strict");
     assert.equal((await api.preferences()).global_instructions, true);
     assert.equal((await api.setPreferences({project_instructions: false, global_instructions: false})).ok, true);
     const options = await api.deviceCardContinueOptions(pending.id);
-    assert.deepEqual(options.targets.options.map(o => o.kind).slice(-3), ["file", "clipboard", "api"]);
-    for (const [target, outcome, records] of [["file", "folder", 1], ["file", "folder", 2], ["api-openai", "advised", 3]]) {
-      const args = [pending.id, target, target === "api-openai" ? null : options.workspace];
+    assert.deepEqual(options.targets.options.map(o => o.kind).slice(-2), ["file", "clipboard"]);
+    assert.ok(!options.targets.options.some(o => o.kind === "api"));
+    const saved = await api.apiSave({format: "openai", provider: "custom", model: "demo",
+      models: ["demo"], base_url: "https://example.invalid/v1"}, "canary-demo");
+    assert.equal(saved.ok, true);
+    const configured = await api.deviceCardContinueOptions(pending.id);
+    assert.deepEqual(configured.targets.options.filter(o => o.kind === "api").map(o => o.id), [saved.id]);
+    for (const [target, outcome, records] of [["file", "folder", 1], ["file", "folder", 2], [saved.id, "advised", 3]]) {
+      const args = [pending.id, target, target === saved.id ? null : options.workspace];
       const plan = await api.deviceCardContinue(...args);
       const done = await api.deviceCardContinue(...args, plan.preview_hash, true);
       assert.deepEqual([done.ok, done.outcome, done.queued], [true, outcome, false]);
@@ -2922,6 +2932,7 @@ function element() {
     removeAttribute(name) { delete this.attrs[name]; },
     querySelector(selector) { return selector === ".sheet-checkbox" ? element() : undefined; },   // a group to announce to
     get childNodes() { return this.children; },
+    append(...children) { this.children.push(...children); },
     querySelectorAll() { return []; }, appendChild(child) { this.children.push(child); },
     removeChild() {}, insertBefore() {}, contains() { return false; }, focus() {}
   };
@@ -3243,9 +3254,11 @@ const assert = require("node:assert/strict");
     assert.equal(added.project_folder.path, "/demo/project");
     assert.deepEqual((await api.setupStatus()).project_folders, await api.groupProjectFolders());
     assert.deepEqual((await api.setupFinish()).project_folders, await api.groupProjectFolders());
-    const saved = await api.apiSave("api-openai", "canary-demo-3421", "demo", "https://example.invalid/v1");
-    assert.deepEqual(saved, {ok: true, configured: true});
-    assert.ok(!JSON.stringify(await api.apiProviders()).includes("3421"));
+    const saved = await api.apiSave({format: "openai", provider: "custom", label: "Demo", model: "demo",
+        models: ["demo"], base_url: "https://example.invalid/v1"}, "canary-demo-3421");
+    assert.equal(saved.ok, true);
+    assert.match(saved.id, /^api-[a-f0-9]{8}$/);
+    assert.ok(!JSON.stringify(await api.apiList()).includes("3421"));
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
@@ -5499,6 +5512,25 @@ run(async () => {
                                 encoding="utf-8", timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr[-3000:])
 
+    def test_settings_pages_keep_their_controls_in_order(self):
+        html = (Path(__file__).resolve().parents[1] / "swall/web/v2/drawer.html").read_text("utf8")
+        card = html.split('id="settings-card"')[1].split('id="leave-group-card"')[0]
+        self.assertIn('id="settings-heading" tabindex="-1"', card)
+        self.assertIn('aria-label:shell.settings_back', card)
+        for page in ("signin", "general", "about"):
+            self.assertRegex(card, f'<button [^>]*id="settings-open-{page}"[^>]*aria-controls="settings-{page}"')
+        ids = ["settings-home", "setting-health-list", "settings-open-signin", "settings-open-general",
+               "settings-open-about", "settings-signin", "setting-gh-status", "setting-backend", "setting-api-add",
+               "setting-ai-list", "setting-handoff", "setting-auto-pause", "setting-proj-rules-box", "setting-proj-rules-btn",
+               "setting-global-rules-btn", "settings-api", "setting-api-provider-tab",
+               "setting-api-custom-tab", "setting-api-provider", "setting-api-protocol", "setting-api-key",
+               "setting-api-fetch", "setting-api-add-model", "setting-api-models", "setting-api-advanced",
+               "setting-api-name", "setting-api-url", "setting-api-test", "setting-api-cancel", "setting-api-save",
+               "settings-general", "setting-language", "open-hotkey-btn", "setting-close",
+               "setting-tray-btn", "setting-found-ignored", "settings-about", "setting-update-box", "setting-uninstall"]
+        positions = [card.index(f'id="{name}"') for name in ids]
+        self.assertEqual(positions, sorted(positions))
+
     @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
     def test_the_shortcut_in_the_page_leaves_the_toggle_to_the_backend(self):
         # macOS has no global shortcut: the page's is the shortcut there, and a docked sidebar is tucked away by it
@@ -5838,23 +5870,33 @@ require("./handoff_dialog.js"); require("./chat.js");
         self.assertRegex(css, r"\n\.sheet-field \{[^}]*\bdisplay: flex;")
         self.assertRegex(css, r"\n\.sheet-field\.is-hidden-el \{\s*display: none;\s*\}")
 
+    @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
     def test_v2_sent_reply_returns_the_composer_to_a_new_message(self):
-        # 底部输入框的回复发出或进了发送队列就退出回复（同回复条的 ✕），光标回到输入框；发送失败时回复和草稿都留着。
-        script = (WEB / "v2/chat.js").read_text("utf-8")
-        helper = script[script.index("function endReplyAfterSend(draft) {"):script.index("function confirmSend() {")]
-        # 只管底部输入框的回复；发送途中已换了回复对象就不动（卡片里的追加回复、普通消息都不受影响）。
-        self.assertIn('if (draft.kind !== "message" || !draft.replyTo) return;', helper)
-        self.assertIn("if (!state.replyTarget || state.replyTarget.filename !== draft.replyTo) return;", helper)
-        self.assertIn("clearReplyTarget(true);", helper)
-        self.assertIn("composerInputEl.focus();", helper)
-        send = script[script.index("function confirmSend() {"):script.index("function applyInitialOpenParam() {")]
-        failed = send[send.index("if (res && res.ok === false) {"):]
-        failed = failed[:failed.index("}")]
-        queued = send[send.index("if (res && res.queued) {"):]
-        queued = queued[:queued.index("return;")]
-        self.assertNotIn("endReplyAfterSend", failed)
-        self.assertIn("endReplyAfterSend(draft);", queued)
-        self.assertEqual(send.count("endReplyAfterSend(draft);"), 2)
+        from tests.test_ui_in_place import PageTest, CHAT
+        PageTest().node(CHAT + r"""
+for (const m of chat.messages) m.reply_default = m.reply_all_default = ["ann"];
+const page = card();
+run(async () => {
+  await page.ready;
+  const input = $("composer-input"), D = window.DotBridgeData;
+  D.composePreview = async () => ({ok: true, filename: "out.md"});
+  for (const queued of [true, false]) {
+    assert.ok($("reply-bar").classList.contains("is-hidden-el"));
+    await open(page, queued ? "Title 1.md" : "Title 3.md");
+    input.value = "reply";
+    for (const ok of [false, true]) {
+      D.composeSend = async () => ({ok, queued});
+      for (const id of ["composer-send", "send-confirm-btn"]) {
+        page.fire($(id), "click");
+        await page.settle();
+      }
+      assert.equal(input.value, ok ? "" : "reply");
+      assert.equal($("reply-bar").classList.contains("is-hidden-el"), ok);
+      if (ok) assert.ok(document.activeElement === input);
+    }
+  }
+});
+""")
 
     def test_v2_send_without_recipients_leaves_the_recipient_list_open(self):
         # 没选收件人就点发送会打开收件人列表；这一下点击不能再冒泡到“点外面就关”的监听把它关掉。

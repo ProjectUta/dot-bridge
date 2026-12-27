@@ -27,6 +27,9 @@ class OptionsTests(unittest.TestCase):
         self.data.mkdir()
         self.enterContext(patch.object(backends, "_sync_hooks"))
 
+        self.apps = set()
+        self.enterContext(patch("swall.tools.app_installed", side_effect=self.apps.__contains__))
+
     def options(self, clis, apis):
         status = dict(cli=clis, api=apis)
         return [(o["id"], o["available"], o["detail"])
@@ -47,6 +50,13 @@ class OptionsTests(unittest.TestCase):
             self.assertEqual(i18n.diagnostic(why, "zh"), why)
             self.assertEqual(len({why, *(i18n.diagnostic(why, lang) for lang in ("en", "ja"))}), 3)
 
+    def test_desktop_only_and_signed_out_tools_explain_why_they_cannot_analyse(self):
+        self.apps.update(("claude", "codex"))
+        backends.update_settings(self.data, {"language": "en"})
+        clis = [row("claude", logged_in=False), row("codex", installed=False)]
+        self.assertEqual(self.options(clis, [])[:-1], [
+            ("claude", False, "未登录"), ("codex", False, i18n.t("health_cli_missing", "en", label="Codex"))])
+
     def test_the_backend_in_use_is_listed_even_when_it_cannot_be_used(self):
         clis = [row("claude", installed=False), row("codex", installed=False), row("agy", installed=False)]
         apis = [api(name) for name in backends.apibackends.LABELS]
@@ -61,6 +71,28 @@ class OptionsTests(unittest.TestCase):
         wrong = [dict(api("api-gemini"), error="API 模型名无效"), api("api-openai", configured=True)]
         self.assertEqual(self.options(clis, wrong)[:-1],
                          [("api-gemini", False, "API 模型名无效"), ("api-openai", True, "model")])
+
+    def test_migrated_and_new_entries_keep_auto_handoff_and_status_checks(self):
+        from swall import autohandoff, statuscheck
+        from swall.state import Store
+        repo = {"key": "demo/group", "me": "Fern"}
+        config = {"ai_backend": "api-openai", "api_backends": {
+            "api-openai": {"model": "demo", "base_url": "https://example.invalid/v1"}}}
+        entries = backends.apibackends.entries(config)
+        self.assertEqual(entries["api-openai"]["format"], "openai")
+        config["api_backends"]["api-1234abcd"] = entries["api-openai"].copy()
+        for name in ("api-openai", "api-1234abcd"):
+            with self.subTest(name=name):
+                backends.update_settings(self.data, dict(ai_backend=name, ai_config_backend="api-openai",
+                                                         ai_choice_pending=False))
+                group = autohandoff.Group(Store(self.data), config, repo, {}, [], self.data.parent)
+                self.assertFalse(group.no_analysis)
+                safe = dict(safe=True, risk_level="low", summary="ok", reason="ok")
+                with patch.object(backends.apibackends, "analyze", return_value=safe) as call:
+                    self.assertEqual(statuscheck.check_status("demo", config, data=self.data), (safe, None))
+                    self.assertEqual(call.call_args.args[1], name)
+                record = {"checked_status": {"demo.md": {"retry_at": 42, "backend": "api-openai"}}}
+                self.assertEqual(statuscheck.end_waits([record], name), name != "api-openai")
 
     def test_positive_control_nothing_installed_lists_only_none(self):
         clis = [row(name, installed=False) for name in backends.LABELS]

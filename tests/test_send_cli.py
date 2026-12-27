@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from main import entry
-from swall import groups, i18n, outbox, scan, send, webui
+from swall import bridgeroot, groups, i18n, outbox, scan, send, webui
 from tests.test_outbox import A, ARCHIVE, GROUP, INBOX, OTHER, OutboxFixture
 
 
@@ -32,6 +32,53 @@ class SendCliTests(OutboxFixture):
 
     def preview(self, *args, **kwargs):
         return self.cli("--group", GROUP, "--body-stdin", *args, **kwargs)
+
+    def test_unchecked_names_at_the_reviewed_tip_block_preview_and_confirm(self):
+        from tests.test_bridgeroot import commit_files
+
+        tip = commit_files(self.remote, {".Bridge/PROTOCOL.md": b"other"}, self.folder)
+        self.reader.fetch("main")
+        with self.store.edit() as state:
+            state["repos"][GROUP].update(last_sha=tip, checked_sha=tip, approved_sha=tip,
+                                         scan_inputs=bridgeroot.name_check(False))
+        preview = self.preview("--type", "闲聊")
+        with self.store.edit() as state:
+            state["repos"][GROUP]["scan_inputs"].pop("name_check_version")
+        with self.subTest(step="confirm"), groups.delivery_guard(self.repo, self.store):
+            self.cli("--confirm", preview["preview_hash"], code=1)
+            self.assertFalse(self.store.read()["outbox"])
+        with self.subTest(step="preview"):
+            self.assertIn("审核", self.preview("--type", "闲聊", code=1)["error"])
+
+    def test_only_checked_status_can_supply_preview_text(self):
+        from swall import statuscheck
+        from tests.test_bridgeroot import commit_files
+
+        path = ".bridge/status/Wren.md"
+        old = ("## 当前状态（更新于 2000-01-01） OLD_HEADER\n## 聊天记忆\n"
+               "| 日期 | 人 | 群 | 内容 | 结果 | 来源 |\n|---|---|---|---|---|---|\n"
+               f"| 01-01 | Fern | orchard | OLD_MEMORY | ok | {A} |\n")
+        tip = commit_files(self.remote, {path: old.encode()}, self.folder)
+        self.reader.fetch("main")
+        safe = dict(version=statuscheck.CHECK_VERSION, safe=True, risk_level="low",
+                    blob_id=self.reader.text("rev-parse", f"{tip}:{path}"))
+        with self.store.edit() as state:
+            state["repos"][GROUP].update(approved_sha=tip, checked_sha=tip, checked_status={"Wren.md": safe})
+        self.assertIn("OLD_HEADER", self.preview("--reply-to", A)["status_diff"])
+        for pending, check in [(True, safe), (False, dict(safe, blob_id="stale")), (False, {})]:
+            with self.store.edit() as state:
+                state["repos"][GROUP].update(status_pending=pending, checked_status={"Wren.md": check})
+            with self.subTest(pending=pending, check=check):
+                p = self.preview("--reply-to", A)
+                self.assertNotIn("OLD_", str(p))
+                self.assertIn("Fruit", p["status_diff"])
+                self.assertIn(p["filename"], p["status_diff"])
+        sent = self.cli("--confirm", p["preview_hash"])
+        self.assertFalse(sent["queued"])
+        self.assertIn(b"OLD_MEMORY", self.remote.blob(sent["sha"], path))
+        with self.store.edit() as state:
+            state["repos"][GROUP].update(checked_sha=sent["sha"], approved_sha=sent["sha"])
+        self.assertNotIn("OLD_", self.preview("--reply-to", A, human=True))
 
     def test_reply_and_locked_enqueue_match_ui(self):
         body = "Answer\n--to all\n@Moss"
@@ -240,7 +287,8 @@ class SendCliTests(OutboxFixture):
         reviewed = commit_files(self.remote, {letter: b"first"}, self.folder)
         self.reader.fetch("main")
         with self.store.edit() as state:
-            state["repos"][GROUP].update(checked_sha=reviewed, approved_sha=reviewed)
+            state["repos"][GROUP].update(last_sha=reviewed, checked_sha=reviewed, approved_sha=reviewed,
+                                         scan_inputs=bridgeroot.name_check(False))
         self.preview("--type", "闲聊")
         self.remote.run("update-ref", "refs/heads/main", base)
         commit_files(self.remote, {letter: b"second"}, self.folder)

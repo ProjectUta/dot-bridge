@@ -354,7 +354,7 @@ class BridgeTests(unittest.TestCase):
     def test_setup_status_rows_read_in_the_wizard_language(self):
         status = {"ok": True, "git": {"available": False, "error": "找不到可用的 git，请检查 dugite-native 签名、Gatekeeper 和隔离属性"},
                   "gh": {"available": False, "error": "gh 缺少必要选项，请安装 2.107.0"},
-                  "api": [{"id": "api-openai", "label": "OpenAI 兼容 API", "configured": True, "masked_tail": "••••"},
+                  "api": [{"id": "api-openai", "label": "My alias", "configured": True, "masked_tail": "••••"},
                           {"id": "api-gemini", "label": "Gemini API", "configured": False, "masked_tail": None,
                            "error": "请先保存 API 密钥"}]}
         self.use("zh")
@@ -365,13 +365,13 @@ class BridgeTests(unittest.TestCase):
                                                 "Gatekeeper and quarantine attributes.")
         self.assertEqual(shown["gh"]["error"], "Required gh flags missing. Install 2.107.0.")
         self.assertEqual([(row["label"], row["masked_tail"], row.get("error")) for row in shown["api"]],
-                         [("OpenAI-compatible API", "••••", None), ("Gemini API", None, "Save an API key first.")])
+                         [("My alias", "••••", None), ("Gemini API", None, "Save an API key first.")])
         self.use("ja")
         shown = webui._client_result(self.api, "client_setup_status", lambda api: status)
         self.assertEqual(shown["git"]["error"],
                          "git が見つかりません。dugite-native の署名、Gatekeeper、隔離属性を確認してください。")
         self.assertEqual([(row["label"], row["masked_tail"], row.get("error")) for row in shown["api"]],
-                         [("OpenAI 互換 API", "••••", None), ("Gemini API", None, "先にキーを保存してください。")])
+                         [("My alias", "••••", None), ("Gemini API", None, "先にキーを保存してください。")])
 
     def test_my_devices_warnings_and_errors_read_in_the_interface_language(self):
         with self.store.edit() as state:

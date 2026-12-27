@@ -173,11 +173,18 @@ class Tray:
                     if state.get(field):
                         with store.edit() as live:
                             keys = live.pop(field, [])
+                            group = live.pop("scan_group", None) if field == "scan_mail" else None
                             senders = live.pop("scan_senders", []) if field == "scan_mail" else []
                         if keys:
                             self.notice = None
                             message = (i18n.t("scan_mail_from", lang, n=len(keys), names=", ".join(senders))
                                        if senders else i18n.t(field, lang, n=len(keys)))
+                            if group and group.get("name"):
+                                name = group["name"]
+                                if group["count"] > 1:
+                                    name = i18n.t("scan_mail_groups", lang, name=name, n=group["count"])
+                                message = f"{name} · {message}"
+                                self.notice = dict(kind="scan_mail", key=group["key"])
                             return i18n.t("notice_tray_title", lang), message
                 for path, key in (("startup-migrated", "tray_migrated"), ("tray-hidden", "tray_hidden")):
                     marker = self.data / path
@@ -446,12 +453,18 @@ class Tray:
         elif action == "update":
             Thread(target=_check_updates, args=(self.data,), daemon=True).start()
         elif action == "notice" and self.notice is not None:
-            # Its balloon has been clicked: the sidebar shows where it is. A new version of Dot Bridge is in the update
-            # panel, the others in the notices.
+            # Mail opens its chat. Other notices open their panel in the sidebar.
             row, self.notice = self.notice, None
             app = row.get("kind") == "update" and row.get("key") == ""
-            desktop.open_review(self.data, "notice", panel="update" if app else "notices")
-            with contextlib.suppress(OSError):   # the sidebar is in sight: the icon stops blinking, as after a click
+            if row.get("kind") == "scan_mail":
+                try:
+                    desktop.request_chat(self.data, row["key"])
+                except Exception as error:
+                    with contextlib.suppress(Exception):
+                        Store(self.data).log_event("mail_click", error=type(error).__name__)
+            else:
+                desktop.open_review(self.data, "notice", panel="update" if app else "notices")
+            with contextlib.suppress(OSError):   # the click acknowledges the blinking icon
                 self.refresh(acknowledge=True)
 
 

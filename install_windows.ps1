@@ -9,7 +9,7 @@
     [switch]$NoTray,
     [switch]$DesktopShortcut,
     [switch]$NoDesktopShortcut,
-    [ValidateSet('claude', 'codex', 'agy', 'none', 'api-openai', 'api-anthropic', 'api-gemini')]
+    [ValidatePattern('^(claude|codex|agy|none|api-([0-9a-f]{8}|anthropic|openai|gemini))\z')]
     [string]$Backend,
     [string]$Me,
     [switch]$AllowDowngrade,
@@ -287,7 +287,7 @@ function Read-DotBridgeMetadata([string]$File) {
                 $value.tray_enabled -isnot [bool]) -or ($value.PSObject.Properties['ai_choice_pending'] -and
                 $value.ai_choice_pending -isnot [bool]) -or ($value.PSObject.Properties['ai_backend'] -and
                 ($value.ai_backend -isnot [string] -or
-                 $value.ai_backend -cnotin 'claude','codex','agy','none','api-openai','api-anthropic','api-gemini'))) {
+                 $value.ai_backend -cnotmatch '^(claude|codex|agy|none|api-([0-9a-f]{8}|anthropic|openai|gemini))\z'))) {
                 throw (Get-DotBridgeText '设置类型不正确' "Invalid settings type" "設定の型が無効です")
             }
             return $value
