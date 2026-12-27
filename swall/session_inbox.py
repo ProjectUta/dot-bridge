@@ -72,7 +72,8 @@ SESSION_FILE = re.compile(r"[0-9a-f]{24}\.json")
 SOURCES = ("startup", "resume", "clear", "compact", "fork")
 NOTE = re.compile(r"(?<![\w-])handoff[\\/]((?:g-[0-9a-f]{16}[\\/])?(?:batch-)?[0-9a-f]{24}\.md)(?![A-Za-z0-9_-]|\.\w)")
 NOTES_KEPT = 20   # handoff files in a session's record
-OPENED = "DOT_BRIDGE_TURN"   # in the environment of a session opened for a message to a remote group: its file's name
+OPENED = "DOT_BRIDGE_TURN"   # in the environment of a session opened for a message to a remote group: its file's name, or
+# another word when it was opened there without one and may do everything (remote_groups.open_once).
 # One command of plain words, in quotes or not: nothing a shell would do anything else with. PowerShell takes curly
 # quotes for quotes, and in Bash a backslash takes the quote after it along.
 WORD = r"""'[^'\u2018-\u201b\r\n]*'|"(?:[^"\u201c-\u201e$`\\\r\n]|\\(?!["\\]))*"|[\w./:\\-]+"""

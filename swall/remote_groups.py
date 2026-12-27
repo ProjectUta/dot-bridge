@@ -641,7 +641,8 @@ def _asks_first(config, store, gid):
 
 
 def open_once(config, store, gid):
-    """The AI in the group's folder with nothing to do, for what it asks the first time, while the user is here."""
+    """The AI in the group's folder with nothing to do, for what it asks the first time, while the user is here. One that
+    is allowed everything is marked as one opened for a message is (session_inbox.unasked): no letter goes there."""
     state = store.read()
     binding = _binding(state, gid) if _active(state) else None
     p.require(binding is not None, GONE)
@@ -650,7 +651,8 @@ def open_once(config, store, gid):
     p.require(target is not None, "这台电脑上没有能直接启动的 AI 命令行工具")
     script = store.handoff_dir(state["devices"]["repo"]["key"]) / (gid[:24] + ".command")
     script.parent.mkdir(parents=True, exist_ok=True)
-    handoff._launch_cli(handoff.backends.command_prefix(config, target.removesuffix("-cli")) + extra, folder, script)
+    env = {session_ask.OPENED: "once:" + gid[:24]} if "bypassPermissions" in extra else None
+    handoff._launch_cli(handoff.backends.command_prefix(config, target.removesuffix("-cli")) + extra, folder, script, env)
     return dict(ok=True, group=gid)
 
 
